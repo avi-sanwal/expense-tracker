@@ -11,6 +11,34 @@ class AiAdvisorService {
   static const _storage = FlutterSecureStorage();
   static const _keyPrefix = 'byok_api_key_';
 
+  static String _readSuggestion(String body, AiProvider provider) {
+    final response = jsonDecode(body);
+    if (response is! Map<String, dynamic>) {
+      throw const FormatException('Invalid response format');
+    }
+    final choices = response[provider == AiProvider.gemini ? 'candidates' : 'choices'];
+    if (choices is! List || choices.isEmpty || choices.first is! Map<String, dynamic>) {
+      throw const FormatException('Invalid response format');
+    }
+    final choice = choices.first as Map<String, dynamic>;
+    final content = choice[provider == AiProvider.gemini ? 'content' : 'message'];
+    if (content is! Map<String, dynamic>) {
+      throw const FormatException('Invalid response format');
+    }
+    if (provider == AiProvider.openai) {
+      final text = content['content'];
+      if (text is String) return text;
+      throw const FormatException('Invalid response format');
+    }
+    final parts = content['parts'];
+    if (parts is! List || parts.isEmpty || parts.first is! Map<String, dynamic>) {
+      throw const FormatException('Invalid response format');
+    }
+    final text = (parts.first as Map<String, dynamic>)['text'];
+    if (text is String) return text;
+    throw const FormatException('Invalid response format');
+  }
+
   static Future<void> saveApiKey(AiProvider provider, String apiKey) async {
     await _storage.write(key: '$_keyPrefix${provider.name}', value: apiKey.trim());
     AppLogger.info('AiAdvisorService', 'Saved ${provider.name} API key to secure storage');
@@ -87,9 +115,9 @@ Give 3 short, actionable expense management tips tailored to these numbers.
           }),
         ).timeout(const Duration(seconds: 15));
         if (res.statusCode == 200) {
-          final json = jsonDecode(res.body) as Map<String, dynamic>;
+          final suggestion = _readSuggestion(res.body, provider);
           AppLogger.info('AiAdvisorService', 'Received Gemini suggestions');
-          return json['candidates']?[0]?['content']?['parts']?[0]?['text'] as String? ?? 'No suggestion returned.';
+          return suggestion;
         }
         AppLogger.error('AiAdvisorService', 'Gemini API error', error: 'HTTP ${res.statusCode}');
         return 'Gemini API error (HTTP ${res.statusCode}). Check Logs in Settings for details.';
@@ -108,9 +136,9 @@ Give 3 short, actionable expense management tips tailored to these numbers.
           }),
         ).timeout(const Duration(seconds: 15));
         if (res.statusCode == 200) {
-          final json = jsonDecode(res.body) as Map<String, dynamic>;
+          final suggestion = _readSuggestion(res.body, provider);
           AppLogger.info('AiAdvisorService', 'Received OpenAI suggestions');
-          return json['choices']?[0]?['message']?['content'] as String? ?? 'No suggestion returned.';
+          return suggestion;
         }
         AppLogger.error('AiAdvisorService', 'OpenAI API error', error: 'HTTP ${res.statusCode}');
         return 'OpenAI API error (HTTP ${res.statusCode}). Check Logs in Settings for details.';

@@ -98,6 +98,23 @@ void main() {
   });
 
   for (final provider in AiProvider.values) {
+    test('${provider.name} accepts a valid suggestion response', () async {
+      final body = provider == AiProvider.gemini
+          ? '{"candidates":[{"content":{"parts":[{"text":"Sample advice"}]}}]}'
+          : '{"choices":[{"message":{"content":"Sample advice"}}]}';
+      final result = await http.runWithClient(
+        () => AiAdvisorService.getSpendingSuggestions(
+          provider: provider,
+          categoryTotals: const {},
+          monthlySpent: 0,
+          monthlyLimit: 100,
+          monthlySavings: 0,
+        ),
+        () => MockClient((_) async => http.Response(body, 200)),
+      );
+      expect(result, 'Sample advice');
+    });
+
     test('${provider.name} failure diagnostics omit response body', () async {
       final result = await http.runWithClient(
         () => AiAdvisorService.getSpendingSuggestions(
@@ -135,22 +152,27 @@ void main() {
     });
 
     test('${provider.name} rejects a valid JSON response with the wrong shape', () async {
-      final result = await http.runWithClient(
-        () => AiAdvisorService.getSpendingSuggestions(
-          provider: provider,
-          categoryTotals: const {},
-          monthlySpent: 0,
-          monthlyLimit: 100,
-          monthlySavings: 0,
-        ),
-        () => MockClient((_) async => http.Response('["sample-private-response"]', 200)),
-      );
+      final malformedBodies = provider == AiProvider.gemini
+          ? ['["sample-private-response"]', '{"candidates":[]}', '{"candidates":[{"content":{"parts":[{}]}}]}']
+          : ['["sample-private-response"]', '{"choices":[]}', '{"choices":[{"message":{"content":42}}]}'];
+      for (final body in malformedBodies) {
+        final result = await http.runWithClient(
+          () => AiAdvisorService.getSpendingSuggestions(
+            provider: provider,
+            categoryTotals: const {},
+            monthlySpent: 0,
+            monthlyLimit: 100,
+            monthlySavings: 0,
+          ),
+          () => MockClient((_) async => http.Response(body, 200)),
+        );
 
-      final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
-      expect(result, contains('failed'));
-      expect(result, contains('invalid response'));
-      expect(result, isNot(contains('sample-private-response')));
-      expect(logs, isNot(contains('sample-private-response')));
+        final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
+        expect(result, contains('failed'));
+        expect(result, contains('invalid response'));
+        expect(result, isNot(contains('sample-private-response')));
+        expect(logs, isNot(contains('sample-private-response')));
+      }
     });
 
     test('${provider.name} network failures omit exception details', () async {
