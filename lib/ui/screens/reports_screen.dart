@@ -41,7 +41,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Map<String, double> _categoryBreakdown(Iterable<TransactionItem> transactions) {
     final map = <String, double>{};
     for (final tx in transactions) {
-      if (tx.type == TransactionType.transfer || tx.type == TransactionType.savings) continue;
+      if (tx.possibleDuplicate || tx.type == TransactionType.transfer || tx.type == TransactionType.savings) continue;
       final delta = tx.type == TransactionType.refund ? -tx.amount : tx.amount;
       map[tx.finalCategory] = (map[tx.finalCategory] ?? 0) + delta;
     }
@@ -54,7 +54,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final now = DateTime.now();
     final monthlyTransactions = widget.transactions.where((t) {
       final local = t.timestamp.toLocal();
-      return local.year == now.year && local.month == now.month;
+      return !t.possibleDuplicate && local.year == now.year && local.month == now.month;
     }).toList();
     final monthlySpent = monthlyTransactions
         .where((t) => t.type != TransactionType.transfer && t.type != TransactionType.savings)
@@ -85,7 +85,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final entries = breakdown.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final drillDownItems = _selectedCategory == null
         ? <TransactionItem>[]
-        : widget.transactions.where((t) => t.finalCategory == _selectedCategory).toList();
+        : widget.transactions.where((t) => !t.possibleDuplicate && t.finalCategory == _selectedCategory).toList();
 
     return ListView(
       padding: const EdgeInsets.all(16),

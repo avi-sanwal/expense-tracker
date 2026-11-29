@@ -13,7 +13,7 @@ class AppDatabase {
     if (_db != null) return _db!;
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, 'expense_log_v1.db');
-    _db = await openDatabase(path, version: 1, onCreate: _onCreate);
+    _db = await openDatabase(path, version: 2, onCreate: _onCreate, onUpgrade: _onUpgrade);
     return _db!;
   }
 
@@ -29,7 +29,8 @@ class AppDatabase {
         auto_category TEXT NOT NULL,
         final_category TEXT NOT NULL,
         is_corrected INTEGER NOT NULL DEFAULT 0,
-        needs_review INTEGER NOT NULL DEFAULT 0
+        needs_review INTEGER NOT NULL DEFAULT 0,
+        possible_duplicate INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
@@ -65,11 +66,28 @@ class AppDatabase {
         keyword_token TEXT NOT NULL,
         predicted_category TEXT NOT NULL,
         corrected_category TEXT NOT NULL,
-        timestamp TEXT NOT NULL
+        timestamp TEXT NOT NULL,
+        transaction_id INTEGER
       )
     ''');
 
+    await db.execute('''
+      CREATE UNIQUE INDEX analytics_queue_transaction_id_idx
+      ON analytics_queue(transaction_id) WHERE transaction_id IS NOT NULL
+    ''');
+
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE transactions ADD COLUMN possible_duplicate INTEGER NOT NULL DEFAULT 0');
+      await db.execute('ALTER TABLE analytics_queue ADD COLUMN transaction_id INTEGER');
+      await db.execute('''
+        CREATE UNIQUE INDEX analytics_queue_transaction_id_idx
+        ON analytics_queue(transaction_id) WHERE transaction_id IS NOT NULL
+      ''');
+    }
   }
 
   Future<bool> insertAlertWithPossibleDuplicate(TransactionItem item) async {
@@ -130,6 +148,27 @@ class AppDatabase {
     await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
   }
 
+  Future<void> keepPossibleDuplicate(int id) async {
+    final db = await database;
+    final updated = await db.update(
+      'transactions',
+      {'possible_duplicate': 0},
+      where: 'id = ? AND possible_duplicate = 1',
+      whereArgs: [id],
+    );
+    if (updated != 1) throw StateError('Duplicate candidate is no longer available.');
+  }
+
+  Future<void> deletePossibleDuplicate(int id) async {
+    final db = await database;
+    final deleted = await db.delete(
+      'transactions',
+      where: 'id = ? AND possible_duplicate = 1',
+      whereArgs: [id],
+    );
+    if (deleted != 1) throw StateError('Duplicate candidate is no longer available.');
+  }
+
   Future<void> updateTransactionCategory({
     required int id,
     required String newCategory,
@@ -160,11 +199,20 @@ class AppDatabase {
         whereArgs: [id],
       );
 
+      if (previousCategory != newCategory || newCategory == autoCategory) {
+        await transaction.delete(
+          'analytics_queue',
+          where: 'transaction_id = ?',
+          whereArgs: [id],
+        );
+      }
+
       if (previousCategory != newCategory &&
           newCategory != autoCategory &&
           scrubbedToken != null &&
           scrubbedToken.isNotEmpty) {
         await transaction.insert('analytics_queue', {
+          'transaction_id': id,
           'keyword_token': scrubbedToken,
           'predicted_category': autoCategory,
           'corrected_category': newCategory,

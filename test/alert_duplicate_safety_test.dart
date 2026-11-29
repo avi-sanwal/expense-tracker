@@ -57,7 +57,14 @@ void main() {
               .map((column) => column.trim().replaceAll('"', ''))
               .toList();
           final values = List<Object?>.from(arguments?['arguments'] as List);
-          saved = Map.fromIterables(columns, values);
+          final valueExpressions = RegExp(r'VALUES\s*\(([^)]*)\)', caseSensitive: false)
+              .firstMatch(sql)!.group(1)!.split(',');
+          var valueIndex = 0;
+          saved = Map.fromIterables(columns, valueExpressions.map((expression) {
+            if (expression.trim() == '?') return values[valueIndex++];
+            if (expression.trim().toUpperCase() == 'NULL') return null;
+            throw StateError('Unexpected insert value: $expression');
+          }));
           return inserted + 1;
         case 'update':
           updated++;
@@ -83,8 +90,9 @@ void main() {
   });
 
   test('a different purchase with the same amount is saved', () async {
-    await AlertParser.processAndSave('Rs. 500 paid at Swiggy', source: 'alert');
+    final result = await AlertParser.processAndSave('Rs. 500 paid at Swiggy', source: 'alert');
 
+    expect(result, startsWith('Logged '), reason: result);
     expect(inserted, 1, reason: 'an unrelated same-amount purchase must not be discarded');
     expect(updated, 0);
     expect(saved, containsPair('amount', 500.0));
@@ -99,8 +107,9 @@ void main() {
   test('an order alert does not overwrite an unrelated review transaction', () async {
     reviewCandidate = true;
 
-    await AlertParser.processAndSave('Rs. 500 paid at New Shop on 29 Nov. Order confirmed');
+    final result = await AlertParser.processAndSave('Rs. 500 paid at New Shop on 29 Nov. Order confirmed');
 
+    expect(result, startsWith('Logged '), reason: result);
     expect(updated, 0, reason: 'an amount match does not identify the same purchase');
     expect(inserted, 1, reason: 'the order alert should be retained for review');
     expect(saved, containsPair('merchant', 'New Shop'));

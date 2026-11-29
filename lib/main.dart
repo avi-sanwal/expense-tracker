@@ -60,6 +60,7 @@ class _AppShellState extends State<AppShell> {
   double _yearlyLimit = 300000;
   int _analyticsCount = 0;
   bool _reviewOnly = false;
+  final Set<int> _resolvingDuplicates = {};
   StreamSubscription<String>? _notifSub;
 
   @override
@@ -96,7 +97,7 @@ class _AppShellState extends State<AppShell> {
   double _netExpense({required bool monthlyOnly}) {
     final now = DateTime.now();
     return _items.where((tx) {
-      if (tx.type == TransactionType.transfer || tx.type == TransactionType.savings) return false;
+      if (tx.possibleDuplicate || tx.type == TransactionType.transfer || tx.type == TransactionType.savings) return false;
       final local = tx.timestamp.toLocal();
       if (monthlyOnly) return local.year == now.year && local.month == now.month;
       return local.year == now.year;
@@ -108,7 +109,7 @@ class _AppShellState extends State<AppShell> {
     return _items
         .where((tx) {
           final local = tx.timestamp.toLocal();
-          return tx.type == TransactionType.savings && local.year == now.year && local.month == now.month;
+          return !tx.possibleDuplicate && tx.type == TransactionType.savings && local.year == now.year && local.month == now.month;
         })
         .fold(0.0, (sum, tx) => sum + tx.amount);
   }
@@ -189,11 +190,47 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  Future<void> _resolveDuplicate(TransactionItem item, {required bool keep}) async {
+    final id = item.id!;
+    if (_resolvingDuplicates.contains(id)) return;
+    if (!keep) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Delete possible duplicate?'),
+          content: const Text('This transaction will be deleted.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Delete')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    setState(() => _resolvingDuplicates.add(id));
+    try {
+      if (keep) {
+        await _db.keepPossibleDuplicate(id);
+      } else {
+        await _db.deletePossibleDuplicate(id);
+      }
+      await _reload();
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update this transaction. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resolvingDuplicates.remove(id));
+    }
+  }
+
   Widget _buildDashboard() {
     final monthlyExp = _netExpense(monthlyOnly: true);
     final yearlyExp = _netExpense(monthlyOnly: false);
     final monthlySav = _monthlySavings();
-    final displayItems = _reviewOnly ? _items.where((t) => t.needsReview).toList() : _items;
+    final displayItems = _reviewOnly ? _items.where((t) => t.needsReview || t.possibleDuplicate).toList() : _items;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -230,9 +267,10 @@ class _AppShellState extends State<AppShell> {
           )
         else
           ...displayItems.map((tx) => Card(
-                child: ListTile(
+                child: Column(children: [
+                ListTile(
                   title: Text(tx.merchant, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${tx.finalCategory} · ${tx.type.name.toUpperCase()}${tx.needsReview ? ' · Review' : ''}'),
+                  subtitle: Text('${tx.finalCategory} · ${tx.type.name.toUpperCase()}${tx.needsReview ? ' · Review category' : ''}${tx.possibleDuplicate ? ' · Possible duplicate (excluded from totals)' : ''}'),
                   trailing: PopupMenuButton<String>(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -264,6 +302,18 @@ class _AppShellState extends State<AppShell> {
                         .toList(),
                   ),
                 ),
+                if (tx.possibleDuplicate)
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    TextButton(
+                      onPressed: _resolvingDuplicates.contains(tx.id) ? null : () => _resolveDuplicate(tx, keep: true),
+                      child: const Text('Keep'),
+                    ),
+                    TextButton(
+                      onPressed: _resolvingDuplicates.contains(tx.id) ? null : () => _resolveDuplicate(tx, keep: false),
+                      child: const Text('Delete'),
+                    ),
+                  ]),
+                ]),
               )),
       ],
     );
