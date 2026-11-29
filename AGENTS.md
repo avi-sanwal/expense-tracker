@@ -23,12 +23,14 @@ Follow [Effective Dart](https://dart.dev/effective-dart): format with `dart form
 
 ## UI Design
 
-Use Material 3 components and the app theme. Lead with the user's next action or decision. On the dashboard, show the monthly budget balance first and keep quick logging easy to reach.
+Use Material 3 components and the app theme. Keep frequent tasks quick and make financial totals easy to understand and correct.
 
 - Keep day-to-day tracking usable offline with manual entry. Let users choose whether to enable automation or learn a category rule from an edit.
 - Show field errors beside the input. Preview parsed alerts, statement imports, and backup restores before writing data. State what will be saved, skipped, or replaced.
 - Make transactions easy to inspect and correct. Offer undo where supported, and show uncertain matches in the review queue. Keep unresolved duplicates out of totals.
 - Pair color signals with text, and keep labels and actions legible on narrow screens and at larger text sizes.
+
+When changing the home screen, check how easily users can log an expense, find their monthly budget balance, and resolve an uncertain transaction. Use representative tasks to decide which needs the most prominence.
 
 ## Testing
 
