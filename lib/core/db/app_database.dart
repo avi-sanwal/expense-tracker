@@ -119,13 +119,23 @@ class AppDatabase {
   }
 
   Future<bool> isDuplicateWithinDays(double amount, DateTime date, {int days = 2}) async {
-    final db = await database;
+    return _isDuplicateWithinDays(await database, amount, date, days);
+  }
+
+  Future<bool> _isDuplicateWithinDays(
+    DatabaseExecutor db,
+    double amount,
+    DateTime date,
+    int days,
+  ) async {
     final start = date.subtract(Duration(days: days)).toIso8601String();
     final end = date.add(Duration(days: days)).toIso8601String();
     final rows = await db.query(
       'transactions',
+      columns: ['id'],
       where: 'amount = ? AND timestamp BETWEEN ? AND ?',
       whereArgs: [amount, start, end],
+      limit: 1,
     );
     return rows.isNotEmpty;
   }
@@ -138,6 +148,12 @@ class AppDatabase {
   Future<void> insertImportedTransactions(List<TransactionItem> items) async {
     final db = await database;
     await db.transaction((transaction) async {
+      for (final item in items) {
+        if (!item.possibleDuplicate &&
+            await _isDuplicateWithinDays(transaction, item.amount, item.timestamp, 2)) {
+          throw const StatementPreviewChangedException();
+        }
+      }
       for (final item in items) {
         await transaction.insert('transactions', item.toMap());
       }
@@ -347,4 +363,8 @@ class AppDatabase {
 
 class TransactionChangedException implements Exception {
   const TransactionChangedException();
+}
+
+class StatementPreviewChangedException implements Exception {
+  const StatementPreviewChangedException();
 }

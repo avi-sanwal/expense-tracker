@@ -134,6 +134,15 @@ class _ImportScreenState extends State<ImportScreen> {
     });
     try {
       await AppDatabase.instance.insertImportedTransactions(items);
+    } on StatementPreviewChangedException {
+      if (!mounted) return;
+      setState(() => _importing = false);
+      await _buildPreview();
+      if (!mounted || _errorBanner != null) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('New possible duplicates were found. Review the refreshed preview before importing.'),
+      ));
+      return;
     } on Exception catch (error, stackTrace) {
       AppLogger.error('ImportScreen', 'Statement import failed', error: error, stackTrace: stackTrace);
       if (!mounted) return;

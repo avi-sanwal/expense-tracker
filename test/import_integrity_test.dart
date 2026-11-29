@@ -187,6 +187,8 @@ void main() {
     expect(rows, isEmpty, reason: 'a changed preview cannot commit any rows');
     expect(find.textContaining('Review the refreshed preview'), findsOneWidget);
     expect(find.text('2 likely duplicates'), findsOneWidget);
+    tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger)).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(importAll, 150);
     await tester.pumpAndSettle();
     await tester.tap(importAll.hitTestable());

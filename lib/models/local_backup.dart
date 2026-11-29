@@ -7,6 +7,10 @@ import 'transaction_item.dart';
 class LocalBackup {
   static const _version = 1;
   static const _maxBytes = 32 * 1024 * 1024;
+  static final _timestampShape = RegExp(
+    r'^[+-]?\d{4,6}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d'
+    r'(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$',
+  );
 
   const LocalBackup._({
     required this.exportedAt,
@@ -123,7 +127,10 @@ class LocalBackup {
   static DateTime _date(Object? value) {
     final text = _text(value);
     final date = DateTime.tryParse(text);
-    if (date != null && hasValidIsoCalendarDate(text)) return date;
+    if (date != null && _timestampShape.hasMatch(text) &&
+        hasValidIsoCalendarDate(text)) {
+      return date;
+    }
     throw const FormatException('Invalid date.');
   }
 
