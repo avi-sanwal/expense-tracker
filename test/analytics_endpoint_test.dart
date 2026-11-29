@@ -1,16 +1,15 @@
-import 'package:expense_log_app/modules/analytics/analytics_endpoint.dart';
-import 'package:expense_log_app/modules/analytics/analytics_service.dart';
+import 'package:expense_log_app/core/telemetry_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('accepts an HTTPS endpoint without credentials', () {
     expect(
-      AnalyticsEndpoint.parse(' https://example.com/events '),
+      TelemetryConfig.parseEndpoint(' https://example.com/events '),
       Uri.parse('https://example.com/events'),
     );
   });
 
-  test('rejects insecure, malformed, and credential-bearing endpoints', () {
+  test('rejects insecure or ambiguous endpoint configuration', () {
     for (final endpoint in [
       'http://example.com/events',
       '/events',
@@ -18,19 +17,14 @@ void main() {
       'https://user:password@example.com/events',
       'https://@example.com/events',
       'https://example.com:invalid/events',
+      'https://example.com/events?token=example',
+      'https://example.com/events#fragment',
     ]) {
       expect(
-        () => AnalyticsEndpoint.parse(endpoint),
+        () => TelemetryConfig.parseEndpoint(endpoint),
         throwsFormatException,
         reason: 'Endpoint must be rejected: $endpoint',
       );
     }
-  });
-
-  test('reports an insecure endpoint before accessing the analytics queue', () async {
-    expect(
-      await AnalyticsService.flushCorrections('http://example.com/events'),
-      'Enter a valid HTTPS analytics URL without embedded credentials.',
-    );
   });
 }

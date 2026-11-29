@@ -1,27 +1,29 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/local_backup.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
-import '../../modules/analytics/analytics_service.dart';
-import '../../modules/ingestion/alert_parser.dart';
+import '../widgets/notification_setup.dart';
 
 class SettingsScreen extends StatefulWidget {
   final double monthlyLimit;
   final double yearlyLimit;
-  final int analyticsQueueCount;
+  final bool telemetryEnabled;
+  final String? telemetryRecipient;
+  final Future<void> Function(bool enabled)? onTelemetryChanged;
   final VoidCallback onUpdated;
 
   const SettingsScreen({
     super.key,
     required this.monthlyLimit,
     required this.yearlyLimit,
-    required this.analyticsQueueCount,
     required this.onUpdated,
+    this.telemetryEnabled = false,
+    this.telemetryRecipient,
+    this.onTelemetryChanged,
   });
 
   @override
@@ -33,11 +35,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _yearlyCtrl;
   final _geminiCtrl = TextEditingController();
   final _openaiCtrl = TextEditingController();
-  final _analyticsUrlCtrl = TextEditingController();
-  bool _syncingAnalytics = false;
+  bool _savingTelemetry = false;
   bool _backupBusy = false;
-
-  bool get _dataOperationBusy => _syncingAnalytics || _backupBusy;
 
   String _targetText(double value) =>
       value % 1 == 0 ? value.toStringAsFixed(0) : value.toString();
@@ -55,7 +54,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _yearlyCtrl.dispose();
     _geminiCtrl.dispose();
     _openaiCtrl.dispose();
-    _analyticsUrlCtrl.dispose();
     super.dispose();
   }
 
@@ -76,7 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _exportBackup() async {
-    if (_dataOperationBusy) return;
+    if (_backupBusy) return;
     setState(() => _backupBusy = true);
     try {
       final json = await AppDatabase.instance.exportAsJson();
@@ -87,18 +85,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         mimeType: 'application/json',
         bytes: LocalBackup.fileBytes(json),
       );
-      if (file != null) _showBackupMessage('Backup file saved.');
+      if (file != null) _showSettingsMessage('Backup file saved.');
     } on FormatException catch (error) {
-      _showBackupMessage(error.message);
+      _showSettingsMessage(error.message);
     } on Exception {
-      _showBackupMessage('Could not save the backup. Choose a writable location and try again.');
+      _showSettingsMessage('Could not save the backup. Choose a writable location and try again.');
     } finally {
       if (mounted) setState(() => _backupBusy = false);
     }
   }
 
   Future<void> _restoreBackup() async {
-    if (_dataOperationBusy) return;
+    if (_backupBusy) return;
     setState(() => _backupBusy = true);
     try {
       final file = await FilePicker.pickFile(
@@ -161,139 +159,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       _monthlyCtrl.text = _targetText(backup.monthlyLimit);
       _yearlyCtrl.text = _targetText(backup.yearlyLimit);
-      _showBackupMessage('Backup restored. Loaded $transactionCount transactions.');
+      _showSettingsMessage('Backup restored. Loaded $transactionCount transactions.');
     } on FormatException {
-      _showBackupMessage('Invalid backup. Choose an Expense Log JSON file up to 32 MB.');
+      _showSettingsMessage('Invalid backup. Choose an Expense Log JSON file up to 32 MB.');
     } on Exception {
-      _showBackupMessage('Could not restore the backup. Your local data was kept.');
+      _showSettingsMessage('Could not restore the backup. Your local data was kept.');
     } finally {
       if (mounted) setState(() => _backupBusy = false);
     }
   }
 
-  void _showBackupMessage(String message) {
+  void _showSettingsMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _selectNotificationApps() async {
+  Future<void> _changeTelemetry(bool enabled) async {
+    final save = widget.onTelemetryChanged;
+    if (save == null || _savingTelemetry) return;
+    setState(() => _savingTelemetry = true);
     try {
-      final apps = await AlertParser.getNotificationApps();
-      if (!mounted) return;
-      final selected = {for (final app in apps) if (app.selected) app.packageName};
-      final result = await showDialog<Set<String>>(
-        context: context,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (dialogContext, setDialogState) => AlertDialog(
-            title: const Text('Select notification apps'),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: apps.isEmpty
-                  ? const Text('No launchable apps were found.')
-                  : ListView(
-                      shrinkWrap: true,
-                      children: [
-                        const Text('Only launchable apps are listed. Select the apps whose notifications you want to process.'),
-                        for (final app in apps)
-                          CheckboxListTile(
-                            title: Text(app.label),
-                            subtitle: Text(app.packageName),
-                            value: selected.contains(app.packageName),
-                            onChanged: (value) => setDialogState(() {
-                              if (value == true) {
-                                selected.add(app.packageName);
-                              } else {
-                                selected.remove(app.packageName);
-                              }
-                            }),
-                          ),
-                      ],
-                    ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(dialogContext, selected), child: const Text('Save')),
-            ],
-          ),
-        ),
-      );
-      if (result == null) return;
-      await AlertParser.setNotificationApps(result);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Notification app selection saved.')),
-      );
-    } on PlatformException catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message ?? 'Could not configure notification apps.')),
-      );
-    } on MissingPluginException {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Notification app selection is available on Android.')),
-      );
-    }
-  }
-
-  Future<void> _syncAnalytics() async {
-    if (_dataOperationBusy) return;
-    setState(() => _syncingAnalytics = true);
-    try {
-      final events = await AppDatabase.instance.getQueuedAnalytics();
-      final legacyEvents = events.where((event) => event.transactionId == null).toList();
-      if (!mounted) return;
-      var approvedLegacyIds = <int>{};
-      if (legacyEvents.isNotEmpty) {
-        if (legacyEvents.any((event) => event.id == null)) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('An older correction cannot be synced because its ID is missing.')),
-          );
-          return;
-        }
-        final sendAll = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Older corrections may be outdated'),
-            content: Text(
-              '${legacyEvents.length} older corrections could not be linked to a transaction '
-              'and may no longer match your records. Choose whether to send them.',
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Send current only')),
-              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Send all')),
-            ],
-          ),
-        );
-        if (!mounted || sendAll == null) return;
-        if (sendAll) approvedLegacyIds = legacyEvents.map((event) => event.id!).toSet();
-      }
-      final message = await AnalyticsService.flushCorrections(
-        _analyticsUrlCtrl.text,
-        approvedLegacyIds: approvedLegacyIds,
-      );
-      if (!mounted) return;
-      widget.onUpdated();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      await save(enabled);
     } on DatabaseException {
-      _showAnalyticsSyncError();
-    } on PlatformException {
-      _showAnalyticsSyncError();
+      if (mounted) _showSettingsMessage('Could not save your telemetry choice. Please try again.');
     } finally {
-      if (mounted) setState(() => _syncingAnalytics = false);
+      if (mounted) setState(() => _savingTelemetry = false);
     }
-  }
-
-  void _showAnalyticsSyncError() {
-    AppLogger.error('SettingsScreen', 'Could not sync analytics');
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not sync analytics. Please try again.')),
-    );
   }
 
   void _showLocalLogs() {
@@ -343,6 +236,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final telemetryRecipient = widget.telemetryRecipient;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -380,31 +274,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Android Notification Access'),
                 subtitle: const Text('Choose apps to process their notifications while Expense Log is open. No apps are selected by default.'),
                 trailing: FilledButton.tonal(
-                  onPressed: () async {
-                    final err = await AlertParser.openNotificationSettings();
-                    if (err != null && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-                    }
-                  },
+                  onPressed: () => openNotificationAccessSettings(context),
                   child: const Text('Settings'),
                 ),
               ),
               TextButton(
-                onPressed: _selectNotificationApps,
+                onPressed: () => selectNotificationApps(context),
                 child: const Text('Select notification apps'),
               ),
             ],
           ),
         ),
         const SizedBox(height: 16),
-        const Text('Connect AI (Optional BYOK)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
+        if (telemetryRecipient != null) ...[
+          const Text('Privacy', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Card(
+            child: SwitchListTile(
+              title: const Text('Share category corrections'),
+              subtitle: Text(
+                'Send counts of changes between built-in categories to $telemetryRecipient '
+                'to help improve automatic categorization. Turning this off clears unsent corrections.',
+              ),
+              value: widget.telemetryEnabled,
+              onChanged: _savingTelemetry || widget.onTelemetryChanged == null
+                  ? null
+                  : _changeTelemetry,
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+          child: ExpansionTile(
+            title: const Text('AI spending advice'),
+            subtitle: const Text('Optional. Requires a provider key.'),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+            children: [
                 Row(
                   children: [
                     Expanded(
@@ -460,12 +366,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                   child: const Text('Save OpenAI Key'),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 16),
-        const Text('Analytics, Backup & Diagnostics', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const Text('Backup & Diagnostics', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Card(
           child: Padding(
@@ -473,20 +378,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  controller: _analyticsUrlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Analytics Endpoint URL',
-                    hintText: 'https://your-analytics-server.com/events',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                FilledButton.tonal(
-                  onPressed: _dataOperationBusy ? null : _syncAnalytics,
-                  child: Text('Sync Anonymised Analytics (${widget.analyticsQueueCount} queued)'),
-                ),
-                const Divider(height: 24),
                 const Text('Local backup', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
                 const Text(
@@ -495,12 +386,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: _dataOperationBusy ? null : _exportBackup,
+                  onPressed: _backupBusy ? null : _exportBackup,
                   icon: const Icon(Icons.download),
                   label: const Text('Save backup file'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _dataOperationBusy ? null : _restoreBackup,
+                  onPressed: _backupBusy ? null : _restoreBackup,
                   icon: const Icon(Icons.restore),
                   label: const Text('Restore from backup'),
                 ),

@@ -55,7 +55,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
           if (sql.contains('FROM transactions')) return rows;
           if (sql.contains('FROM targets')) {
             return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];

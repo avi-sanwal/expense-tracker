@@ -1,78 +1,111 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+import 'package:sqflite/sqflite.dart' show DatabaseException;
+
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/telemetry_config.dart';
 import '../categorisation/heuristic_categoriser.dart';
-import 'analytics_endpoint.dart';
 
 class AnalyticsService {
-  /// Network Call #1: Sends ONLY anonymised category-correction events to your analytics backend.
-  static Future<String> flushCorrections(
-    String endpointUrl, {
-    Set<int> approvedLegacyIds = const {},
-  }) async {
-    final endpoint = endpointUrl.trim();
-    Uri? uri;
-    if (endpoint.isNotEmpty) {
-      try {
-        uri = AnalyticsEndpoint.parse(endpoint);
-      } on FormatException catch (error) {
-        AppLogger.warn('AnalyticsService', 'Flush skipped: invalid analytics URL');
-        return error.message.toString();
-      }
-    }
+  static const _batchSize = 100;
+  static Future<void>? _syncing;
+  static bool _syncRequested = false;
+  static int _generation = 0;
+  static http.Client? _activeClient;
 
-    final db = AppDatabase.instance;
-    final queuedEvents = await db.getQueuedAnalytics();
-    if (queuedEvents.isEmpty) {
-      AppLogger.info('AnalyticsService', 'Flush skipped: queue is empty');
-      return 'No queued analytics events to send.';
-    }
+  static void cancelPendingSync() {
+    _generation++;
+    _syncRequested = false;
+    final client = _activeClient;
+    _activeClient = null;
+    client?.close();
+  }
 
-    if (endpoint.isEmpty) {
-      AppLogger.warn('AnalyticsService', 'Flush skipped: no endpoint URL configured');
-      return '${queuedEvents.length} events queued locally (add your analytics endpoint URL in Settings to sync).';
-    }
+  static Future<void> syncPending() {
+    final endpoint = TelemetryConfig.endpoint;
+    if (endpoint == null) return Future.value();
 
-    final events = queuedEvents.where((event) =>
-        event.transactionId != null || approvedLegacyIds.contains(event.id)).toList();
-    if (events.isEmpty) {
-      return 'Older corrections remain queued until you choose whether to send them.';
-    }
+    _syncRequested = true;
+    return _syncing ??= _sendPending(endpoint);
+  }
 
+  static Future<void> _sendPending(Uri endpoint) async {
     try {
-      final response = await http.post(
-        uri!,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'app': 'expense_log_v1',
-          'events': [
-            for (final event in events)
-              {
-                ...event.toJson(),
-                'predicted_category': HeuristicCategoriser.categoryForSharing(event.predictedCategory),
-                'corrected_category': HeuristicCategoriser.categoryForSharing(event.correctedCategory),
-              },
-          ],
-        }),
-      ).timeout(const Duration(seconds: 15));
+      do {
+        _syncRequested = false;
+        final generation = _generation;
+        final more = await _sendBatch(endpoint, generation);
+        _syncRequested = _syncRequested || (more && generation == _generation);
+      } while (_syncRequested);
+    } on DatabaseException {
+      AppLogger.error('AnalyticsService', 'Could not read or update the telemetry queue');
+    } finally {
+      _syncing = null;
+    }
+  }
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final ids = events.map((e) => e.id).whereType<int>().toList();
-        await db.clearAnalyticsQueue(ids);
-        AppLogger.info('AnalyticsService', 'Synced ${events.length} anonymised correction events');
-        return 'Synced ${events.length} anonymised correction events.';
+  static Future<bool> _sendBatch(Uri endpoint, int generation) async {
+    final db = AppDatabase.instance;
+    if (!(await db.getAppPreferences()).telemetryEnabled || generation != _generation) return false;
+    final events = await db.getQueuedAnalytics(limit: _batchSize);
+    if (events.isEmpty || generation != _generation ||
+        !(await db.getAppPreferences()).telemetryEnabled || generation != _generation) {
+      return false;
+    }
+
+    final counts = <({String predicted, String corrected}), int>{};
+    for (final event in events) {
+      final categories = (
+        predicted: HeuristicCategoriser.categoryForSharing(event.predictedCategory),
+        corrected: HeuristicCategoriser.categoryForSharing(event.correctedCategory),
+      );
+      counts.update(categories, (count) => count + 1, ifAbsent: () => 1);
+    }
+
+    final request = http.Request('POST', endpoint)
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'app': 'expense_log_v1',
+        'category_corrections': [
+          for (final entry in counts.entries)
+            {
+              'predicted_category': entry.key.predicted,
+              'corrected_category': entry.key.corrected,
+              'count': entry.value,
+            },
+        ],
+      });
+    final client = http.Client();
+    _activeClient = client;
+    try {
+      final response = await client.send(request).timeout(const Duration(seconds: 15));
+      if (generation != _generation) return false;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        AppLogger.error('AnalyticsService', 'Telemetry sync failed', error: 'HTTP ${response.statusCode}');
+        _syncRequested = false;
+        return false;
       }
-      AppLogger.error('AnalyticsService', 'Analytics sync failed',
-          error: 'HTTP ${response.statusCode}');
-      return 'Analytics server returned HTTP ${response.statusCode}; events kept in local queue.';
+      await db.clearAnalyticsQueue(events.map((event) => event.id).toList());
+      return events.length == _batchSize;
     } on http.ClientException {
-      AppLogger.error('AnalyticsService', 'Analytics sync failed', error: 'Network error');
-      return 'Analytics sync failed due to a network error; ${events.length} events remain safely queued.';
+      if (generation == _generation) {
+        AppLogger.error('AnalyticsService', 'Telemetry sync failed', error: 'Network error');
+      }
+      return false;
     } on TimeoutException {
-      AppLogger.error('AnalyticsService', 'Analytics sync failed', error: 'Request timed out');
-      return 'Analytics sync failed because the request timed out; ${events.length} events remain safely queued.';
+      if (generation == _generation) {
+        AppLogger.error('AnalyticsService', 'Telemetry sync failed', error: 'Request timed out');
+      }
+      return false;
+    } finally {
+      if (identical(_activeClient, client)) {
+        _activeClient = null;
+        client.close();
+      }
     }
   }
 }

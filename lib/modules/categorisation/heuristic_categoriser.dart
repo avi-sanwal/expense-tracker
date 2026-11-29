@@ -128,16 +128,4 @@ class HeuristicCategoriser {
     );
     return words.isNotEmpty ? words.first : cleaned;
   }
-
-  static String? scrubForAnalytics(String merchant) {
-    final lower = merchant.toLowerCase();
-    if (lower.contains('@') || lower.contains('vpa')) return null;
-
-    for (final keywords in _rules.categoryKeywords.values) {
-      for (final kw in keywords) {
-        if (_matchesKeyword(lower, kw)) return kw;
-      }
-    }
-    return 'custom_merchant';
-  }
 }

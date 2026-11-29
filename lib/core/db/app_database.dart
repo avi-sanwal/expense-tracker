@@ -1,7 +1,9 @@
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import '../../models/app_preferences.dart';
 import '../../models/local_backup.dart';
 import '../../models/transaction_item.dart';
+import '../telemetry_config.dart';
 
 class DuplicateCandidateUnavailableException implements Exception {
   const DuplicateCandidateUnavailableException();
@@ -20,7 +22,7 @@ class AppDatabase {
     if (_db != null) return _db!;
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, 'expense_log_v1.db');
-    _db = await openDatabase(path, version: 2, onCreate: _onCreate, onUpgrade: _onUpgrade);
+    _db = await openDatabase(path, version: 3, onCreate: _onCreate, onUpgrade: _onUpgrade);
     return _db!;
   }
 
@@ -67,21 +69,8 @@ class AppDatabase {
       )
     ''');
 
-    await db.execute('''
-      CREATE TABLE analytics_queue (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        keyword_token TEXT NOT NULL,
-        predicted_category TEXT NOT NULL,
-        corrected_category TEXT NOT NULL,
-        timestamp TEXT NOT NULL,
-        transaction_id INTEGER
-      )
-    ''');
-
-    await db.execute('''
-      CREATE UNIQUE INDEX analytics_queue_transaction_id_idx
-      ON analytics_queue(transaction_id) WHERE transaction_id IS NOT NULL
-    ''');
+    await _createAnalyticsQueue(db);
+    await _createAppPreferences(db, setupCompleted: false);
 
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
   }
@@ -89,12 +78,97 @@ class AppDatabase {
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       await db.execute('ALTER TABLE transactions ADD COLUMN possible_duplicate INTEGER NOT NULL DEFAULT 0');
-      await db.execute('ALTER TABLE analytics_queue ADD COLUMN transaction_id INTEGER');
-      await db.execute('''
-        CREATE UNIQUE INDEX analytics_queue_transaction_id_idx
-        ON analytics_queue(transaction_id) WHERE transaction_id IS NOT NULL
-      ''');
     }
+    if (oldVersion < 3) {
+      // Corrections collected before opt-in must not enter the new queue.
+      await db.execute('DROP TABLE analytics_queue');
+      await _createAnalyticsQueue(db);
+      await _createAppPreferences(db, setupCompleted: true);
+    }
+  }
+
+  Future<void> _createAnalyticsQueue(Database db) async {
+    await db.execute('''
+      CREATE TABLE analytics_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transaction_id INTEGER NOT NULL UNIQUE,
+        predicted_category TEXT NOT NULL,
+        corrected_category TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _createAppPreferences(Database db, {required bool setupCompleted}) async {
+    await db.execute('''
+      CREATE TABLE app_preferences (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        setup_completed INTEGER NOT NULL CHECK (setup_completed IN (0, 1)),
+        telemetry_endpoint TEXT
+      )
+    ''');
+    await db.insert('app_preferences', {'id': 1, 'setup_completed': setupCompleted ? 1 : 0});
+  }
+
+  Future<Map<String, Object?>> _preferencesRow(DatabaseExecutor db) async {
+    final rows = await db.query('app_preferences', where: 'id = 1');
+    return rows.single;
+  }
+
+  Future<AppPreferences> getAppPreferences() async {
+    final row = await _preferencesRow(await database);
+    final endpoint = TelemetryConfig.endpoint;
+    return AppPreferences(
+      setupCompleted: row['setup_completed'] == 1,
+      telemetryEnabled: endpoint != null && row['telemetry_endpoint'] == endpoint.toString(),
+    );
+  }
+
+  String? _requestedTelemetryEndpoint(bool enabled) {
+    if (!enabled) return null;
+    final endpoint = TelemetryConfig.endpoint;
+    if (endpoint == null) throw StateError('This build does not have a telemetry endpoint.');
+    return endpoint.toString();
+  }
+
+  Future<void> _storeTelemetryConsent(
+    DatabaseExecutor db,
+    String? endpoint, {
+    bool finishSetup = false,
+  }) async {
+    final row = await _preferencesRow(db);
+    if (endpoint == null || row['telemetry_endpoint'] != endpoint) {
+      await db.delete('analytics_queue');
+    }
+    await db.update('app_preferences', {
+      'telemetry_endpoint': endpoint,
+      if (finishSetup) 'setup_completed': 1,
+    }, where: 'id = 1');
+  }
+
+  Future<void> finishSetup({
+    required double monthlyLimit,
+    required double yearlyLimit,
+    required bool telemetryEnabled,
+  }) async {
+    if (!monthlyLimit.isFinite || monthlyLimit <= 0 ||
+        !yearlyLimit.isFinite || yearlyLimit <= 0) {
+      throw ArgumentError('Spending limits must be finite positive amounts.');
+    }
+    final endpoint = _requestedTelemetryEndpoint(telemetryEnabled);
+    final db = await database;
+    await db.transaction((transaction) async {
+      await transaction.update('targets', {
+        'monthly_limit': monthlyLimit,
+        'yearly_limit': yearlyLimit,
+      }, where: 'id = 1');
+      await _storeTelemetryConsent(transaction, endpoint, finishSetup: true);
+    });
+  }
+
+  Future<void> setTelemetryEnabled(bool enabled) async {
+    final endpoint = _requestedTelemetryEndpoint(enabled);
+    final db = await database;
+    await db.transaction((transaction) => _storeTelemetryConsent(transaction, endpoint));
   }
 
   Future<bool> insertAlertWithPossibleDuplicate(TransactionItem item) async {
@@ -215,7 +289,6 @@ class AppDatabase {
     required TransactionItem original,
     required TransactionItem edited,
     String? learnedKeyword,
-    String? analyticsToken,
   }) async {
     final db = await database;
     final snapshot = original.toMap();
@@ -245,13 +318,13 @@ class AppDatabase {
           whereArgs: [original.id],
         );
       }
-      if (categoryChanged && correction && analyticsToken != null && analyticsToken.isNotEmpty) {
+      final endpoint = TelemetryConfig.endpoint;
+      if (categoryChanged && correction && endpoint != null &&
+          (await _preferencesRow(transaction))['telemetry_endpoint'] == endpoint.toString()) {
         await transaction.insert('analytics_queue', {
           'transaction_id': original.id,
-          'keyword_token': analyticsToken,
           'predicted_category': original.autoCategory,
           'corrected_category': edited.finalCategory,
-          'timestamp': now,
         });
       }
     });
@@ -274,17 +347,14 @@ class AppDatabase {
     return rows.map(BankTemplate.fromMap).toList();
   }
 
-  Future<List<AnalyticsEvent>> getQueuedAnalytics() async {
+  Future<List<AnalyticsEvent>> getQueuedAnalytics({int? limit}) async {
     final db = await database;
-    final rows = await db.query('analytics_queue', orderBy: 'id ASC');
+    final rows = await db.query('analytics_queue', orderBy: 'id ASC', limit: limit);
     return rows
         .map((r) => AnalyticsEvent(
-              id: r['id'] as int?,
-              transactionId: r['transaction_id'] as int?,
-              keywordToken: r['keyword_token'] as String,
+              id: r['id'] as int,
               predictedCategory: r['predicted_category'] as String,
               correctedCategory: r['corrected_category'] as String,
-              timestamp: r['timestamp'] as String,
             ))
         .toList();
   }
