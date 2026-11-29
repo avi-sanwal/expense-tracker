@@ -125,6 +125,12 @@ void main() {
       LocalBackup.read(Stream.value(utf8.encode(_sampleBackup(type: 'unknown')))),
       throwsFormatException,
     );
+    await expectLater(
+      LocalBackup.read(Stream.value(utf8.encode(
+        _sampleBackup(timestamp: '2026-02-28T99:00:00.000Z'),
+      ))),
+      throwsFormatException,
+    );
   });
 
   testWidgets('backup saves a portable JSON file and restore requires confirmation', (

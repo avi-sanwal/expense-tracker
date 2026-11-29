@@ -54,6 +54,7 @@ void main() {
     var inserts = 0;
     var transactionStart = 0;
     var rejectSecondInsert = true;
+    var lateMatch = false;
     const databaseChannel = MethodChannel('com.tekartik.sqflite');
     FilePickerPlatform.instance = _SamplePicker();
     databaseFactory = databaseFactorySqflitePlugin;
@@ -70,9 +71,9 @@ void main() {
           if (sql == 'PRAGMA user_version') {
             return [{'user_version': 2}];
           }
-          if (sql.contains('FROM transactions') &&
-              (arguments?['arguments'] as List).first == 10) {
-            return [{'id': 1}];
+          if (sql.contains('FROM transactions')) {
+            final amount = (arguments?['arguments'] as List).first;
+            if (amount == 10 || (amount == 20 && lateMatch)) return [{'id': 1}];
           }
           return <Map<String, Object?>>[];
         case 'execute':
@@ -180,10 +181,18 @@ void main() {
     final importAll = find.text('Import 3 transactions');
     await tester.scrollUntilVisible(importAll, 200);
     await tester.pumpAndSettle();
+    lateMatch = true;
+    await tester.tap(importAll.hitTestable());
+    await tester.pumpAndSettle();
+    expect(rows, isEmpty, reason: 'a changed preview cannot commit any rows');
+    expect(find.textContaining('Review the refreshed preview'), findsOneWidget);
+    expect(find.text('2 likely duplicates'), findsOneWidget);
+    await tester.scrollUntilVisible(importAll, 150);
+    await tester.pumpAndSettle();
     await tester.tap(importAll.hitTestable());
     await tester.pumpAndSettle();
     expect(rows, hasLength(3));
-    expect(rows.map((row) => row.last), [1, 0, 0],
+    expect(rows.map((row) => row.last), [1, 1, 0],
         reason: 'included duplicate candidates remain excluded from totals pending review');
   });
 }
