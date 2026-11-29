@@ -26,11 +26,6 @@ android {
         versionName flutter.versionName
     }
 
-    buildTypes {
-        release {
-            signingConfig signingConfigs.debug
-        }
-    }
 }
 
 flutter {

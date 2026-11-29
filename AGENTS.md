@@ -13,7 +13,7 @@ Run from the repository root with Flutter and the Android SDK installed:
 - `flutter test` runs the test suite; `flutter test test/app_logic_test.dart` runs one file.
 - `flutter analyze` performs static analysis.
 - `dart format lib test` formats Dart code.
-- `flutter build apk` builds an Android APK.
+- `flutter build apk --debug` builds an Android APK for local testing.
 
 ## Architecture and Code Style
 
