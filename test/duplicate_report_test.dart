@@ -39,7 +39,7 @@ void main() {
           ),
         ),
       ));
-      expect(find.text('Candidate'), findsNothing);
+      expect(find.textContaining('Candidate:'), findsNothing);
       await tester.ensureVisible(find.text('Get AI Suggestions'));
       await tester.tap(find.text('Get AI Suggestions'));
       await tester.pumpAndSettle();

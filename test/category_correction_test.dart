@@ -55,6 +55,9 @@ void main() {
           queued.add(row);
           return nextQueueId;
         case 'delete':
+          if (sql.contains('FROM transactions')) {
+            return finalCategories.remove(values.single as int) == null ? 0 : 1;
+          }
           final before = queued.length;
           if (sql.contains('transaction_id')) {
             queued.removeWhere((row) => row['transaction_id'] == values.single);
@@ -82,21 +85,37 @@ void main() {
     Future<List<String>> categories() async =>
         (await AppDatabase.instance.getQueuedAnalytics()).map((event) => event.correctedCategory).toList();
 
+    final observed = <String, Object?>{};
     await select(1, 'Food');
-    expect(await categories(), ['Legacy'], reason: 'selecting the prediction is not a correction');
+    observed['unchanged'] = await categories();
     await select(1, 'Groceries');
-    expect(await categories(), ['Legacy', 'Groceries']);
+    observed['correction'] = await categories();
     final oldId = (await AppDatabase.instance.getQueuedAnalytics()).last.id!;
     await select(2, 'Health');
-    expect(await categories(), ['Legacy', 'Groceries', 'Health'], reason: 'transactions with the same token remain independent');
+    observed['independent'] = await categories();
     await select(1, 'Transport');
-    expect(await categories(), ['Legacy', 'Health', 'Transport'], reason: 'a newer correction replaces the unsent older one');
+    observed['replacement'] = await categories();
     await AppDatabase.instance.clearAnalyticsQueue([oldId]);
-    expect(await categories(), ['Legacy', 'Health', 'Transport'], reason: 'clearing an earlier snapshot must not erase its replacement');
+    observed['acknowledge_old'] = await categories();
     await select(1, 'Food');
-    expect(finalCategories[1], 'Food', reason: 'a correction can be reversed');
-    expect(await categories(), ['Legacy', 'Health'], reason: 'reversal removes only its own unsent correction and preserves unlinked legacy events');
+    observed['reversed_category'] = finalCategories[1];
+    observed['reversal'] = await categories();
     await select(2, 'Health');
-    expect(await categories(), ['Legacy', 'Health'], reason: 'repeating a correction is not a new event');
+    observed['repeated'] = await categories();
+    await AppDatabase.instance.deleteTransaction(2);
+    observed['deleted'] = !finalCategories.containsKey(2);
+    observed['delete_queue'] = await categories();
+    expect(observed, {
+      'unchanged': ['Legacy'],
+      'correction': ['Legacy', 'Groceries'],
+      'independent': ['Legacy', 'Groceries', 'Health'],
+      'replacement': ['Legacy', 'Health', 'Transport'],
+      'acknowledge_old': ['Legacy', 'Health', 'Transport'],
+      'reversed_category': 'Food',
+      'reversal': ['Legacy', 'Health'],
+      'repeated': ['Legacy', 'Health'],
+      'deleted': true,
+      'delete_queue': ['Legacy'],
+    });
   });
 }

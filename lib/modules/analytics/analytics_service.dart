@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../core/db/app_database.dart';
@@ -49,9 +50,12 @@ class AnalyticsService {
       AppLogger.error('AnalyticsService', 'Analytics sync failed',
           error: 'HTTP ${response.statusCode}');
       return 'Analytics server returned HTTP ${response.statusCode}; events kept in local queue.';
-    } catch (e, st) {
-      AppLogger.error('AnalyticsService', 'Analytics sync failed with exception', error: e, stackTrace: st);
-      return 'Analytics sync failed ($e); ${events.length} events remain safely queued.';
+    } on http.ClientException {
+      AppLogger.error('AnalyticsService', 'Analytics sync failed', error: 'Network error');
+      return 'Analytics sync failed due to a network error; ${events.length} events remain safely queued.';
+    } on TimeoutException {
+      AppLogger.error('AnalyticsService', 'Analytics sync failed', error: 'Request timed out');
+      return 'Analytics sync failed because the request timed out; ${events.length} events remain safely queued.';
     }
   }
 }

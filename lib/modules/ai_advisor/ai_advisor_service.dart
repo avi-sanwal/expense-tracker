@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -114,9 +115,15 @@ Give 3 short, actionable expense management tips tailored to these numbers.
         AppLogger.error('AiAdvisorService', 'OpenAI API error', error: 'HTTP ${res.statusCode}');
         return 'OpenAI API error (HTTP ${res.statusCode}). Check Logs in Settings for details.';
       }
-    } catch (e, st) {
-      AppLogger.error('AiAdvisorService', 'AI request failed', error: e, stackTrace: st);
-      return 'AI request failed ($e). Check Logs in Settings for details.';
+    } on FormatException {
+      AppLogger.error('AiAdvisorService', 'AI request failed', error: 'Invalid response format');
+      return 'AI request failed: invalid response format. Check Logs in Settings for details.';
+    } on http.ClientException {
+      AppLogger.error('AiAdvisorService', 'AI request failed', error: 'Network error');
+      return 'AI request failed due to a network error. Check Logs in Settings for details.';
+    } on TimeoutException {
+      AppLogger.error('AiAdvisorService', 'AI request failed', error: 'Request timed out');
+      return 'AI request failed because the request timed out. Check Logs in Settings for details.';
     }
   }
 }
