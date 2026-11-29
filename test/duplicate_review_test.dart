@@ -65,6 +65,11 @@ void main() {
           statements.add(sql);
           return null;
         case 'update':
+          if (sql.startsWith('DELETE FROM analytics_queue')) return 0;
+          if (sql.startsWith('DELETE FROM transactions')) {
+            rows.removeWhere((r) => r['id'] == values.last);
+            return 1;
+          }
           final row = rows.singleWhere((r) => r['id'] == values.last);
           if (sql.contains('possible_duplicate')) row['possible_duplicate'] = values.first;
           return 1;
@@ -92,7 +97,10 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('Candidate'), 200, scrollable: find.byType(Scrollable).first);
     final card = find.ancestor(of: find.text('Candidate'), matching: find.byType(Card));
-    await tester.tap(find.descendant(of: card, matching: find.text('Keep')));
+    final keep = find.descendant(of: card, matching: find.text('Keep'));
+    await tester.ensureVisible(keep);
+    await tester.pumpAndSettle();
+    await tester.tap(keep);
     await tester.pumpAndSettle();
     expect(rows.singleWhere((r) => r['id'] == 2)['possible_duplicate'], 0);
     expect(rows.singleWhere((r) => r['id'] == 2)['needs_review'], 1);
@@ -103,7 +111,10 @@ void main() {
 
     await tester.scrollUntilVisible(find.text('Candidate Saving'), 200, scrollable: find.byType(Scrollable).first);
     final savingsCard = find.ancestor(of: find.text('Candidate Saving'), matching: find.byType(Card));
-    await tester.tap(find.descendant(of: savingsCard, matching: find.text('Delete')));
+    final delete = find.descendant(of: savingsCard, matching: find.text('Delete'));
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
     await tester.pumpAndSettle();

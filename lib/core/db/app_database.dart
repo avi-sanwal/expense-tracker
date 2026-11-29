@@ -105,7 +105,7 @@ class AppDatabase {
       final possibleDuplicate = rows.isNotEmpty;
       await transaction.insert(
         'transactions',
-        item.copyWith(needsReview: item.needsReview || possibleDuplicate).toMap(),
+        item.copyWith(possibleDuplicate: item.possibleDuplicate || possibleDuplicate).toMap(),
       );
       return possibleDuplicate;
     });
