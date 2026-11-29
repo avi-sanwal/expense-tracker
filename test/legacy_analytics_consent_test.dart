@@ -124,6 +124,8 @@ void main() {
       expect(queued.map((row) => row['id']), [3],
           reason: 'a legacy event added after the disclosure was not approved');
       queued.single['id'] = null;
+      tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger)).clearSnackBars();
+      await tester.pumpAndSettle();
       await tester.tap(sync);
       await tester.pumpAndSettle();
       expect(sent, hasLength(2));
