@@ -83,15 +83,16 @@ void main() {
   });
 
   test('a different purchase with the same amount is saved', () async {
-    await AlertParser.processAndSave('Rs. 500 paid at New Shop', source: 'alert');
+    await AlertParser.processAndSave('Rs. 500 paid at Swiggy', source: 'alert');
 
     expect(inserted, 1, reason: 'an unrelated same-amount purchase must not be discarded');
     expect(updated, 0);
     expect(saved, containsPair('amount', 500.0));
-    expect(saved, containsPair('merchant', 'New Shop'));
+    expect(saved, containsPair('merchant', 'Swiggy'));
     expect(saved, containsPair('source', 'alert'));
     expect(saved, containsPair('type', 'expense'));
-    expect(saved, containsPair('needs_review', 1));
+    expect(saved, containsPair('needs_review', 0));
+    expect(saved, containsPair('possible_duplicate', 1));
     expect(DateTime.tryParse(saved!['timestamp'] as String), isNotNull);
   });
 
@@ -104,5 +105,6 @@ void main() {
     expect(inserted, 1, reason: 'the order alert should be retained for review');
     expect(saved, containsPair('merchant', 'New Shop'));
     expect(saved, containsPair('needs_review', 1));
+    expect(saved, containsPair('possible_duplicate', 1));
   });
 }

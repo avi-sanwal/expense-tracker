@@ -83,6 +83,20 @@ void main() {
     expect(logs, isNot(contains('sample-private-response')));
   });
 
+  test('analytics network failures omit exception details', () async {
+    final result = await http.runWithClient(
+      () => AnalyticsService.flushCorrections('https://example.com/events?token=sample-secret'),
+      () => MockClient((request) async => throw http.ClientException('sample-private-exception', request.url)),
+    );
+
+    final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
+    expect(result, contains('failed'));
+    expect(result, isNot(contains('sample-secret')));
+    expect(result, isNot(contains('sample-private-exception')));
+    expect(logs, isNot(contains('sample-secret')));
+    expect(logs, isNot(contains('sample-private-exception')));
+  });
+
   for (final provider in AiProvider.values) {
     test('${provider.name} failure diagnostics omit response body', () async {
       final result = await http.runWithClient(
@@ -100,6 +114,47 @@ void main() {
       final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
       expect(logs, contains('HTTP 503'));
       expect(logs, isNot(contains('sample-private-response')));
+    });
+
+    test('${provider.name} malformed response omits body from errors', () async {
+      final result = await http.runWithClient(
+        () => AiAdvisorService.getSpendingSuggestions(
+          provider: provider,
+          categoryTotals: const {},
+          monthlySpent: 0,
+          monthlyLimit: 100,
+          monthlySavings: 0,
+        ),
+        () => MockClient((_) async => http.Response('sample-private-response', 200)),
+      );
+
+      final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
+      expect(result, contains('failed'));
+      expect(result, isNot(contains('sample-private-response')));
+      expect(logs, isNot(contains('sample-private-response')));
+    });
+
+    test('${provider.name} network failures omit exception details', () async {
+      final result = await http.runWithClient(
+        () => AiAdvisorService.getSpendingSuggestions(
+          provider: provider,
+          categoryTotals: const {},
+          monthlySpent: 0,
+          monthlyLimit: 100,
+          monthlySavings: 0,
+        ),
+        () => MockClient((_) async => throw http.ClientException(
+              'sample-private-exception',
+              Uri.parse('https://example.com/?token=sample-secret'),
+            )),
+      );
+
+      final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
+      expect(result, contains('failed'));
+      expect(result, isNot(contains('sample-secret')));
+      expect(result, isNot(contains('sample-private-exception')));
+      expect(logs, isNot(contains('sample-secret')));
+      expect(logs, isNot(contains('sample-private-exception')));
     });
   }
 }
