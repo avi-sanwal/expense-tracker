@@ -268,6 +268,7 @@ class AppDatabase {
     return rows
         .map((r) => AnalyticsEvent(
               id: r['id'] as int?,
+              transactionId: r['transaction_id'] as int?,
               keywordToken: r['keyword_token'] as String,
               predictedCategory: r['predicted_category'] as String,
               correctedCategory: r['corrected_category'] as String,

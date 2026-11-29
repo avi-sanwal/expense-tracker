@@ -37,6 +37,7 @@ void main() {
             return [
               {
                 'id': 1,
+                'transaction_id': 42,
                 'keyword_token': 'sample',
                 'predicted_category': 'Other',
                 'corrected_category': 'Food',

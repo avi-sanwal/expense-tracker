@@ -109,6 +109,11 @@ void main() {
 
       await tester.tap(sync);
       await tester.pumpAndSettle();
+      queued.add({
+        'id': 3, 'transaction_id': null, 'keyword_token': 'new-legacy',
+        'predicted_category': 'Food', 'corrected_category': 'Other',
+        'timestamp': '2026-01-03T00:00:00',
+      });
       await tester.tap(find.text('Send all'));
       await tester.pumpAndSettle();
       expect(sent, hasLength(2));
@@ -116,7 +121,13 @@ void main() {
       expect(olderEvents, hasLength(1));
       expect(olderEvents.single['keyword_token'], 'legacy');
       expect(olderEvents.single, isNot(contains('transaction_id')));
-      expect(queued, isEmpty);
+      expect(queued.map((row) => row['id']), [3],
+          reason: 'a legacy event added after the disclosure was not approved');
+      queued.single['id'] = null;
+      await tester.tap(sync);
+      await tester.pumpAndSettle();
+      expect(sent, hasLength(2));
+      expect(find.text('An older correction cannot be synced because its ID is missing.'), findsOneWidget);
     }, () => MockClient((request) async {
       sent.add(jsonDecode(request.body) as Map<String, dynamic>);
       return http.Response('', verifyServiceDefault ? 503 : 200);

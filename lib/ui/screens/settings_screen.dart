@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
@@ -30,6 +31,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _geminiCtrl = TextEditingController();
   final _openaiCtrl = TextEditingController();
   final _analyticsUrlCtrl = TextEditingController();
+  bool _syncingAnalytics = false;
 
   @override
   void initState() {
@@ -132,6 +134,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SnackBar(content: Text('Notification app selection is available on Android.')),
       );
     }
+  }
+
+  Future<void> _syncAnalytics() async {
+    setState(() => _syncingAnalytics = true);
+    try {
+      final events = await AppDatabase.instance.getQueuedAnalytics();
+      final legacyEvents = events.where((event) => event.transactionId == null).toList();
+      if (!mounted) return;
+      var approvedLegacyIds = <int>{};
+      if (legacyEvents.isNotEmpty) {
+        if (legacyEvents.any((event) => event.id == null)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('An older correction cannot be synced because its ID is missing.')),
+          );
+          return;
+        }
+        final sendAll = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Older corrections may be outdated'),
+            content: Text(
+              '${legacyEvents.length} older corrections could not be linked to a transaction '
+              'and may no longer match your records. Choose whether to send them.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Send current only')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Send all')),
+            ],
+          ),
+        );
+        if (!mounted || sendAll == null) return;
+        if (sendAll) approvedLegacyIds = legacyEvents.map((event) => event.id!).toSet();
+      }
+      final message = await AnalyticsService.flushCorrections(
+        _analyticsUrlCtrl.text,
+        approvedLegacyIds: approvedLegacyIds,
+      );
+      if (!mounted) return;
+      widget.onUpdated();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } on DatabaseException {
+      _showAnalyticsSyncError();
+    } on PlatformException {
+      _showAnalyticsSyncError();
+    } finally {
+      if (mounted) setState(() => _syncingAnalytics = false);
+    }
+  }
+
+  void _showAnalyticsSyncError() {
+    AppLogger.error('SettingsScreen', 'Could not sync analytics');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not sync analytics. Please try again.')),
+    );
   }
 
   void _showLocalLogs() {
@@ -321,12 +380,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 FilledButton.tonal(
-                  onPressed: () async {
-                    final msg = await AnalyticsService.flushCorrections(_analyticsUrlCtrl.text);
-                    widget.onUpdated();
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                  },
+                  onPressed: _syncingAnalytics ? null : _syncAnalytics,
                   child: Text('Sync Anonymised Analytics (${widget.analyticsQueueCount} queued)'),
                 ),
                 const Divider(height: 24),

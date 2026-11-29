@@ -7,7 +7,10 @@ import 'analytics_endpoint.dart';
 
 class AnalyticsService {
   /// Network Call #1: Sends ONLY anonymised category-correction events to your analytics backend.
-  static Future<String> flushCorrections(String endpointUrl) async {
+  static Future<String> flushCorrections(
+    String endpointUrl, {
+    Set<int> approvedLegacyIds = const {},
+  }) async {
     final endpoint = endpointUrl.trim();
     Uri? uri;
     if (endpoint.isNotEmpty) {
@@ -20,15 +23,21 @@ class AnalyticsService {
     }
 
     final db = AppDatabase.instance;
-    final events = await db.getQueuedAnalytics();
-    if (events.isEmpty) {
+    final queuedEvents = await db.getQueuedAnalytics();
+    if (queuedEvents.isEmpty) {
       AppLogger.info('AnalyticsService', 'Flush skipped: queue is empty');
       return 'No queued analytics events to send.';
     }
 
     if (endpoint.isEmpty) {
       AppLogger.warn('AnalyticsService', 'Flush skipped: no endpoint URL configured');
-      return '${events.length} events queued locally (add your analytics endpoint URL in Settings to sync).';
+      return '${queuedEvents.length} events queued locally (add your analytics endpoint URL in Settings to sync).';
+    }
+
+    final events = queuedEvents.where((event) =>
+        event.transactionId != null || approvedLegacyIds.contains(event.id)).toList();
+    if (events.isEmpty) {
+      return 'Older corrections remain queued until you choose whether to send them.';
     }
 
     try {

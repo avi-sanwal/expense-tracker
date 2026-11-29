@@ -130,6 +130,7 @@ class BankTemplate {
 
 class AnalyticsEvent {
   final int? id;
+  final int? transactionId;
   final String keywordToken;
   final String predictedCategory;
   final String correctedCategory;
@@ -137,6 +138,7 @@ class AnalyticsEvent {
 
   const AnalyticsEvent({
     this.id,
+    this.transactionId,
     required this.keywordToken,
     required this.predictedCategory,
     required this.correctedCategory,
