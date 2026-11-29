@@ -27,6 +27,7 @@ void main() {
       final arguments = call.arguments as Map<Object?, Object?>?;
       final sql = arguments?['sql'] as String? ?? '';
       final values = List<Object?>.from(arguments?['arguments'] as List? ?? []);
+      try {
       switch (call.method) {
         case 'getDatabasesPath':
           return '/sample';
@@ -44,6 +45,18 @@ void main() {
           if (sql.contains('FROM analytics_queue')) return queued;
           return <Map<String, Object?>>[];
         case 'update':
+          if (sql.startsWith('DELETE')) {
+            if (sql.contains('FROM transactions')) {
+              return finalCategories.remove(values.single as int) == null ? 0 : 1;
+            }
+            final before = queued.length;
+            if (sql.contains('transaction_id')) {
+              queued.removeWhere((row) => row['transaction_id'] == values.single);
+            } else {
+              queued.removeWhere((row) => values.contains(row['id']));
+            }
+            return before - queued.length;
+          }
           final assignments = RegExp(r'SET (.+) WHERE').firstMatch(sql)!.group(1)!.split(',');
           final categoryIndex = assignments.indexWhere((entry) => entry.trim().startsWith('final_category'));
           finalCategories[values.last as int] = values[categoryIndex] as String;
@@ -56,21 +69,13 @@ void main() {
           }
           queued.add(row);
           return nextQueueId;
-        case 'delete':
-          if (sql.contains('FROM transactions')) {
-            return finalCategories.remove(values.single as int) == null ? 0 : 1;
-          }
-          final before = queued.length;
-          if (sql.contains('transaction_id')) {
-            queued.removeWhere((row) => row['transaction_id'] == values.single);
-          } else {
-            queued.removeWhere((row) => values.contains(row['id']));
-          }
-          return before - queued.length;
         case 'execute':
           return null;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
+      }
+      } catch (error) {
+        throw StateError('Mock failed for ${call.method}: $sql; $values; $error');
       }
     });
     addTearDown(() {
