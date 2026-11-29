@@ -13,6 +13,7 @@ void main() {
   var inserted = 0;
   var updated = 0;
   var reviewCandidate = false;
+  Map<String, Object?>? saved;
 
   setUpAll(() async {
     await HeuristicCategoriser.loadFromAsset();
@@ -51,6 +52,12 @@ void main() {
           return <Map<String, Object?>>[];
         case 'insert':
           inserted++;
+          final columns = sql.substring(sql.indexOf('(') + 1, sql.indexOf(')'))
+              .split(',')
+              .map((column) => column.trim().replaceAll('"', ''))
+              .toList();
+          final values = List<Object?>.from(arguments?['arguments'] as List);
+          saved = Map.fromIterables(columns, values);
           return inserted + 1;
         case 'update':
           updated++;
@@ -67,6 +74,7 @@ void main() {
     inserted = 0;
     updated = 0;
     reviewCandidate = false;
+    saved = null;
   });
 
   tearDownAll(() {
@@ -75,18 +83,26 @@ void main() {
   });
 
   test('a different purchase with the same amount is saved', () async {
-    await AlertParser.processAndSave('Rs. 500 paid at New Shop');
+    await AlertParser.processAndSave('Rs. 500 paid at New Shop', source: 'alert');
 
     expect(inserted, 1, reason: 'an unrelated same-amount purchase must not be discarded');
     expect(updated, 0);
+    expect(saved, containsPair('amount', 500.0));
+    expect(saved, containsPair('merchant', 'New Shop'));
+    expect(saved, containsPair('source', 'alert'));
+    expect(saved, containsPair('type', 'expense'));
+    expect(saved, containsPair('needs_review', 1));
+    expect(DateTime.tryParse(saved!['timestamp'] as String), isNotNull);
   });
 
   test('an order alert does not overwrite an unrelated review transaction', () async {
     reviewCandidate = true;
 
-    await AlertParser.processAndSave('Rs. 500 ordered: New Shop order confirmed');
+    await AlertParser.processAndSave('Rs. 500 paid at New Shop on 29 Nov. Order confirmed');
 
     expect(updated, 0, reason: 'an amount match does not identify the same purchase');
     expect(inserted, 1, reason: 'the order alert should be retained for review');
+    expect(saved, containsPair('merchant', 'New Shop'));
+    expect(saved, containsPair('needs_review', 1));
   });
 }

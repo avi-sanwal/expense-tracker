@@ -72,16 +72,25 @@ class AppDatabase {
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
   }
 
-  Future<bool> isDuplicateWithinMinutes(double amount, DateTime timestamp, {int minutes = 5}) async {
+  Future<bool> insertAlertWithPossibleDuplicate(TransactionItem item) async {
     final db = await database;
-    final start = timestamp.subtract(Duration(minutes: minutes)).toIso8601String();
-    final end = timestamp.add(Duration(minutes: minutes)).toIso8601String();
-    final rows = await db.query(
-      'transactions',
-      where: 'amount = ? AND timestamp BETWEEN ? AND ?',
-      whereArgs: [amount, start, end],
-    );
-    return rows.isNotEmpty;
+    final start = item.timestamp.subtract(const Duration(minutes: 5)).toIso8601String();
+    final end = item.timestamp.add(const Duration(minutes: 5)).toIso8601String();
+    return db.transaction((transaction) async {
+      final rows = await transaction.query(
+        'transactions',
+        columns: ['id'],
+        where: 'amount = ? AND timestamp BETWEEN ? AND ?',
+        whereArgs: [item.amount, start, end],
+        limit: 1,
+      );
+      final possibleDuplicate = rows.isNotEmpty;
+      await transaction.insert(
+        'transactions',
+        item.copyWith(needsReview: item.needsReview || possibleDuplicate).toMap(),
+      );
+      return possibleDuplicate;
+    });
   }
 
   Future<bool> isDuplicateWithinDays(double amount, DateTime date, {int days = 2}) async {
@@ -96,20 +105,6 @@ class AppDatabase {
     return rows.isNotEmpty;
   }
 
-  Future<TransactionItem?> findGenericWalletSpend(double amount, DateTime timestamp, {int minutes = 5}) async {
-    final db = await database;
-    final start = timestamp.subtract(Duration(minutes: minutes)).toIso8601String();
-    final end = timestamp.add(Duration(minutes: minutes)).toIso8601String();
-    final rows = await db.query(
-      'transactions',
-      where: 'amount = ? AND needs_review = 1 AND timestamp BETWEEN ? AND ?',
-      whereArgs: [amount, start, end],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return TransactionItem.fromMap(rows.first);
-  }
-
   Future<int> insertTransaction(TransactionItem item) async {
     final db = await database;
     return db.insert('transactions', item.toMap());
@@ -122,21 +117,6 @@ class AppDatabase {
         await transaction.insert('transactions', item.toMap());
       }
     });
-  }
-
-  Future<void> enrichTransaction(int id, String newMerchant, String newCategory) async {
-    final db = await database;
-    await db.update(
-      'transactions',
-      {
-        'merchant': newMerchant,
-        'auto_category': newCategory,
-        'final_category': newCategory,
-        'needs_review': 0,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
   }
 
   Future<List<TransactionItem>> getAllTransactions() async {

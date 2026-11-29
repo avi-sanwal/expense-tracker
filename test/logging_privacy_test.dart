@@ -47,6 +47,8 @@ void main() {
           return <Map<String, Object?>>[];
         case 'insert':
           return 1;
+        case 'execute':
+          return null;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
       }
