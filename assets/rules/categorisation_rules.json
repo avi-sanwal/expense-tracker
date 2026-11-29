@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "categories": [
+    "Food & Dining",
+    "Groceries",
+    "Transport",
+    "Utilities & Bills",
+    "Shopping",
+    "Entertainment",
+    "Health",
+    "Savings & SIP",
+    "Transfer / Ignore",
+    "Other"
+  ],
+  "negative_filter_phrases": [
+    "due on",
+    "payment reminder",
+    "reward points",
+    "worth rs",
+    "portfolio disclosure",
+    "securities balance",
+    "funds/securities balance",
+    "otp",
+    "one time password",
+    "nfo is live",
+    "activate upi"
+  ],
+  "transfer_keywords": [
+    "amazon pay balance",
+    "auto reload",
+    "load@rapl",
+    "wallet reload",
+    "added to your amazon pay",
+    "credit card bill",
+    "cc payment",
+    "self transfer"
+  ],
+  "savings_keywords": [
+    "sip",
+    "mutual fund",
+    "zerodha",
+    "groww",
+    "kuvera",
+    "coin",
+    "nps",
+    "protean",
+    "ppf",
+    "cams",
+    "kfintech",
+    "ppfas",
+    "nippon",
+    "motilal oswal",
+    "dsp mutual"
+  ],
+  "refund_keywords": [
+    "refund",
+    "refunded",
+    "reversed",
+    "cashback",
+    "credited back"
+  ],
+  "generic_marketplaces": [
+    "amazon.in",
+    "flipkart"
+  ],
+  "category_keywords": {
+    "Food & Dining": [
+      "swiggy",
+      "zomato",
+      "cafe",
+      "coffee",
+      "restaurant",
+      "lunch",
+      "dinner",
+      "chai",
+      "pizza",
+      "hotel"
+    ],
+    "Groceries": [
+      "bigbasket",
+      "blinkit",
+      "zepto",
+      "instamart",
+      "dmart",
+      "grocery",
+      "milk",
+      "supermarket"
+    ],
+    "Transport": [
+      "uber",
+      "ola",
+      "rapido",
+      "metro",
+      "petrol",
+      "diesel",
+      "fuel",
+      "irctc",
+      "indigo",
+      "goindigo",
+      "flight",
+      "boarding pass"
+    ],
+    "Utilities & Bills": [
+      "electricity",
+      "water",
+      "wifi",
+      "broadband",
+      "jio",
+      "airtel",
+      "recharge",
+      "gas",
+      "rent"
+    ],
+    "Shopping": [
+      "amazon.in",
+      "amazon",
+      "flipkart",
+      "myntra",
+      "ajio",
+      "mall",
+      "electronics"
+    ],
+    "Entertainment": [
+      "netflix",
+      "prime",
+      "hotstar",
+      "spotify",
+      "pvr",
+      "inox",
+      "bookmyshow"
+    ],
+    "Health": [
+      "pharmacy",
+      "apollo",
+      "1mg",
+      "pharmeasy",
+      "doctor",
+      "hospital",
+      "medicine",
+      "gym"
+    ]
+  }
+}
