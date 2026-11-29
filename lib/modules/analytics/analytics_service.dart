@@ -47,7 +47,7 @@ class AnalyticsService {
         return 'Synced ${events.length} anonymised correction events.';
       }
       AppLogger.error('AnalyticsService', 'Analytics sync failed',
-          error: 'HTTP ${response.statusCode}: ${response.body}');
+          error: 'HTTP ${response.statusCode}');
       return 'Analytics server returned HTTP ${response.statusCode}; events kept in local queue.';
     } catch (e, st) {
       AppLogger.error('AnalyticsService', 'Analytics sync failed with exception', error: e, stackTrace: st);

@@ -115,13 +115,13 @@ class AlertParser {
         if (pendingWallet != null && pendingWallet.id != null) {
           final enriched = HeuristicCategoriser.categorize(parsed.merchant, rules);
           await db.enrichTransaction(pendingWallet.id!, parsed.merchant, enriched.category);
-          AppLogger.info('AlertParser', 'Enriched wallet spend #${pendingWallet.id} with "${parsed.merchant}"');
+          AppLogger.info('AlertParser', 'Enriched wallet spend');
           return 'Enriched wallet spend with "${parsed.merchant}" → ${enriched.category}';
         }
       }
 
       if (await db.isDuplicateWithinMinutes(parsed.amount, parsed.timestamp)) {
-        AppLogger.info('AlertParser', 'Skipped duplicate alert (₹${parsed.amount} within ±5 min)');
+        AppLogger.info('AlertParser', 'Skipped duplicate alert within five minutes');
         return 'Skipped duplicate alert (same amount within 5 minutes)';
       }
 
@@ -138,7 +138,7 @@ class AlertParser {
           needsReview: result.needsReview,
         ),
       );
-      AppLogger.info('AlertParser', 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant}');
+      AppLogger.info('AlertParser', 'Logged transaction');
       return 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant} (${result.category})';
     } catch (e, st) {
       AppLogger.error('AlertParser', 'Failed to process alert', error: e, stackTrace: st);

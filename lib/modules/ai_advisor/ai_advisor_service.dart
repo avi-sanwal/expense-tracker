@@ -90,7 +90,7 @@ Give 3 short, actionable expense management tips tailored to these numbers.
           AppLogger.info('AiAdvisorService', 'Received Gemini suggestions');
           return json['candidates']?[0]?['content']?['parts']?[0]?['text'] as String? ?? 'No suggestion returned.';
         }
-        AppLogger.error('AiAdvisorService', 'Gemini API error', error: 'HTTP ${res.statusCode}: ${res.body}');
+        AppLogger.error('AiAdvisorService', 'Gemini API error', error: 'HTTP ${res.statusCode}');
         return 'Gemini API error (HTTP ${res.statusCode}). Check Logs in Settings for details.';
       } else {
         final res = await http.post(
@@ -111,7 +111,7 @@ Give 3 short, actionable expense management tips tailored to these numbers.
           AppLogger.info('AiAdvisorService', 'Received OpenAI suggestions');
           return json['choices']?[0]?['message']?['content'] as String? ?? 'No suggestion returned.';
         }
-        AppLogger.error('AiAdvisorService', 'OpenAI API error', error: 'HTTP ${res.statusCode}: ${res.body}');
+        AppLogger.error('AiAdvisorService', 'OpenAI API error', error: 'HTTP ${res.statusCode}');
         return 'OpenAI API error (HTTP ${res.statusCode}). Check Logs in Settings for details.';
       }
     } catch (e, st) {

@@ -157,25 +157,41 @@ class AppDatabase {
     required String? scrubbedToken,
   }) async {
     final db = await database;
-    await db.update(
-      'transactions',
-      {
-        'final_category': newCategory,
-        'is_corrected': newCategory != autoCategory ? 1 : 0,
-        'needs_review': 0,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.transaction((transaction) async {
+      final rows = await transaction.query(
+        'transactions',
+        columns: ['final_category'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Transaction $id not found');
+      }
+      final previousCategory = rows.single['final_category'] as String;
+      await transaction.update(
+        'transactions',
+        {
+          'final_category': newCategory,
+          'is_corrected': newCategory != autoCategory ? 1 : 0,
+          'needs_review': 0,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
 
-    if (scrubbedToken != null && scrubbedToken.isNotEmpty) {
-      await db.insert('analytics_queue', {
-        'keyword_token': scrubbedToken,
-        'predicted_category': autoCategory,
-        'corrected_category': newCategory,
-        'timestamp': DateTime.now().toIso8601String(),
-      });
-    }
+      if (previousCategory != newCategory &&
+          newCategory != autoCategory &&
+          scrubbedToken != null &&
+          scrubbedToken.isNotEmpty) {
+        await transaction.insert('analytics_queue', {
+          'keyword_token': scrubbedToken,
+          'predicted_category': autoCategory,
+          'corrected_category': newCategory,
+          'timestamp': DateTime.now().toIso8601String(),
+        });
+      }
+    });
   }
 
   Future<void> saveLearnedRule(String keyword, String category) async {
