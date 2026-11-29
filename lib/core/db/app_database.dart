@@ -145,7 +145,10 @@ class AppDatabase {
 
   Future<void> deleteTransaction(int id) async {
     final db = await database;
-    await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
+    await db.transaction((transaction) async {
+      await transaction.delete('transactions', where: 'id = ?', whereArgs: [id]);
+      await transaction.delete('analytics_queue', where: 'transaction_id = ?', whereArgs: [id]);
+    });
   }
 
   Future<void> keepPossibleDuplicate(int id) async {
@@ -161,12 +164,15 @@ class AppDatabase {
 
   Future<void> deletePossibleDuplicate(int id) async {
     final db = await database;
-    final deleted = await db.delete(
-      'transactions',
-      where: 'id = ? AND possible_duplicate = 1',
-      whereArgs: [id],
-    );
-    if (deleted != 1) throw StateError('Duplicate candidate is no longer available.');
+    await db.transaction((transaction) async {
+      final deleted = await transaction.delete(
+        'transactions',
+        where: 'id = ? AND possible_duplicate = 1',
+        whereArgs: [id],
+      );
+      if (deleted != 1) throw StateError('Duplicate candidate is no longer available.');
+      await transaction.delete('analytics_queue', where: 'transaction_id = ?', whereArgs: [id]);
+    });
   }
 
   Future<void> updateTransactionCategory({
