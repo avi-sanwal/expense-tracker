@@ -1,0 +1,11 @@
+rules:
+  - id: dart-insecure-http-uri
+    languages: [dart]
+    message: Use HTTPS for network requests instead of an HTTP URI.
+    severity: ERROR
+    pattern: Uri.http(...)
+  - id: dart-accepts-invalid-certificates
+    languages: [dart]
+    message: Do not accept invalid TLS certificates.
+    severity: ERROR
+    pattern: $CLIENT.badCertificateCallback = (...) => true

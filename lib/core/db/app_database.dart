@@ -115,6 +115,15 @@ class AppDatabase {
     return db.insert('transactions', item.toMap());
   }
 
+  Future<void> insertImportedTransactions(List<TransactionItem> items) async {
+    final db = await database;
+    await db.transaction((transaction) async {
+      for (final item in items) {
+        await transaction.insert('transactions', item.toMap());
+      }
+    });
+  }
+
   Future<void> enrichTransaction(int id, String newMerchant, String newCategory) async {
     final db = await database;
     await db.update(

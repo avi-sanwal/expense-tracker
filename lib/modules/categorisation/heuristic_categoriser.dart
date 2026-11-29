@@ -69,16 +69,23 @@ class HeuristicCategoriser {
 
   static List<String> get categories => _rules.categories;
 
+  static bool _matchesKeyword(String text, String keyword) {
+    final pattern = RegExp(
+      r'(^|[^a-z0-9])' + RegExp.escape(keyword.toLowerCase()) + r'(?=$|[^a-z0-9])',
+    );
+    return pattern.hasMatch(text);
+  }
+
   static bool isNonTransactionAlert(String rawText) {
     final lower = rawText.toLowerCase();
-    return _rules.negativeFilterPhrases.any(lower.contains);
+    return _rules.negativeFilterPhrases.any((phrase) => _matchesKeyword(lower, phrase));
   }
 
   static TransactionType classifyType(String text) {
     final lower = text.toLowerCase();
-    if (_rules.transferKeywords.any(lower.contains)) return TransactionType.transfer;
-    if (_rules.savingsKeywords.any(lower.contains)) return TransactionType.savings;
-    if (_rules.refundKeywords.any(lower.contains)) return TransactionType.refund;
+    if (_rules.transferKeywords.any((keyword) => _matchesKeyword(lower, keyword))) return TransactionType.transfer;
+    if (_rules.savingsKeywords.any((keyword) => _matchesKeyword(lower, keyword))) return TransactionType.savings;
+    if (_rules.refundKeywords.any((keyword) => _matchesKeyword(lower, keyword))) return TransactionType.refund;
     return TransactionType.expense;
   }
 
@@ -95,15 +102,15 @@ class HeuristicCategoriser {
 
     // Tier 1: User-learned local DB rules
     for (final entry in learnedRules.entries) {
-      if (entry.key.isNotEmpty && lower.contains(entry.key)) {
+      if (entry.key.isNotEmpty && _matchesKeyword(lower, entry.key)) {
         return CategorisationResult(type: txType, category: entry.value, needsReview: false);
       }
     }
 
     // Tier 2: Bundled JSON resource rules
     for (final entry in _rules.categoryKeywords.entries) {
-      if (entry.value.any(lower.contains)) {
-        final isGeneric = _rules.genericMarketplaces.any(lower.contains);
+      if (entry.value.any((keyword) => _matchesKeyword(lower, keyword))) {
+        final isGeneric = _rules.genericMarketplaces.any((keyword) => _matchesKeyword(lower, keyword));
         return CategorisationResult(type: txType, category: entry.key, needsReview: isGeneric);
       }
     }
@@ -125,7 +132,7 @@ class HeuristicCategoriser {
 
     for (final keywords in _rules.categoryKeywords.values) {
       for (final kw in keywords) {
-        if (lower.contains(kw)) return kw;
+        if (_matchesKeyword(lower, kw)) return kw;
       }
     }
     return 'custom_merchant';

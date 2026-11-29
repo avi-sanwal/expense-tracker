@@ -74,6 +74,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _selectNotificationApps() async {
+    try {
+      final apps = await AlertParser.getNotificationApps();
+      if (!mounted) return;
+      final selected = {for (final app in apps) if (app.selected) app.packageName};
+      final result = await showDialog<Set<String>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: const Text('Select notification apps'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: apps.isEmpty
+                  ? const Text('No launchable apps were found.')
+                  : ListView(
+                      shrinkWrap: true,
+                      children: [
+                        const Text('Only launchable apps are listed. Select the apps whose notifications you want to process.'),
+                        for (final app in apps)
+                          CheckboxListTile(
+                            title: Text(app.label),
+                            subtitle: Text(app.packageName),
+                            value: selected.contains(app.packageName),
+                            onChanged: (value) => setDialogState(() {
+                              if (value == true) {
+                                selected.add(app.packageName);
+                              } else {
+                                selected.remove(app.packageName);
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, selected), child: const Text('Save')),
+            ],
+          ),
+        ),
+      );
+      if (result == null) return;
+      await AlertParser.setNotificationApps(result);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Notification app selection saved.')),
+      );
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? 'Could not configure notification apps.')),
+      );
+    } on MissingPluginException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Notification app selection is available on Android.')),
+      );
+    }
+  }
+
   void _showLocalLogs() {
     final logs = AppLogger.entries;
     showDialog(
@@ -152,18 +212,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Text('Auto-Logging (Optional)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Card(
-          child: ListTile(
-            title: const Text('Android Notification Access'),
-            subtitle: const Text('Optional: reads bank/UPI notifications only (never Accessibility).'),
-            trailing: FilledButton.tonal(
-              onPressed: () async {
-                final err = await AlertParser.openNotificationSettings();
-                if (err != null && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
-                }
-              },
-              child: const Text('Settings'),
-            ),
+          child: Column(
+            children: [
+              ListTile(
+                title: const Text('Android Notification Access'),
+                subtitle: const Text('Choose apps to process their notifications while Expense Log is open. No apps are selected by default.'),
+                trailing: FilledButton.tonal(
+                  onPressed: () async {
+                    final err = await AlertParser.openNotificationSettings();
+                    if (err != null && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                    }
+                  },
+                  child: const Text('Settings'),
+                ),
+              ),
+              TextButton(
+                onPressed: _selectNotificationApps,
+                child: const Text('Select notification apps'),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 16),

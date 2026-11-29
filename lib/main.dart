@@ -82,7 +82,7 @@ class _AppShellState extends State<AppShell> {
     final items = await _db.getAllTransactions();
     final rules = await _db.getLearnedRules();
     final targets = await _db.getTargets();
-    final qCount = await _db.getAnalyticsQueueCount();
+    final qCount = (await _db.getQueuedAnalytics()).length;
     if (!mounted) return;
     setState(() {
       _items = items;
@@ -97,15 +97,19 @@ class _AppShellState extends State<AppShell> {
     final now = DateTime.now();
     return _items.where((tx) {
       if (tx.type == TransactionType.transfer || tx.type == TransactionType.savings) return false;
-      if (monthlyOnly) return tx.timestamp.year == now.year && tx.timestamp.month == now.month;
-      return tx.timestamp.year == now.year;
+      final local = tx.timestamp.toLocal();
+      if (monthlyOnly) return local.year == now.year && local.month == now.month;
+      return local.year == now.year;
     }).fold(0.0, (sum, tx) => tx.type == TransactionType.refund ? sum - tx.amount : sum + tx.amount);
   }
 
   double _monthlySavings() {
     final now = DateTime.now();
     return _items
-        .where((tx) => tx.type == TransactionType.savings && tx.timestamp.year == now.year && tx.timestamp.month == now.month)
+        .where((tx) {
+          final local = tx.timestamp.toLocal();
+          return tx.type == TransactionType.savings && local.year == now.year && local.month == now.month;
+        })
         .fold(0.0, (sum, tx) => sum + tx.amount);
   }
 

@@ -13,11 +13,42 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.expenselog/notifications_control")
             .setMethodCallHandler { call, result ->
-                if (call.method == "openNotificationSettings") {
-                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    result.success(true)
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "openNotificationSettings" -> {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        result.success(true)
+                    }
+                    "getNotificationApps" -> {
+                        val selected = getSharedPreferences(NotificationCaptureService.PREFERENCES, MODE_PRIVATE)
+                            .getStringSet(NotificationCaptureService.ALLOWED_PACKAGES, emptySet()) ?: emptySet()
+                        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        val apps = packageManager.queryIntentActivities(launcherIntent, 0)
+                            .distinctBy { it.activityInfo.packageName }
+                            .map {
+                                val packageName = it.activityInfo.packageName
+                                mapOf(
+                                    "packageName" to packageName,
+                                    "label" to it.loadLabel(packageManager).toString(),
+                                    "selected" to (packageName in selected),
+                                )
+                            }
+                            .sortedBy { (it["label"] as String).lowercase() }
+                        result.success(apps)
+                    }
+                    "setNotificationApps" -> {
+                        val packages = call.arguments as? List<*>
+                        if (packages == null || packages.any { it !is String || it.isBlank() }) {
+                            result.error("invalid_packages", "Expected a list of package names", null)
+                            return@setMethodCallHandler
+                        }
+                        val saved = getSharedPreferences(NotificationCaptureService.PREFERENCES, MODE_PRIVATE)
+                            .edit()
+                            .putStringSet(NotificationCaptureService.ALLOWED_PACKAGES, packages.filterIsInstance<String>().toSet())
+                            .commit()
+                        if (saved) result.success(null)
+                        else result.error("save_failed", "Could not save notification app selection", null)
+                    }
+                    else -> result.notImplemented()
                 }
             }
 

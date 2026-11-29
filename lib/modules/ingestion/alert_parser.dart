@@ -19,12 +19,35 @@ class ParsedAlert {
   });
 }
 
+class NotificationSource {
+  final String packageName;
+  final String label;
+  final bool selected;
+
+  const NotificationSource({required this.packageName, required this.label, required this.selected});
+}
+
 class AlertParser {
   static const MethodChannel _controlChannel = MethodChannel('com.expenselog/notifications_control');
   static const EventChannel _eventChannel = EventChannel('com.expenselog/notifications_stream');
 
   static Stream<String> get liveNotificationStream =>
       _eventChannel.receiveBroadcastStream().map((event) => event.toString());
+
+  static Future<List<NotificationSource>> getNotificationApps() async {
+    final apps = await _controlChannel.invokeListMethod<Map<Object?, Object?>>('getNotificationApps');
+    if (apps == null) {
+      throw PlatformException(code: 'invalid_response', message: 'Could not load notification apps.');
+    }
+    return apps.map((app) => NotificationSource(
+      packageName: app['packageName'] as String,
+      label: app['label'] as String,
+      selected: app['selected'] as bool,
+    )).toList();
+  }
+
+  static Future<void> setNotificationApps(Set<String> packages) =>
+      _controlChannel.invokeMethod<void>('setNotificationApps', packages.toList());
 
   static Future<String?> openNotificationSettings() async {
     try {

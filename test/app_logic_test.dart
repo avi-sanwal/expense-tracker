@@ -29,7 +29,8 @@ void main() {
   test('PII scrubber blocks VPA handles and personal names', () {
     expect(HeuristicCategoriser.scrubForAnalytics('VPA 1234@okaxis (Rahul)'), isNull);
     expect(HeuristicCategoriser.scrubForAnalytics('Swiggy Lunch Order'), 'swiggy');
-    expect(HeuristicCategoriser.scrubForAnalytics('Local Chai Tapri'), 'custom_merchant');
+    expect(HeuristicCategoriser.scrubForAnalytics('Local Snack Stall'), 'custom_merchant');
+    expect(HeuristicCategoriser.scrubForAnalytics('Local Chai Tapri'), 'chai');
   });
 
   test('AlertParser extracts amount and merchant from real HDFC/Amazon alerts', () {
