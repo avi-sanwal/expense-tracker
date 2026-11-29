@@ -5,6 +5,7 @@ import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dar
 import 'package:expense_log_app/ui/screens/import_screen.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -38,90 +39,53 @@ class _SamplePicker extends FilePickerPlatform {
   }) async => _SampleFile();
 }
 
-class _SampleDatabaseFactory implements DatabaseFactory {
-  _SampleDatabaseFactory(this.db);
-  final _SampleDatabase db;
-
-  @override
-  Future<String> getDatabasesPath() async => '/sample';
-
-  @override
-  Future<Database> openDatabase(String path, {OpenDatabaseOptions? options}) async => db;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _SampleDatabase implements Database {
-  final rows = <Map<String, Object?>>[];
-  int inserts = 0;
-
-  @override
-  Future<List<Map<String, Object?>>> query(String table, {
-    bool? distinct,
-    List<String>? columns,
-    String? where,
-    List<Object?>? whereArgs,
-    String? groupBy,
-    String? having,
-    String? orderBy,
-    int? limit,
-    int? offset,
-  }) async => [];
-
-  @override
-  Future<int> insert(String table, Map<String, Object?> values, {
-    String? nullColumnHack,
-    ConflictAlgorithm? conflictAlgorithm,
-  }) async {
-    inserts++;
-    if (inserts == 2) throw StateError('Storage unavailable');
-    rows.add(Map.of(values));
-    return inserts;
-  }
-
-  @override
-  Future<T> transaction<T>(Future<T> Function(Transaction txn) action, {bool? exclusive}) async {
-    final original = List<Map<String, Object?>>.of(rows);
-    try {
-      return await action(_SampleTransaction(this));
-    } catch (_) {
-      rows..clear()..addAll(original);
-      rethrow;
-    }
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _SampleTransaction implements Transaction {
-  _SampleTransaction(this.db);
-  final _SampleDatabase db;
-
-  @override
-  Future<int> insert(String table, Map<String, Object?> values, {
-    String? nullColumnHack,
-    ConflictAlgorithm? conflictAlgorithm,
-  }) => db.insert(table, values, nullColumnHack: nullColumnHack, conflictAlgorithm: conflictAlgorithm);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('a failed import leaves no partial transaction rows', (tester) async {
     await HeuristicCategoriser.loadFromAsset();
     final oldPicker = FilePickerPlatform.instance;
-    final oldFactory = databaseFactory;
-    final db = _SampleDatabase();
+    final oldFactory = databaseFactoryOrNull;
+    final rows = <List<Object?>>[];
+    var inserts = 0;
+    var transactionStart = 0;
+    const databaseChannel = MethodChannel('com.tekartik.sqflite');
     FilePickerPlatform.instance = _SamplePicker();
-    databaseFactory = _SampleDatabaseFactory(db);
+    databaseFactory = databaseFactorySqflitePlugin;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(databaseChannel, (call) async {
+      final arguments = call.arguments as Map<Object?, Object?>?;
+      final sql = arguments?['sql'] as String? ?? '';
+      switch (call.method) {
+        case 'getDatabasesPath':
+          return '/sample';
+        case 'openDatabase':
+          return {'id': 1};
+        case 'query':
+          if (sql == 'PRAGMA user_version') {
+            return [{'user_version': 1}];
+          }
+          return <Map<String, Object?>>[];
+        case 'execute':
+          if (sql.startsWith('BEGIN')) transactionStart = rows.length;
+          if (sql == 'ROLLBACK') rows.removeRange(transactionStart, rows.length);
+          return null;
+        case 'insert':
+          inserts++;
+          if (inserts == 2) {
+            throw PlatformException(code: 'sqlite_error', message: 'Storage unavailable');
+          }
+          rows.add(List<Object?>.from(arguments?['arguments'] as List));
+          return inserts;
+        default:
+          throw StateError('Unexpected database operation: ${call.method}');
+      }
+    });
     addTearDown(() {
       FilePickerPlatform.instance = oldPicker;
       databaseFactory = oldFactory;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(databaseChannel, null);
     });
 
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ImportScreen(onImported: () {}))));
@@ -131,7 +95,7 @@ void main() {
     await tester.tap(find.text('Confirm & Import Locally'));
     await tester.pumpAndSettle();
 
-    expect(db.rows, isEmpty);
+    expect(rows, isEmpty);
     expect(find.textContaining('Import failed'), findsOneWidget);
   });
 }
