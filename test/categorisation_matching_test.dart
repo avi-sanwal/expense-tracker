@@ -29,4 +29,11 @@ void main() {
     expect(HeuristicCategoriser.scrubForAnalytics('Vegas Theater'), 'custom_merchant');
     expect(HeuristicCategoriser.categorize('Gas Bill', {}).category, 'Utilities & Bills');
   });
+
+  test('learned keywords match whole words, not parts of merchant names', () {
+    final learnedRules = {'gas': 'Fuel'};
+
+    expect(HeuristicCategoriser.categorize('Vegas Theater', learnedRules).category, 'Other');
+    expect(HeuristicCategoriser.categorize('Gas Station', learnedRules).category, 'Fuel');
+  });
 }
