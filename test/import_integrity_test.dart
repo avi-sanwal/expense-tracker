@@ -65,6 +65,9 @@ void main() {
           if (sql == 'PRAGMA user_version') {
             return [{'user_version': 1}];
           }
+          if (sql.contains('FROM transactions')) {
+            return [{'id': 1}];
+          }
           return <Map<String, Object?>>[];
         case 'execute':
           if (sql.startsWith('BEGIN')) transactionStart = rows.length;
@@ -92,6 +95,7 @@ void main() {
     await tester.tap(find.text('Choose CSV or Excel File'));
     await tester.pumpAndSettle();
     expect(find.text('Column Mapper'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
     await tester.scrollUntilVisible(
       find.text('Confirm & Import Locally'),
       250,
@@ -101,6 +105,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(rows, isEmpty);
+    await tester.scrollUntilVisible(
+      find.textContaining('Import failed'),
+      -250,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.textContaining('Import failed'), findsOneWidget);
   });
 }

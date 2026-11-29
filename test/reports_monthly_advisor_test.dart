@@ -31,6 +31,7 @@ void main() {
           body: ReportsScreen(
             transactions: [
               transaction('CurrentMonth', 100, currentMonth),
+              transaction('LocalBoundary', 25, currentMonth.toUtc()),
               transaction('PreviousMonth', 500, previousMonth),
             ],
             monthlyLimit: 1000,
@@ -52,6 +53,7 @@ void main() {
 
     expect(requestBody, isNotNull);
     expect(requestBody, contains('CurrentMonth'));
+    expect(requestBody, contains('LocalBoundary'));
     expect(requestBody, isNot(contains('PreviousMonth')));
   });
 }

@@ -26,16 +26,31 @@ class _ImportScreenState extends State<ImportScreen> {
   List<ImportPreviewRow> _preview = [];
   List<String> _skippedReasons = [];
   String? _errorBanner;
-  bool _skipDuplicates = true;
+  bool _skipDuplicates = false;
+  bool _pickingFile = false;
+  bool _buildingPreview = false;
+  bool _importing = false;
+  int _previewGeneration = 0;
 
   Future<void> _pickFile() async {
+    _previewGeneration++;
+    setState(() {
+      _pickingFile = true;
+      _buildingPreview = false;
+      _preview = [];
+    });
     try {
       final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['csv', 'xlsx', 'xls'],
       );
-      if (file == null) return;
+      if (!mounted) return;
+      if (file == null) {
+        if (_table != null) await _buildPreview();
+        return;
+      }
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
 
       final ext = (file.extension ?? 'csv').toLowerCase();
       final parsed = StatementImporter.parseFileBytes(bytes, ext);
@@ -60,11 +75,19 @@ class _ImportScreenState extends State<ImportScreen> {
         _table = null;
         _preview = [];
       });
+    } finally {
+      if (mounted) setState(() => _pickingFile = false);
     }
   }
 
   Future<void> _buildPreview() async {
     if (_table == null) return;
+    final generation = ++_previewGeneration;
+    setState(() {
+      _buildingPreview = true;
+      _preview = [];
+      _errorBanner = null;
+    });
     try {
       final template = BankTemplate(
         bankName: 'Imported',
@@ -78,34 +101,51 @@ class _ImportScreenState extends State<ImportScreen> {
         template: template,
         sourceType: _fileExt == 'csv' ? 'csv' : 'excel',
       );
+      if (!mounted || generation != _previewGeneration) return;
       setState(() {
         _preview = res.rows;
         _skippedReasons = res.skippedReasons;
         _errorBanner = null;
+        _buildingPreview = false;
       });
     } catch (e, st) {
       AppLogger.error('ImportScreen', 'Preview generation failed', error: e, stackTrace: st);
-      if (!mounted) return;
-      setState(() => _errorBanner = 'Preview error: $e');
+      if (!mounted || generation != _previewGeneration) return;
+      setState(() {
+        _errorBanner = 'Preview error: $e';
+        _buildingPreview = false;
+      });
     }
   }
 
   Future<void> _commitImport() async {
-    final db = AppDatabase.instance;
-    int added = 0;
-    for (final row in _preview) {
-      if (_skipDuplicates && row.isLikelyDuplicate) continue;
-      await db.insertTransaction(row.item);
-      added++;
+    if (_importing || _buildingPreview) return;
+    final items = _preview
+        .where((row) => !_skipDuplicates || !row.isLikelyDuplicate)
+        .map((row) => row.item)
+        .toList();
+    setState(() => _importing = true);
+    try {
+      await AppDatabase.instance.insertImportedTransactions(items);
+    } on Exception catch (error, stackTrace) {
+      AppLogger.error('ImportScreen', 'Statement import failed', error: error, stackTrace: stackTrace);
+      if (!mounted) return;
+      setState(() {
+        _importing = false;
+        _errorBanner = 'Import failed. No transactions were saved.';
+      });
+      return;
     }
-    AppLogger.info('ImportScreen', 'Committed $added imported transactions');
+    if (!mounted) return;
+    AppLogger.info('ImportScreen', 'Committed ${items.length} imported transactions');
     widget.onImported();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Imported $added transactions locally.')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Imported ${items.length} transactions locally.')));
     setState(() {
       _table = null;
       _preview = [];
       _skippedReasons = [];
+      _importing = false;
     });
   }
 
@@ -122,7 +162,7 @@ class _ImportScreenState extends State<ImportScreen> {
         ),
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: _pickFile,
+          onPressed: _importing || _pickingFile ? null : _pickFile,
           icon: const Icon(Icons.upload_file),
           label: const Text('Choose CSV or Excel File'),
         ),
@@ -162,7 +202,7 @@ class _ImportScreenState extends State<ImportScreen> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Skip ±2-day likely duplicates'),
                     value: _skipDuplicates,
-                    onChanged: (v) => setState(() => _skipDuplicates = v),
+                    onChanged: _importing || _pickingFile ? null : (v) => setState(() => _skipDuplicates = v),
                   ),
                 ],
               ),
@@ -194,7 +234,7 @@ class _ImportScreenState extends State<ImportScreen> {
               )),
           const SizedBox(height: 12),
           FilledButton(
-            onPressed: _preview.isEmpty ? null : _commitImport,
+            onPressed: _preview.isEmpty || _buildingPreview || _importing || _pickingFile ? null : _commitImport,
             child: const Text('Confirm & Import Locally'),
           ),
         ],
@@ -211,7 +251,7 @@ class _ImportScreenState extends State<ImportScreen> {
           Text(label, style: const TextStyle(fontSize: 13)),
           DropdownButton<String>(
             value: headers.contains(current) ? current : headers.first,
-            onChanged: (v) {
+            onChanged: _importing || _pickingFile ? null : (v) {
               if (v != null) onChanged(v);
             },
             items: headers.map((h) => DropdownMenuItem(value: h, child: Text(h))).toList(),
