@@ -62,10 +62,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     final advice = await AiAdvisorService.getSpendingSuggestions(
       provider: _provider,
-      categoryTotals: {
-        for (final entry in report.categoryTotals.entries)
-          if (entry.value > 0) entry.key: entry.value,
-      },
+      categoryTotals: report.categoryTotals,
       monthlySpent: report.netSpending,
       monthlyLimit: widget.monthlyLimit,
       monthlySavings: report.savings,

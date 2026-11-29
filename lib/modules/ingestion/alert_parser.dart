@@ -100,11 +100,11 @@ class AlertParser {
       r'(?:\bat\b|\btowards\b|\bto\b|\bfrom\b|\bpaid on\b|\bordered:\b)\s+([A-Za-z0-9\s&._-]{2,40}?)(?:\s+on\b|\s+via\b|\s+ref\b|[.,]|$)',
       caseSensitive: false,
     ).firstMatch(text);
-    final merchant = merchMatch != null ? merchMatch.group(1)!.trim() : 'Notification Entry';
+    final merchant = merchMatch?.group(1)?.trim() ?? '';
 
     return ParsedAlert(
       amount: amount,
-      merchant: merchant,
+      merchant: merchant.isEmpty ? 'Notification Entry' : merchant,
       timestamp: DateTime.now(),
     );
   }

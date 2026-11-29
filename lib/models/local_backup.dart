@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../core/calendar_date.dart';
 import 'transaction_item.dart';
 
 class LocalBackup {
@@ -54,7 +55,9 @@ class LocalBackup {
         throw const FormatException('Unknown transaction type.');
       }
       _positiveNumber(item['amount']);
-      _text(item['merchant']);
+      if (item['merchant'] is! String) {
+        throw const FormatException('Invalid transaction merchant.');
+      }
       _text(item['source']);
       _date(item['timestamp']);
       _text(item['auto_category']);
@@ -118,8 +121,9 @@ class LocalBackup {
   }
 
   static DateTime _date(Object? value) {
-    final date = DateTime.tryParse(_text(value));
-    if (date != null) return date;
+    final text = _text(value);
+    final date = DateTime.tryParse(text);
+    if (date != null && hasValidIsoCalendarDate(text)) return date;
     throw const FormatException('Invalid date.');
   }
 

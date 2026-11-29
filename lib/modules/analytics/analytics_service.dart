@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
+import '../categorisation/heuristic_categoriser.dart';
 import 'analytics_endpoint.dart';
 
 class AnalyticsService {
@@ -46,7 +47,14 @@ class AnalyticsService {
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'app': 'expense_log_v1',
-          'events': events.map((e) => e.toJson()).toList(),
+          'events': [
+            for (final event in events)
+              {
+                ...event.toJson(),
+                'predicted_category': HeuristicCategoriser.categoryForSharing(event.predictedCategory),
+                'corrected_category': HeuristicCategoriser.categoryForSharing(event.correctedCategory),
+              },
+          ],
         }),
       ).timeout(const Duration(seconds: 15));
 

@@ -121,6 +121,10 @@ void main() {
     expect(current.transactions.single.possibleDuplicate, isTrue);
     expect(legacy.transactions.single.possibleDuplicate, isFalse);
     expect(legacy.transactions.single.merchant, isEmpty);
+    await expectLater(
+      LocalBackup.read(Stream.value(utf8.encode(_sampleBackup(type: 'unknown')))),
+      throwsFormatException,
+    );
   });
 
   testWidgets('backup saves a portable JSON file and restore requires confirmation', (

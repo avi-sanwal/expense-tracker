@@ -247,7 +247,7 @@ class _ImportScreenState extends State<ImportScreen> {
               title: '${likelyDuplicates.length} likely $duplicateLabel',
               subtitle: likelyDuplicates.isEmpty
                   ? null
-                  : (_skipDuplicates ? 'Excluded from import' : 'Included in import'),
+                  : (_skipDuplicates ? 'Excluded from import' : 'Included for review and excluded from totals'),
               icon: Icons.copy_outlined,
               count: likelyDuplicates.length,
               itemBuilder: (_, index) => _previewRow(likelyDuplicates[index]),

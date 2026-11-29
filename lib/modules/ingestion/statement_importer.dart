@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
+import '../../core/calendar_date.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/transaction_item.dart';
@@ -9,12 +10,10 @@ import '../categorisation/heuristic_categoriser.dart';
 
 class ImportPreviewRow {
   final TransactionItem item;
-  final bool isLikelyDuplicate;
 
-  const ImportPreviewRow({
-    required this.item,
-    required this.isLikelyDuplicate,
-  });
+  const ImportPreviewRow({required this.item});
+
+  bool get isLikelyDuplicate => item.possibleDuplicate;
 }
 
 class ImportPreviewResult {
@@ -93,23 +92,9 @@ class StatementImporter {
   static DateTime parseStrictDate(String raw) {
     final cleaned = raw.trim();
 
-    bool isValidDate(int year, int month, int day) {
-      if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-      try {
-        final date = DateTime.utc(year, month, day);
-        return date.year == year && date.month == month && date.day == day;
-      } on ArgumentError {
-        return false;
-      }
-    }
-
     final iso = DateTime.tryParse(cleaned);
     if (iso != null) {
-      final parts = RegExp(r'^([+-]?\d{4,6})-?(\d{2})-?(\d{2})').firstMatch(cleaned);
-      if (parts != null &&
-          isValidDate(int.parse(parts.group(1)!), int.parse(parts.group(2)!), int.parse(parts.group(3)!))) {
-        return iso;
-      }
+      if (hasValidIsoCalendarDate(cleaned)) return iso;
       throw FormatException('Invalid calendar date: "$raw"');
     }
 
@@ -119,7 +104,7 @@ class StatementImporter {
       final m = int.parse(dmy.group(2)!);
       var y = int.parse(dmy.group(3)!);
       if (y < 100) y += 2000;
-      if (isValidDate(y, m, d)) {
+      if (isValidCalendarDate(y, m, d)) {
         return DateTime(y, m, d);
       }
     }
@@ -140,6 +125,10 @@ class StatementImporter {
 
     if (dateIdx < 0 || descIdx < 0 || debitIdx < 0) {
       throw const FormatException('Selected Date, Description, or Debit column not found in headers.');
+    }
+    final columns = [dateIdx, descIdx, debitIdx, if (creditIdx >= 0) creditIdx];
+    if (columns.toSet().length != columns.length) {
+      throw const FormatException('Choose a different statement column for each field.');
     }
 
     final db = AppDatabase.instance;
@@ -188,7 +177,6 @@ class StatementImporter {
       final isDup = await db.isDuplicateWithinDays(amount, date, days: 2);
       preview.add(
         ImportPreviewRow(
-          isLikelyDuplicate: isDup,
           item: TransactionItem(
             amount: amount,
             type: finalType,
@@ -198,6 +186,7 @@ class StatementImporter {
             autoCategory: catResult.category,
             finalCategory: catResult.category,
             needsReview: catResult.needsReview,
+            possibleDuplicate: isDup,
           ),
         ),
       );
