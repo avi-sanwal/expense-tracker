@@ -82,7 +82,7 @@ class _AppShellState extends State<AppShell> {
     final items = await _db.getAllTransactions();
     final rules = await _db.getLearnedRules();
     final targets = await _db.getTargets();
-    final qCount = await _db.getAnalyticsQueueCount();
+    final qCount = (await _db.getQueuedAnalytics()).length;
     if (!mounted) return;
     setState(() {
       _items = items;

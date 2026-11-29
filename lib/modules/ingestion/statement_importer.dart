@@ -58,7 +58,7 @@ class StatementImporter {
     }
 
     final csvString = utf8.decode(bytes);
-    final decoded = const CsvToListConverter(eol: '\n').convert(csvString);
+    final decoded = csv.decode(csvString);
     final allRows = decoded
         .map((row) => row.map((cell) => cell?.toString().trim() ?? '').toList())
         .where((r) => r.any((c) => c.isNotEmpty))

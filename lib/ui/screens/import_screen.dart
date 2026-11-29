@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -31,18 +30,12 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['csv', 'xlsx', 'xls'],
-        withData: true,
       );
-      if (result == null || result.files.isEmpty) return;
-
-      final file = result.files.first;
-      final bytes = file.bytes ?? (file.path != null ? await File(file.path!).readAsBytes() : null);
-      if (bytes == null) {
-        throw const FormatException('Could not read file bytes from device storage.');
-      }
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
 
       final ext = (file.extension ?? 'csv').toLowerCase();
       final parsed = StatementImporter.parseFileBytes(bytes, ext);
