@@ -113,6 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final date = DateFormat.yMMMd().format(backup.exportedAt.toLocal());
       final transactionCount = backup.transactions.length;
       final ruleCount = backup.learnedRules.length;
+      setState(() => _backupBusy = false);
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -153,6 +154,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
       if (confirmed != true || !mounted) return;
+      setState(() => _backupBusy = true);
       final onUpdated = widget.onUpdated;
       await AppDatabase.instance.replaceFromBackup(backup);
       onUpdated();

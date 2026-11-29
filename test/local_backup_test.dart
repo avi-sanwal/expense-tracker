@@ -189,6 +189,7 @@ void main() {
 
     await _tapSettingsAction(tester, 'Restore from backup');
     expect(find.text('Review backup restore'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.textContaining('1 transaction'), findsOneWidget);
     expect(sqlOperations, isEmpty);
     await tester.tap(find.text('Cancel'));
