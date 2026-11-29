@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:expense_log_app/models/transaction_item.dart';
+import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/ui/screens/reports_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -79,6 +80,7 @@ void main() {
   });
 
   testWidgets('advisor receives only the current month category totals', (tester) async {
+    await HeuristicCategoriser.loadFromAsset();
     FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
     final now = DateTime.now();
     final currentMonth = DateTime(now.year, now.month, 1);
@@ -99,9 +101,11 @@ void main() {
         home: Scaffold(
           body: ReportsScreen(
             transactions: [
-              transaction('CurrentMonth', 100, currentMonth),
-              transaction('LocalBoundary', 25, currentMonth.toUtc()),
-              transaction('PreviousMonth', 500, previousMonth),
+              transaction('Groceries', 100, currentMonth),
+              transaction('Transport', 25, currentMonth.toUtc()),
+              transaction('Health', 500, previousMonth),
+              transaction('Other', 10, currentMonth),
+              transaction('Sample private category', 5, currentMonth),
             ],
             monthlyLimit: 1000,
             onRefresh: () {},
@@ -127,8 +131,10 @@ void main() {
     }));
 
     expect(requestBody, isNotNull);
-    expect(requestBody, contains('CurrentMonth'));
-    expect(requestBody, contains('LocalBoundary'));
-    expect(requestBody, isNot(contains('PreviousMonth')));
+    expect(requestBody, contains('Groceries: \u20b9100'));
+    expect(requestBody, contains('Transport: \u20b925'));
+    expect(requestBody, contains('Other: \u20b915'));
+    expect(requestBody, isNot(contains('Health')));
+    expect(requestBody, isNot(contains('Sample private category')));
   });
 }

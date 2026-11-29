@@ -53,6 +53,7 @@ void main() {
     final rows = <List<Object?>>[];
     var inserts = 0;
     var transactionStart = 0;
+    var rejectSecondInsert = true;
     const databaseChannel = MethodChannel('com.tekartik.sqflite');
     FilePickerPlatform.instance = _SamplePicker();
     databaseFactory = databaseFactorySqflitePlugin;
@@ -80,7 +81,7 @@ void main() {
           return null;
         case 'insert':
           inserts++;
-          if (inserts == 2) {
+          if (rejectSecondInsert && inserts == 2) {
             throw PlatformException(code: 'sqlite_error', message: 'Storage unavailable');
           }
           rows.add(List<Object?>.from(arguments?['arguments'] as List));
@@ -115,6 +116,14 @@ void main() {
     await tester.pumpAndSettle();
 
     final creditColumn = find.byKey(const Key('statement-credit-column'));
+    await tester.ensureVisible(creditColumn);
+    await tester.tap(creditColumn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Amount').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Choose a different statement column for each field.'), findsOneWidget);
+    expect(find.text('Import 2 transactions'), findsNothing);
+
     await tester.ensureVisible(creditColumn);
     await tester.tap(creditColumn);
     await tester.pumpAndSettle();
@@ -161,5 +170,20 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.textContaining('Import failed'), findsOneWidget);
+
+    rejectSecondInsert = false;
+    final skipDuplicates = find.byType(SwitchListTile);
+    await tester.scrollUntilVisible(skipDuplicates, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(skipDuplicates.hitTestable());
+    await tester.pumpAndSettle();
+    final importAll = find.text('Import 3 transactions');
+    await tester.scrollUntilVisible(importAll, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(importAll.hitTestable());
+    await tester.pumpAndSettle();
+    expect(rows, hasLength(3));
+    expect(rows.map((row) => row.last), [1, 0, 0],
+        reason: 'included duplicate candidates remain excluded from totals pending review');
   });
 }

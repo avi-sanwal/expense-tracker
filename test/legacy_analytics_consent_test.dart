@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:expense_log_app/modules/analytics/analytics_service.dart';
+import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/ui/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('older unlinked corrections require an explicit sync choice', (tester) async {
+    await HeuristicCategoriser.loadFromAsset();
     final previousFactory = databaseFactoryOrNull;
     const databaseChannel = MethodChannel('com.tekartik.sqflite');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -21,7 +23,7 @@ void main() {
        'predicted_category': 'Food', 'corrected_category': 'Other',
        'timestamp': '2026-01-01T00:00:00'},
       {'id': 2, 'transaction_id': 42, 'keyword_token': 'current',
-       'predicted_category': 'Food', 'corrected_category': 'Health',
+       'predicted_category': 'Sample private category', 'corrected_category': 'Health',
        'timestamp': '2026-01-02T00:00:00'},
     ];
     final sent = <Map<String, dynamic>>[];
@@ -65,6 +67,8 @@ void main() {
       expect(defaultEvents, hasLength(1));
       expect(defaultEvents.single['keyword_token'], 'current',
           reason: 'direct service callers must not send legacy entries by default');
+      expect(defaultEvents.single['predicted_category'], 'Other');
+      expect(defaultEvents.single['corrected_category'], 'Health');
       sent.clear();
       verifyServiceDefault = false;
 

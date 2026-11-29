@@ -82,7 +82,12 @@ const _sampleTransaction = {
   'possible_duplicate': 1,
 };
 
-String _sampleBackup({String type = 'expense', bool legacy = false}) => jsonEncode({
+String _sampleBackup({
+  String type = 'expense',
+  bool legacy = false,
+  String merchant = 'Sample Shop',
+  String timestamp = '2026-01-01T12:00:00.000',
+}) => jsonEncode({
   'exported_at': '2026-01-01T12:00:00.000',
   'targets': {'monthly': 25000, 'yearly': 300000},
   'learned_rules': {'sample': 'Other'},
@@ -90,6 +95,8 @@ String _sampleBackup({String type = 'expense', bool legacy = false}) => jsonEnco
     {
       ...(legacy ? _legacySampleTransaction : _sampleTransaction),
       'type': type,
+      'merchant': merchant,
+      'timestamp': timestamp,
     },
   ],
 });
@@ -109,10 +116,11 @@ Future<void> _tapSettingsAction(WidgetTester tester, String text) async {
 void main() {
   test('backup preserves duplicate review flags and opens legacy transactions', () async {
     final current = await LocalBackup.read(Stream.value(utf8.encode(_sampleBackup())));
-    final legacy = await LocalBackup.read(Stream.value(utf8.encode(_sampleBackup(legacy: true))));
+    final legacy = await LocalBackup.read(Stream.value(utf8.encode(_sampleBackup(legacy: true, merchant: ''))));
 
     expect(current.transactions.single.possibleDuplicate, isTrue);
     expect(legacy.transactions.single.possibleDuplicate, isFalse);
+    expect(legacy.transactions.single.merchant, isEmpty);
   });
 
   testWidgets('backup saves a portable JSON file and restore requires confirmation', (
@@ -197,7 +205,7 @@ void main() {
     expect(sqlOperations, isEmpty);
     expect(updates, 0);
 
-    picker.contents = _sampleBackup(type: 'unknown');
+    picker.contents = _sampleBackup(timestamp: '2026-02-31T12:00:00.000');
     await _tapSettingsAction(tester, 'Restore from backup');
     expect(find.text('Review backup restore'), findsNothing);
     expect(find.textContaining('Invalid backup'), findsOneWidget);
