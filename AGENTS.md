@@ -23,14 +23,13 @@ Follow [Effective Dart](https://dart.dev/effective-dart): format with `dart form
 
 ## UI Design
 
-Use Material 3 components and the app theme. Keep frequent tasks quick and make financial totals easy to understand and correct.
+Use the app's Material 3 theme. Keep routine tasks quick and usable offline. Make automation and category learning optional.
 
-- Keep routine tasks quick. Give frequent actions a clear path and keep day-to-day tracking usable offline. Make automation and category learning optional.
-- Explain what users see. Label reporting periods and totals, make the entries behind figures easy to find, and put errors beside the affected input. Show uncertain matches in the review queue and keep unresolved duplicates out of totals.
-- Match safeguards to the consequences. Give quick feedback for routine changes. Preview parsed alerts, statement imports, and backup restores so users know what will be saved, skipped, or replaced. Offer undo for reversible changes where supported.
-- Use accessible, consistent controls. Expose action labels and important status changes to screen readers. Pair color signals with text and keep controls usable on narrow screens and at larger text sizes.
+- Label totals and periods, expose underlying entries, and keep unresolved duplicates in review and out of totals.
+- Show feedback and field errors in context. Preview parsed alerts, imports, and restores. Offer undo where supported.
+- Label controls and announce status for screen readers. Pair color with text. Check narrow screens and large text.
 
-Evaluate significant UI changes with realistic user tasks. Check whether users can complete the task, understand the result, and recover from mistakes. See [UI design research](docs/ui-design-research.md) for the evidence and its limits.
+Evaluate major changes with realistic tasks. Check completion, understanding, and recovery. [UI design research](docs/ui-design-research.md)
 
 ## Testing
 
@@ -38,9 +37,9 @@ Add focused tests for behavior changes and bug fixes. Use `flutter_test`, descri
 
 ## Security and Privacy
 
-Keep credentials and personal financial data out of source, logs, fixtures, and commits. Store sensitive user-provided keys using the existing secure storage mechanism. Keep Android notification access optional, and process notifications only from apps the user selects.
+Keep credentials and financial data out of source, logs, fixtures, and commits. Store keys in secure storage. Process notifications only from apps users select after opting in.
 
-Keep transaction details, raw alerts, and statements on the device during ordinary use. Before sending analytics or AI requests, disclose the data, purpose, and recipient next to the action that sends it. Require explicit user action and send only the minimum scrubbed or aggregated data. Treat exported backups and diagnostics as sensitive. Clearly label unencrypted backups and let the user choose where to save them.
+Keep transaction details, alerts, and statements on-device. Before analytics or AI sharing, disclose the data, purpose, and recipient. Require explicit action and send only essential scrubbed or aggregate data. Treat backups and diagnostics as sensitive. Label unencrypted backups and let users choose where to save them.
 
 ## Commits and Pull Requests
 
