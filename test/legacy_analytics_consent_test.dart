@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:expense_log_app/modules/analytics/analytics_service.dart';
 import 'package:expense_log_app/ui/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,7 @@ void main() {
        'timestamp': '2026-01-02T00:00:00'},
     ];
     final sent = <Map<String, dynamic>>[];
+    var verifyServiceDefault = true;
     databaseFactory = databaseFactorySqflitePlugin;
     messenger.setMockMethodCallHandler(databaseChannel, (call) async {
       final args = call.arguments as Map<Object?, Object?>?;
@@ -57,6 +59,15 @@ void main() {
     });
 
     await http.runWithClient(() async {
+      await AnalyticsService.flushCorrections('https://example.com/events');
+      expect(sent, hasLength(1));
+      final defaultEvents = sent.single['events'] as List<dynamic>;
+      expect(defaultEvents, hasLength(1));
+      expect(defaultEvents.single['keyword_token'], 'current',
+          reason: 'direct service callers must not send legacy entries by default');
+      sent.clear();
+      verifyServiceDefault = false;
+
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: SettingsScreen(
@@ -108,7 +119,7 @@ void main() {
       expect(queued, isEmpty);
     }, () => MockClient((request) async {
       sent.add(jsonDecode(request.body) as Map<String, dynamic>);
-      return http.Response('', 200);
+      return http.Response('', verifyServiceDefault ? 503 : 200);
     }));
   });
 }
