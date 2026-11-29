@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'core/logging/app_logger.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'core/db/app_database.dart';
 import 'models/transaction_item.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
@@ -215,15 +216,20 @@ class _AppShellState extends State<AppShell> {
         await _db.deletePossibleDuplicate(id);
       }
       await _reload();
-    } on Exception {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not update this transaction. Please try again.')),
-        );
-      }
+    } on DuplicateCandidateUnavailableException {
+      _showDuplicateResolutionError();
+    } on DatabaseException {
+      _showDuplicateResolutionError();
     } finally {
       if (mounted) setState(() => _resolvingDuplicates.remove(id));
     }
+  }
+
+  void _showDuplicateResolutionError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not update this transaction. Please try again.')),
+    );
   }
 
   Widget _buildDashboard() {

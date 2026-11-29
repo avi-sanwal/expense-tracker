@@ -13,6 +13,7 @@ void main() {
   var inserted = 0;
   var updated = 0;
   var reviewCandidate = false;
+  var hasCandidate = true;
   Map<String, Object?>? saved;
 
   setUpAll(() async {
@@ -29,6 +30,7 @@ void main() {
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM transactions')) {
+            if (!hasCandidate) return <Map<String, Object?>>[];
             if (sql.contains('needs_review') && !reviewCandidate) return <Map<String, Object?>>[];
             final values = arguments?['arguments'] as List? ?? [];
             if (sql.contains('merchant') && !values.contains('Existing Shop')) {
@@ -81,6 +83,7 @@ void main() {
     inserted = 0;
     updated = 0;
     reviewCandidate = false;
+    hasCandidate = true;
     saved = null;
   });
 
@@ -115,5 +118,17 @@ void main() {
     expect(saved, containsPair('merchant', 'New Shop'));
     expect(saved, containsPair('needs_review', 1));
     expect(saved, containsPair('possible_duplicate', 1));
+  });
+
+  test('an alert without a same-amount candidate is not flagged', () async {
+    hasCandidate = false;
+
+    final result = await AlertParser.processAndSave('Rs. 500 paid at Swiggy');
+
+    expect(result, startsWith('Logged '), reason: result);
+    expect(inserted, 1);
+    expect(saved, containsPair('merchant', 'Swiggy'));
+    expect(saved, containsPair('needs_review', 0));
+    expect(saved, containsPair('possible_duplicate', 0));
   });
 }

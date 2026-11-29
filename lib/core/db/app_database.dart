@@ -3,6 +3,13 @@ import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../models/transaction_item.dart';
 
+class DuplicateCandidateUnavailableException implements Exception {
+  const DuplicateCandidateUnavailableException();
+
+  @override
+  String toString() => 'Duplicate candidate is no longer available.';
+}
+
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _db;
@@ -159,7 +166,7 @@ class AppDatabase {
       where: 'id = ? AND possible_duplicate = 1',
       whereArgs: [id],
     );
-    if (updated != 1) throw StateError('Duplicate candidate is no longer available.');
+    if (updated != 1) throw const DuplicateCandidateUnavailableException();
   }
 
   Future<void> deletePossibleDuplicate(int id) async {
@@ -170,7 +177,7 @@ class AppDatabase {
         where: 'id = ? AND possible_duplicate = 1',
         whereArgs: [id],
       );
-      if (deleted != 1) throw StateError('Duplicate candidate is no longer available.');
+      if (deleted != 1) throw const DuplicateCandidateUnavailableException();
       await transaction.delete('analytics_queue', where: 'transaction_id = ?', whereArgs: [id]);
     });
   }
