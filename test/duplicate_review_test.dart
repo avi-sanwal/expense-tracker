@@ -69,6 +69,7 @@ void main() {
           if (sql.contains('possible_duplicate')) row['possible_duplicate'] = values.first;
           return 1;
         case 'delete':
+          if (sql.contains('analytics_queue')) return 0;
           rows.removeWhere((r) => r['id'] == values.last);
           return 1;
         default:
