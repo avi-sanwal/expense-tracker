@@ -49,6 +49,8 @@ void main() {
             return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
           }
           return <Map<String, Object?>>[];
+        case 'execute':
+          return null;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
       }

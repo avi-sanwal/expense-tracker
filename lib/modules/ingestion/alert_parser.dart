@@ -9,13 +9,11 @@ class ParsedAlert {
   final double amount;
   final String merchant;
   final DateTime timestamp;
-  final bool isOrderDetailAlert;
 
   const ParsedAlert({
     required this.amount,
     required this.merchant,
     required this.timestamp,
-    this.isOrderDetailAlert = false,
   });
 }
 
@@ -86,8 +84,6 @@ class AlertParser {
       return null;
     }
 
-    final isOrderAlert = text.toLowerCase().contains('ordered:') || text.toLowerCase().contains('order confirmed');
-
     final merchMatch = RegExp(
       r'(?:\bat\b|\btowards\b|\bto\b|\bfrom\b|\bpaid on\b|\bordered:\b)\s+([A-Za-z0-9\s&._-]{2,40}?)(?:\s+on\b|\s+via\b|\s+ref\b|[.,]|$)',
       caseSensitive: false,
@@ -98,7 +94,6 @@ class AlertParser {
       amount: amount,
       merchant: merchant,
       timestamp: DateTime.now(),
-      isOrderDetailAlert: isOrderAlert,
     );
   }
 
@@ -110,23 +105,8 @@ class AlertParser {
       final db = AppDatabase.instance;
       final rules = await db.getLearnedRules();
 
-      if (parsed.isOrderDetailAlert) {
-        final pendingWallet = await db.findGenericWalletSpend(parsed.amount, parsed.timestamp);
-        if (pendingWallet != null && pendingWallet.id != null) {
-          final enriched = HeuristicCategoriser.categorize(parsed.merchant, rules);
-          await db.enrichTransaction(pendingWallet.id!, parsed.merchant, enriched.category);
-          AppLogger.info('AlertParser', 'Enriched wallet spend #${pendingWallet.id} with "${parsed.merchant}"');
-          return 'Enriched wallet spend with "${parsed.merchant}" → ${enriched.category}';
-        }
-      }
-
-      if (await db.isDuplicateWithinMinutes(parsed.amount, parsed.timestamp)) {
-        AppLogger.info('AlertParser', 'Skipped duplicate alert (₹${parsed.amount} within ±5 min)');
-        return 'Skipped duplicate alert (same amount within 5 minutes)';
-      }
-
       final result = HeuristicCategoriser.categorize(parsed.merchant, rules);
-      await db.insertTransaction(
+      final possibleDuplicate = await db.insertAlertWithPossibleDuplicate(
         TransactionItem(
           amount: parsed.amount,
           type: result.type,
@@ -138,8 +118,9 @@ class AlertParser {
           needsReview: result.needsReview,
         ),
       );
-      AppLogger.info('AlertParser', 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant}');
-      return 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant} (${result.category})';
+      AppLogger.info('AlertParser', 'Logged transaction');
+      final reviewNote = possibleDuplicate ? ' - possible duplicate; please review' : '';
+      return 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant} (${result.category})$reviewNote';
     } catch (e, st) {
       AppLogger.error('AlertParser', 'Failed to process alert', error: e, stackTrace: st);
       return 'Error processing alert: $e';
