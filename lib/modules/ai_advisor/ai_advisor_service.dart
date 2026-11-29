@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/logging/app_logger.dart';
+import '../categorisation/heuristic_categoriser.dart';
 
 enum AiProvider { gemini, openai }
 
@@ -77,8 +78,14 @@ class AiAdvisorService {
       return 'No API key configured. Add an optional Gemini or OpenAI key in Settings to enable AI suggestions.';
     }
 
-    final summaryLines = categoryTotals.entries
-        .where((e) => e.value > 0)
+    final sharedTotals = <String, double>{};
+    for (final entry in categoryTotals.entries) {
+      if (!entry.value.isFinite || entry.value <= 0) continue;
+      final category = HeuristicCategoriser.categoryForSharing(entry.key);
+      sharedTotals.update(category, (total) => total + entry.value,
+          ifAbsent: () => entry.value);
+    }
+    final summaryLines = sharedTotals.entries
         .map((e) => '- ${e.key}: ₹${e.value.toStringAsFixed(0)}')
         .join('\n');
 

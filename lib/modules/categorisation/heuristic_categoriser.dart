@@ -69,6 +69,9 @@ class HeuristicCategoriser {
 
   static List<String> get categories => _rules.categories;
 
+  static String categoryForSharing(String category) =>
+      categories.contains(category) ? category : 'Other';
+
   static bool _matchesKeyword(String text, String keyword) {
     final pattern = RegExp(
       r'(^|[^a-z0-9])' + RegExp.escape(keyword.toLowerCase()) + r'(?=$|[^a-z0-9])',

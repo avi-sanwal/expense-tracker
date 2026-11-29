@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:expense_log_app/models/transaction_item.dart';
+import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/ui/screens/reports_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -23,6 +24,7 @@ TransactionItem sampleTransaction(String category, double amount, TransactionTyp
 
 void main() {
   testWidgets('unresolved candidates are excluded from reports and AI totals', (tester) async {
+    await HeuristicCategoriser.loadFromAsset();
     FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
     String? requestBody;
     await http.runWithClient(() async {
@@ -30,18 +32,24 @@ void main() {
         home: Scaffold(
           body: ReportsScreen(
             transactions: [
-              sampleTransaction('Confirmed', 100, TransactionType.expense),
-              sampleTransaction('Candidate', 700, TransactionType.expense, duplicate: true),
-              sampleTransaction('Candidate Saving', 777, TransactionType.savings, duplicate: true),
+              sampleTransaction('Groceries', 100, TransactionType.expense),
+              sampleTransaction('Shopping', 700, TransactionType.expense, duplicate: true),
+              sampleTransaction('Savings & SIP', 777, TransactionType.savings, duplicate: true),
             ],
             monthlyLimit: 1000,
             onRefresh: () {},
           ),
         ),
       ));
-      expect(find.textContaining('Candidate:'), findsNothing);
-      await tester.ensureVisible(find.text('Get AI Suggestions'));
-      await tester.tap(find.text('Get AI Suggestions'));
+      final confirmedCategory = find.text('Groceries: \u20b9100');
+      await tester.scrollUntilVisible(confirmedCategory, 150);
+      await tester.pumpAndSettle();
+      expect(confirmedCategory.hitTestable(), findsOneWidget);
+      expect(find.textContaining('Shopping:'), findsNothing);
+      final suggestions = find.text('Get AI Suggestions');
+      await tester.scrollUntilVisible(suggestions, 150);
+      await tester.pumpAndSettle();
+      await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;
@@ -53,8 +61,8 @@ void main() {
     }));
 
     expect(requestBody, isNotNull);
-    expect(requestBody, contains('Confirmed'));
-    expect(requestBody, isNot(contains('Candidate')));
+    expect(requestBody, contains('Groceries'));
+    expect(requestBody, isNot(contains('Shopping')));
     expect(requestBody, isNot(contains('777')));
     expect(requestBody, isNot(contains('700')));
   });

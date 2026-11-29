@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/transaction_item.dart';
@@ -23,6 +24,17 @@ class NotificationSource {
   final bool selected;
 
   const NotificationSource({required this.packageName, required this.label, required this.selected});
+}
+
+class AlertSaveResult {
+  const AlertSaveResult({required this.category, required this.possibleDuplicate});
+
+  final String category;
+  final bool possibleDuplicate;
+
+  String get message => possibleDuplicate
+      ? 'Alert saved. Review the possible duplicate on the dashboard.'
+      : 'Alert saved.';
 }
 
 class AlertParser {
@@ -79,7 +91,7 @@ class AlertParser {
     }
 
     final amount = double.tryParse(amtMatch.group(1)!.replaceAll(',', ''));
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       AppLogger.warn('AlertParser', 'Could not parse alert', reason: 'Invalid or non-positive amount');
       return null;
     }
@@ -88,42 +100,49 @@ class AlertParser {
       r'(?:\bat\b|\btowards\b|\bto\b|\bfrom\b|\bpaid on\b|\bordered:\b)\s+([A-Za-z0-9\s&._-]{2,40}?)(?:\s+on\b|\s+via\b|\s+ref\b|[.,]|$)',
       caseSensitive: false,
     ).firstMatch(text);
-    final merchant = merchMatch != null ? merchMatch.group(1)!.trim() : 'Notification Entry';
+    final merchant = merchMatch?.group(1)?.trim() ?? '';
 
     return ParsedAlert(
       amount: amount,
-      merchant: merchant,
+      merchant: merchant.isEmpty ? 'Notification Entry' : merchant,
       timestamp: DateTime.now(),
     );
   }
 
   static Future<String> processAndSave(String rawText, {String source = 'notification'}) async {
+    final parsed = parseText(rawText);
+    if (parsed == null) return 'Ignored (invalid transaction alert).';
     try {
-      final parsed = parseText(rawText);
-      if (parsed == null) return 'Ignored (not a valid transaction alert — see Logs for reason)';
-
-      final db = AppDatabase.instance;
-      final rules = await db.getLearnedRules();
-
-      final result = HeuristicCategoriser.categorize(parsed.merchant, rules);
-      final possibleDuplicate = await db.insertAlertWithPossibleDuplicate(
-        TransactionItem(
-          amount: parsed.amount,
-          type: result.type,
-          merchant: parsed.merchant,
-          source: source,
-          timestamp: parsed.timestamp,
-          autoCategory: result.category,
-          finalCategory: result.category,
-          needsReview: result.needsReview,
-        ),
-      );
-      AppLogger.info('AlertParser', 'Logged transaction');
-      final reviewNote = possibleDuplicate ? ' - possible duplicate; please review' : '';
+      final result = await saveParsedAlert(parsed, source: source);
+      final reviewNote = result.possibleDuplicate ? ' - possible duplicate. Please review.' : '';
       return 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant} (${result.category})$reviewNote';
-    } catch (e, st) {
-      AppLogger.error('AlertParser', 'Failed to process alert', error: e, stackTrace: st);
-      return 'Error processing alert: $e';
+    } on DatabaseException {
+      AppLogger.error('AlertParser', 'Could not save transaction alert');
+      return 'Could not save transaction alert.';
     }
+  }
+
+  static Future<AlertSaveResult> saveParsedAlert(
+    ParsedAlert parsed, {
+    required String source,
+  }) async {
+    final db = AppDatabase.instance;
+    final rules = await db.getLearnedRules();
+    final result = HeuristicCategoriser.categorize(parsed.merchant, rules);
+
+    final possibleDuplicate = await db.insertAlertWithPossibleDuplicate(
+      TransactionItem(
+        amount: parsed.amount,
+        type: result.type,
+        merchant: parsed.merchant,
+        source: source,
+        timestamp: parsed.timestamp,
+        autoCategory: result.category,
+        finalCategory: result.category,
+        needsReview: result.needsReview,
+      ),
+    );
+    AppLogger.info('AlertParser', 'Saved transaction alert');
+    return AlertSaveResult(category: result.category, possibleDuplicate: possibleDuplicate);
   }
 }
