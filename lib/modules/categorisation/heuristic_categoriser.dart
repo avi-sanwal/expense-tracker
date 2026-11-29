@@ -102,7 +102,7 @@ class HeuristicCategoriser {
 
     // Tier 1: User-learned local DB rules
     for (final entry in learnedRules.entries) {
-      if (entry.key.isNotEmpty && lower.contains(entry.key)) {
+      if (entry.key.isNotEmpty && _matchesKeyword(lower, entry.key)) {
         return CategorisationResult(type: txType, category: entry.value, needsReview: false);
       }
     }

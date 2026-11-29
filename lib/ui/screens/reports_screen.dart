@@ -52,9 +52,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _askAiAdvisor() async {
     setState(() => _loadingAi = true);
     final now = DateTime.now();
-    final monthlyTransactions = widget.transactions.where(
-      (t) => t.timestamp.year == now.year && t.timestamp.month == now.month,
-    ).toList();
+    final monthlyTransactions = widget.transactions.where((t) {
+      final local = t.timestamp.toLocal();
+      return local.year == now.year && local.month == now.month;
+    }).toList();
     final monthlySpent = monthlyTransactions
         .where((t) => t.type != TransactionType.transfer && t.type != TransactionType.savings)
         .fold(0.0, (s, t) => t.type == TransactionType.refund ? s - t.amount : s + t.amount);
