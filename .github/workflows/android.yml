@@ -36,6 +36,8 @@ jobs:
         run: flutter test
       - name: Test advisor month boundaries in India
         run: TZ=Asia/Kolkata flutter test test/reports_monthly_advisor_test.dart
+      - name: Test dashboard period boundaries in India
+        run: TZ=Asia/Kolkata flutter test test/dashboard_timezone_test.dart
       - name: Build debug APK
         run: flutter build apk --debug
       - name: Upload debug APK
