@@ -38,9 +38,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
     Color(0xFF64748B),
   ];
 
-  Map<String, double> _categoryBreakdown() {
+  Map<String, double> _categoryBreakdown(Iterable<TransactionItem> transactions) {
     final map = <String, double>{};
-    for (final tx in widget.transactions) {
+    for (final tx in transactions) {
       if (tx.type == TransactionType.transfer || tx.type == TransactionType.savings) continue;
       final delta = tx.type == TransactionType.refund ? -tx.amount : tx.amount;
       map[tx.finalCategory] = (map[tx.finalCategory] ?? 0) + delta;
@@ -49,24 +49,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return map;
   }
 
-  Future<void> _askAiAdvisor(Map<String, double> breakdown) async {
+  Future<void> _askAiAdvisor() async {
     setState(() => _loadingAi = true);
     final now = DateTime.now();
-    final monthlySpent = widget.transactions
-        .where((t) =>
-            t.timestamp.year == now.year &&
-            t.timestamp.month == now.month &&
-            t.type != TransactionType.transfer &&
-            t.type != TransactionType.savings)
+    final monthlyTransactions = widget.transactions.where(
+      (t) => t.timestamp.year == now.year && t.timestamp.month == now.month,
+    ).toList();
+    final monthlySpent = monthlyTransactions
+        .where((t) => t.type != TransactionType.transfer && t.type != TransactionType.savings)
         .fold(0.0, (s, t) => t.type == TransactionType.refund ? s - t.amount : s + t.amount);
 
-    final monthlySavings = widget.transactions
-        .where((t) => t.timestamp.year == now.year && t.timestamp.month == now.month && t.type == TransactionType.savings)
+    final monthlySavings = monthlyTransactions
+        .where((t) => t.type == TransactionType.savings)
         .fold(0.0, (s, t) => s + t.amount);
 
     final advice = await AiAdvisorService.getSpendingSuggestions(
       provider: _provider,
-      categoryTotals: breakdown,
+      categoryTotals: _categoryBreakdown(monthlyTransactions),
       monthlySpent: monthlySpent,
       monthlyLimit: widget.monthlyLimit,
       monthlySavings: monthlySavings,
@@ -81,7 +80,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final breakdown = _categoryBreakdown();
+    final breakdown = _categoryBreakdown(widget.transactions);
     final entries = breakdown.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final drillDownItems = _selectedCategory == null
         ? <TransactionItem>[]
@@ -178,7 +177,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _loadingAi ? null : () => _askAiAdvisor(breakdown),
+                  onPressed: _loadingAi ? null : _askAiAdvisor,
                   icon: const Icon(Icons.auto_awesome),
                   label: Text(_loadingAi ? 'Analyzing...' : 'Get AI Suggestions'),
                 ),
