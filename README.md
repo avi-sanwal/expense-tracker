@@ -1,16 +1,24 @@
-# Personal Budget & Expense Log (Complete v1)
+# Personal Budget & Expense Log
 
-Local-first Flutter Android app built to the frozen v1 specification.
+A local-first Flutter Android app for tracking expenses. Notification capture and analytics are optional.
 
-## Quick Setup (When You're at a Computer)
-1. Unzip this folder and run:
-   ```bash
-   flutter create .
-   flutter pub get
-   flutter test
-   flutter run
-   ```
-2. **Optional Android Notification Access:**
-   - Copy `android_native_reference/NotificationCaptureService.kt` and `MainActivity.kt` into `android/app/src/main/kotlin/com/expenselog/`.
-   - Register the service in `android/app/src/main/AndroidManifest.xml` with `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` and intent filter `android.service.notification.NotificationListenerService`.
-   - Note: This uses **Notification Access** (never Accessibility Service) and is 100% optional.
+## Develop
+
+With Flutter and an Android SDK installed, run from the repository root:
+
+```sh
+flutter pub get --enforce-lockfile
+flutter test
+flutter analyze --no-fatal-infos
+flutter run
+```
+
+To build a debug APK for local testing, run `flutter build apk --debug`. The output is `build/app/outputs/flutter-apk/app-debug.apk`. Release distribution requires a properly configured signing key.
+
+## GitHub Actions
+
+The Android CI workflow runs tests, Dart analysis, security checks, and a debug APK build for pull requests. Download the `expense-tracker-debug-apk` artifact from a successful workflow run; no local Android SDK is needed.
+
+## Android integration
+
+The active Android notification listener is in `android/app/src/main/kotlin/com/expenselog/` and is registered in `android/app/src/main/AndroidManifest.xml`. The files in `android_native_reference/` are historical examples; do not copy them over the active implementation.
