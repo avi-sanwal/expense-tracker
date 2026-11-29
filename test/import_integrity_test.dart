@@ -91,7 +91,12 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ImportScreen(onImported: () {}))));
     await tester.tap(find.text('Choose CSV or Excel File'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Confirm & Import Locally'));
+    expect(find.text('Column Mapper'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Confirm & Import Locally'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Confirm & Import Locally'));
     await tester.pumpAndSettle();
 
