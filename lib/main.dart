@@ -11,7 +11,8 @@ import 'modules/ingestion/alert_parser.dart';
 import 'ui/screens/import_screen.dart';
 import 'ui/screens/reports_screen.dart';
 import 'ui/screens/settings_screen.dart';
-import 'ui/widgets/non_invasive_ad_banner.dart';
+import 'ui/widgets/quick_log_sheet.dart';
+import 'ui/widgets/transaction_details_sheet.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,7 +53,8 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final _db = AppDatabase.instance;
-  final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
+  final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2)
+    ..minimumFractionDigits = 0;
 
   int _tabIndex = 0;
   List<TransactionItem> _items = [];
@@ -115,80 +117,41 @@ class _AppShellState extends State<AppShell> {
         .fold(0.0, (sum, tx) => sum + tx.amount);
   }
 
-  void _openQuickLogSheet() {
-    final alertCtrl = TextEditingController();
-    final merchantCtrl = TextEditingController();
-    final amtCtrl = TextEditingController();
+  Future<void> _openQuickLogSheet() async {
+    final result = await showQuickLogSheet(context, learnedRules: _learnedRules);
+    if (!mounted || result == null) return;
+    await _reload();
+    if (!mounted) return;
+    _showMessage(result);
+  }
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('Log Expense or Paste Alert', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            TextField(
-              controller: alertCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Paste SMS / Email Alert',
-                hintText: 'e.g., Rs.459 debited towards HOTEL HIVE',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 8),
-            FilledButton.tonal(
-              onPressed: () async {
-                final msg = await AlertParser.processAndSave(alertCtrl.text, source: 'alert');
-                if (!ctx.mounted) return;
-                Navigator.pop(ctx);
-                await _reload();
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-              },
-              child: const Text('Parse & Log Alert'),
-            ),
-            const Divider(height: 24),
-            TextField(controller: merchantCtrl, decoration: const InputDecoration(labelText: 'Merchant / Description', border: OutlineInputBorder())),
-            const SizedBox(height: 8),
-            TextField(controller: amtCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount (₹)', border: OutlineInputBorder())),
-            const SizedBox(height: 10),
-            FilledButton(
-              onPressed: () async {
-                final text = merchantCtrl.text.trim();
-                final amt = double.tryParse(amtCtrl.text);
-                if (text.isEmpty || amt == null || amt <= 0) return;
+  void _showMessage(String message, {SnackBarAction? action}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message), action: action));
+  }
 
-                final res = HeuristicCategoriser.categorize(text, _learnedRules);
-                await _db.insertTransaction(
-                  TransactionItem(
-                    amount: amt,
-                    type: res.type,
-                    merchant: text,
-                    source: 'manual',
-                    timestamp: DateTime.now(),
-                    autoCategory: res.category,
-                    finalCategory: res.category,
-                    needsReview: res.needsReview,
-                  ),
-                );
-                if (!ctx.mounted) return;
-                Navigator.pop(ctx);
-                await _reload();
-              },
-              child: const Text('Save Manual Entry'),
-            ),
-          ],
-        ),
-      ),
-    ).whenComplete(() {
-      alertCtrl.dispose();
-      merchantCtrl.dispose();
-      amtCtrl.dispose();
-    });
+  Future<void> _openTransaction(TransactionItem transaction) async {
+    final result = await showTransactionDetailsSheet(context, transaction);
+    if (!mounted || result == null) return;
+    await _reload();
+    if (!mounted) return;
+    if (result == TransactionDetailsResult.saved) {
+      _showMessage('Transaction saved.');
+      return;
+    }
+    _showMessage('Transaction deleted.', action: SnackBarAction(
+      label: 'Undo',
+      onPressed: () async {
+        try {
+          await _db.insertTransaction(transaction);
+          await _reload();
+          if (mounted) _showMessage('Transaction restored.');
+        } on Exception {
+          if (mounted) _showMessage('Could not restore the transaction.');
+        }
+      },
+    ));
   }
 
   Future<void> _resolveDuplicate(TransactionItem item, {required bool keep}) async {
@@ -236,12 +199,13 @@ class _AppShellState extends State<AppShell> {
     final monthlyExp = _netExpense(monthlyOnly: true);
     final yearlyExp = _netExpense(monthlyOnly: false);
     final monthlySav = _monthlySavings();
-    final displayItems = _reviewOnly ? _items.where((t) => t.needsReview || t.possibleDuplicate).toList() : _items;
+    final reviewItems = _items.where((t) => t.needsReview || t.possibleDuplicate).toList();
+    final displayItems = _reviewOnly ? reviewItems : _items;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       children: [
-        _TargetCard(title: 'Monthly Expense Target', value: monthlyExp, limit: _monthlyLimit, inr: _inr),
+        _TargetCard(title: 'Monthly Expense Target', value: monthlyExp, limit: _monthlyLimit, inr: _inr, showRemaining: true),
         const SizedBox(height: 8),
         _TargetCard(title: 'Yearly Expense Target', value: yearlyExp, limit: _yearlyLimit, inr: _inr),
         const SizedBox(height: 8),
@@ -254,12 +218,14 @@ class _AppShellState extends State<AppShell> {
           ),
         ),
         const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
           children: [
             const Text('Recent Activity', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             FilterChip(
-              label: const Text('Needs Review'),
+              label: Text('Needs Review (${reviewItems.length})'),
               selected: _reviewOnly,
               onSelected: (v) => setState(() => _reviewOnly = v),
             ),
@@ -267,45 +233,32 @@ class _AppShellState extends State<AppShell> {
         ),
         const SizedBox(height: 8),
         if (displayItems.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: Text('No matching entries yet. Tap + Log to add one.')),
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(child: Text(_reviewOnly
+                ? 'No transactions need review.'
+                : 'No transactions yet. Tap Log to add one.')),
           )
         else
           ...displayItems.map((tx) => Card(
                 child: Column(children: [
                 ListTile(
                   title: Text(tx.merchant, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${tx.finalCategory} · ${tx.type.name.toUpperCase()}${tx.needsReview ? ' · Review category' : ''}${tx.possibleDuplicate ? ' · Possible duplicate (excluded from totals)' : ''}'),
-                  trailing: PopupMenuButton<String>(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${tx.type == TransactionType.refund ? '+' : ''}${_inr.format(tx.amount)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: tx.type == TransactionType.refund ? Colors.green[700] : null,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(Icons.edit_outlined, size: 16),
-                      ],
-                    ),
-                    onSelected: (newCat) async {
-                      final kw = HeuristicCategoriser.extractLocalKeyword(tx.merchant);
-                      await _db.saveLearnedRule(kw, newCat);
-                      await _db.updateTransactionCategory(
-                        id: tx.id!,
-                        newCategory: newCat,
-                        autoCategory: tx.autoCategory,
-                        scrubbedToken: HeuristicCategoriser.scrubForAnalytics(tx.merchant),
-                      );
-                      await _reload();
-                    },
-                    itemBuilder: (_) => HeuristicCategoriser.categories
-                        .map((c) => PopupMenuItem(value: c, child: Text(c)))
-                        .toList(),
+                  subtitle: Text(
+                    '${tx.finalCategory} · ${tx.type.name.toUpperCase()}'
+                    '${tx.needsReview ? ' · Review category' : ''}'
+                    '${tx.possibleDuplicate ? ' · Possible duplicate (excluded from totals)' : ''}',
+                  ),
+                  onTap: () => _openTransaction(tx),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${tx.type == TransactionType.refund ? '+' : ''}${_inr.format(tx.amount)}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const Icon(Icons.chevron_right),
+                    ],
                   ),
                 ),
                 if (tx.possibleDuplicate)
@@ -348,15 +301,16 @@ class _AppShellState extends State<AppShell> {
               label: const Text('Log'),
             )
           : null,
-      body: Column(
-        children: [
-          Expanded(child: screens[_tabIndex]),
-          const NonInvasiveAdBanner(),
-        ],
-      ),
+      body: screens[_tabIndex],
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+        onDestinationSelected: (idx) {
+          if (idx == _tabIndex) return;
+          final messenger = ScaffoldMessenger.of(context);
+          messenger.clearSnackBars();
+          messenger.removeCurrentSnackBar();
+          setState(() => _tabIndex = idx);
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Dashboard'),
           NavigationDestination(icon: Icon(Icons.pie_chart_outline), label: 'Reports'),
@@ -373,28 +327,44 @@ class _TargetCard extends StatelessWidget {
   final double value;
   final double limit;
   final NumberFormat inr;
+  final bool showRemaining;
 
-  const _TargetCard({required this.title, required this.value, required this.limit, required this.inr});
+  const _TargetCard({required this.title, required this.value, required this.limit, required this.inr, this.showRemaining = false});
 
   @override
   Widget build(BuildContext context) {
     final pct = limit > 0 ? (value / limit).clamp(0.0, 1.0) : 0.0;
-    final color = value > limit ? Colors.red : (pct >= 0.8 ? Colors.amber[700] : const Color(0xFF059669));
+    final theme = Theme.of(context);
+    final color = value > limit ? theme.colorScheme.error : (pct >= 0.8 ? Colors.amber[800] : theme.colorScheme.primary);
+    final remaining = limit - value;
+    final budgetStatus = remaining < 0
+        ? '${inr.format(-remaining)} over budget'
+        : '${inr.format(remaining)} left this month';
     return Card(
+      color: showRemaining
+          ? (remaining < 0 ? theme.colorScheme.errorContainer : theme.colorScheme.primaryContainer)
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text('${inr.format(value)} / ${inr.format(limit)}', style: const TextStyle(fontWeight: FontWeight.bold)),
-              ],
-            ),
+            Text(title, style: theme.textTheme.titleSmall),
+            if (showRemaining) ...[
+              const SizedBox(height: 6),
+              Text(
+                budgetStatus,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  color: remaining < 0
+                      ? theme.colorScheme.onErrorContainer
+                      : theme.colorScheme.onPrimaryContainer,
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
+            Text('${inr.format(value)} / ${inr.format(limit)}', style: theme.textTheme.bodyMedium),
             const SizedBox(height: 8),
-            LinearProgressIndicator(value: pct, color: color, minHeight: 8, borderRadius: BorderRadius.circular(4)),
+            LinearProgressIndicator(value: pct, color: color, minHeight: 8, borderRadius: BorderRadius.circular(4), semanticsLabel: title),
           ],
         ),
       ),

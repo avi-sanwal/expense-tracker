@@ -39,9 +39,15 @@ void main() {
           ),
         ),
       ));
+      final confirmedCategory = find.text('Confirmed: \u20b9100');
+      await tester.scrollUntilVisible(confirmedCategory, 150);
+      await tester.pumpAndSettle();
+      expect(confirmedCategory.hitTestable(), findsOneWidget);
       expect(find.textContaining('Candidate:'), findsNothing);
-      await tester.ensureVisible(find.text('Get AI Suggestions'));
-      await tester.tap(find.text('Get AI Suggestions'));
+      final suggestions = find.text('Get AI Suggestions');
+      await tester.scrollUntilVisible(suggestions, 150);
+      await tester.pumpAndSettle();
+      await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;

@@ -1,8 +1,11 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
+import '../../models/local_backup.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../../modules/analytics/analytics_service.dart';
 import '../../modules/ingestion/alert_parser.dart';
@@ -32,12 +35,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _openaiCtrl = TextEditingController();
   final _analyticsUrlCtrl = TextEditingController();
   bool _syncingAnalytics = false;
+  bool _backupBusy = false;
+
+  bool get _dataOperationBusy => _syncingAnalytics || _backupBusy;
+
+  String _targetText(double value) =>
+      value % 1 == 0 ? value.toStringAsFixed(0) : value.toString();
 
   @override
   void initState() {
     super.initState();
-    _monthlyCtrl = TextEditingController(text: widget.monthlyLimit.toStringAsFixed(0));
-    _yearlyCtrl = TextEditingController(text: widget.yearlyLimit.toStringAsFixed(0));
+    _monthlyCtrl = TextEditingController(text: _targetText(widget.monthlyLimit));
+    _yearlyCtrl = TextEditingController(text: _targetText(widget.yearlyLimit));
   }
 
   @override
@@ -53,7 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _saveTargets() async {
     final m = double.tryParse(_monthlyCtrl.text);
     final y = double.tryParse(_yearlyCtrl.text);
-    if (m == null || m <= 0 || y == null || y <= 0) {
+    if (m == null || !m.isFinite || m <= 0 || y == null || !y.isFinite || y <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter valid positive numbers for targets.')),
       );
@@ -67,13 +76,104 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _exportBackup() async {
-    final json = await AppDatabase.instance.exportAsJson();
-    await Clipboard.setData(ClipboardData(text: json));
-    AppLogger.info('SettingsScreen', 'Exported JSON backup to clipboard');
+    if (_dataOperationBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final json = await AppDatabase.instance.exportAsJson();
+      if (!mounted) return;
+      final date = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final file = await FilePicker.saveFile(
+        fileName: 'expense-log-$date.json',
+        mimeType: 'application/json',
+        bytes: LocalBackup.fileBytes(json),
+      );
+      if (file != null) _showBackupMessage('Backup file saved.');
+    } on FormatException catch (error) {
+      _showBackupMessage(error.message);
+    } on Exception {
+      _showBackupMessage('Could not save the backup. Choose a writable location and try again.');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    if (_dataOperationBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (file == null || !mounted) return;
+      final backup = await LocalBackup.read(file.readAsByteStream());
+      if (!mounted) return;
+
+      final amount = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
+      final date = DateFormat.yMMMd().format(backup.exportedAt.toLocal());
+      final transactionCount = backup.transactions.length;
+      final ruleCount = backup.learnedRules.length;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: const Text('Review backup restore'),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Backup from $date'),
+              const SizedBox(height: 12),
+              Text('$transactionCount transaction${transactionCount == 1 ? '' : 's'}'),
+              Text('$ruleCount category rule${ruleCount == 1 ? '' : 's'}'),
+              Text('Monthly target: ${amount.format(backup.monthlyLimit)}'),
+              Text('Yearly target: ${amount.format(backup.yearlyLimit)}'),
+              const SizedBox(height: 12),
+              const Text(
+                'Restoring replaces every transaction, category rule, and spending target on this device. '
+                'It discards queued corrections linked to replaced transactions. '
+                'Save a backup first if you want to keep your current data.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(dialogContext).colorScheme.error,
+                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+              ),
+              child: const Text('Replace local data'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final onUpdated = widget.onUpdated;
+      await AppDatabase.instance.replaceFromBackup(backup);
+      onUpdated();
+      if (!mounted) return;
+      _monthlyCtrl.text = _targetText(backup.monthlyLimit);
+      _yearlyCtrl.text = _targetText(backup.yearlyLimit);
+      _showBackupMessage('Backup restored. Loaded $transactionCount transactions.');
+    } on FormatException {
+      _showBackupMessage('Invalid backup. Choose an Expense Log JSON file up to 32 MB.');
+    } on Exception {
+      _showBackupMessage('Could not restore the backup. Your local data was kept.');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  void _showBackupMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Full local JSON backup copied to clipboard.')),
-    );
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _selectNotificationApps() async {
@@ -137,6 +237,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _syncAnalytics() async {
+    if (_dataOperationBusy) return;
     setState(() => _syncingAnalytics = true);
     try {
       final events = await AppDatabase.instance.getQueuedAnalytics();
@@ -380,16 +481,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 FilledButton.tonal(
-                  onPressed: _syncingAnalytics ? null : _syncAnalytics,
+                  onPressed: _dataOperationBusy ? null : _syncAnalytics,
                   child: Text('Sync Anonymised Analytics (${widget.analyticsQueueCount} queued)'),
                 ),
                 const Divider(height: 24),
-                OutlinedButton.icon(
-                  onPressed: _exportBackup,
-                  icon: const Icon(Icons.download),
-                  label: const Text('Copy Local JSON Backup'),
+                const Text('Local backup', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                const Text(
+                  'Save your transactions, category rules, and spending targets '
+                  'to a JSON file. Choose a private location for this unencrypted backup.',
                 ),
                 const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _dataOperationBusy ? null : _exportBackup,
+                  icon: const Icon(Icons.download),
+                  label: const Text('Save backup file'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _dataOperationBusy ? null : _restoreBackup,
+                  icon: const Icon(Icons.restore),
+                  label: const Text('Restore from backup'),
+                ),
+                if (_backupBusy)
+                  const LinearProgressIndicator(semanticsLabel: 'Processing backup'),
+                const Divider(height: 24),
                 OutlinedButton.icon(
                   onPressed: _showLocalLogs,
                   icon: const Icon(Icons.bug_report_outlined),

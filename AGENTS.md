@@ -21,13 +21,24 @@ For new work, follow [Flutter's architecture recommendations](https://docs.flutt
 
 Follow [Effective Dart](https://dart.dev/effective-dart): format with `dart format`, use `snake_case` for files, `UpperCamelCase` for types, and `lowerCamelCase` for members. Use null safety, explicit error handling, and descriptive names. The project depends on `flutter_lints`; add an analysis configuration when adopting its recommended rules rather than assuming they are already enabled.
 
+## UI Design
+
+Use Material 3 components and the app theme. Lead with the user's next action or decision. On the dashboard, show the monthly budget balance first and keep quick logging easy to reach.
+
+- Keep day-to-day tracking usable offline with manual entry. Let users choose whether to enable automation or learn a category rule from an edit.
+- Show field errors beside the input. Preview parsed alerts, statement imports, and backup restores before writing data. State what will be saved, skipped, or replaced.
+- Make transactions easy to inspect and correct. Offer undo where supported, and show uncertain matches in the review queue. Keep unresolved duplicates out of totals.
+- Pair color signals with text, and keep labels and actions legible on narrow screens and at larger text sizes.
+
 ## Testing
 
 Add focused tests for behavior changes and bug fixes. Use `flutter_test`, descriptive test names, and `*_test.dart` files under `test/`. Cover service and model logic with unit tests, visible interactions with widget tests, and important platform or end-to-end flows with integration tests where appropriate. Use fakes at external boundaries and sample financial data. Run relevant tests and `flutter analyze`; report existing failures separately. No numeric coverage threshold is currently defined.
 
 ## Security and Privacy
 
-Keep credentials and personal financial data out of source, logs, fixtures, and commits. Store sensitive user-provided keys using the existing secure storage mechanism. Treat notification access as optional and preserve the Android notification listener permission boundary. Review data sent to analytics or AI services and obtain user consent where needed.
+Keep credentials and personal financial data out of source, logs, fixtures, and commits. Store sensitive user-provided keys using the existing secure storage mechanism. Treat notification access as optional and process only notifications from apps the user selects.
+
+Keep transaction details, raw alerts, and statements on the device during ordinary use. For analytics and AI, disclose the recipient and what data will be shared, require explicit user action, and send only the minimum scrubbed or aggregated data. Treat exported backups and diagnostics as sensitive. Clearly label unencrypted backups and let the user choose where to save them.
 
 ## Commits and Pull Requests
 

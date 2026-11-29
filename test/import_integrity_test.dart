@@ -15,7 +15,11 @@ final class _SampleFile extends PlatformFile {
 
   @override
   Future<Uint8List> readAsBytes() async => Uint8List.fromList(utf8.encode(
-        'Date,Description,Amount\n2026-01-01,Sample One,10\n2026-01-02,Sample Two,20\n',
+        'Date,Description,Amount,Reversal\n'
+        '2026-01-01,Sample One,10,\n'
+        '2026-01-02,Sample Two,20,\n'
+        '2026-01-03,Sample Shop,,30\n'
+        'invalid,Sample Invalid,40,\n',
       ));
 
   @override
@@ -42,7 +46,7 @@ class _SamplePicker extends FilePickerPlatform {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('a failed import leaves no partial transaction rows', (tester) async {
+  testWidgets('preview reflects mapping and duplicates before an atomic import', (tester) async {
     await HeuristicCategoriser.loadFromAsset();
     final oldPicker = FilePickerPlatform.instance;
     final oldFactory = databaseFactoryOrNull;
@@ -63,9 +67,10 @@ void main() {
           return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') {
-            return [{'user_version': 1}];
+            return [{'user_version': 2}];
           }
-          if (sql.contains('FROM transactions')) {
+          if (sql.contains('FROM transactions') &&
+              (arguments?['arguments'] as List).first == 10) {
             return [{'id': 1}];
           }
           return <Map<String, Object?>>[];
@@ -97,13 +102,58 @@ void main() {
     expect(find.text('Column Mapper'), findsOneWidget);
     expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
     await tester.scrollUntilVisible(
-      find.text('Confirm & Import Locally'),
-      250,
+      find.text('Import 2 transactions'),
+      150,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Confirm & Import Locally'));
+    expect(find.text('2 invalid rows'), findsOneWidget);
+    await tester.ensureVisible(find.text('2 invalid rows'));
+    await tester.tap(find.text('2 invalid rows'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Row 5:'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 
+    final creditColumn = find.byKey(const Key('statement-credit-column'));
+    await tester.ensureVisible(creditColumn);
+    await tester.tap(creditColumn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reversal').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Import 3 transactions'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('1 likely duplicate'), findsOneWidget);
+    expect(find.text('1 invalid row'), findsOneWidget);
+    await tester.ensureVisible(find.text('1 likely duplicate'));
+    await tester.tap(find.text('1 likely duplicate'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample One'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(SwitchListTile));
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Import 2 transactions'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('2 ready to import'));
+    await tester.tap(find.text('2 ready to import'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample Shop'), findsOneWidget);
+    expect(find.textContaining(' · refund · '), findsOneWidget);
+    expect(find.text('Sample One'), findsNothing);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Import 2 transactions'));
+    await tester.tap(find.text('Import 2 transactions'));
+    await tester.pumpAndSettle();
+
+    expect(inserts, 2);
     expect(rows, isEmpty);
     await tester.scrollUntilVisible(
       find.textContaining('Import failed'),

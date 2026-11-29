@@ -1,4 +1,5 @@
 import 'package:expense_log_app/core/db/app_database.dart';
+import 'package:expense_log_app/models/transaction_item.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
@@ -36,18 +37,14 @@ void main() {
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM transactions')) {
-            final id = values.single as int;
-            final category = finalCategories[id];
-            return category == null ? <Map<String, Object?>>[] : [
-              {'id': id, 'final_category': category, 'auto_category': 'Food'},
-            ];
+            throw StateError('Unexpected transaction query: $sql');
           }
           if (sql.contains('FROM analytics_queue')) return queued;
           return <Map<String, Object?>>[];
         case 'update':
           if (sql.startsWith('DELETE')) {
             if (sql.contains('FROM transactions')) {
-              return finalCategories.remove(values.single as int) == null ? 0 : 1;
+              return finalCategories.remove(values.first as int) == null ? 0 : 1;
             }
             final before = queued.length;
             if (sql.contains('transaction_id')) {
@@ -59,7 +56,7 @@ void main() {
           }
           final assignments = RegExp(r'SET (.+) WHERE').firstMatch(sql)!.group(1)!.split(',');
           final categoryIndex = assignments.indexWhere((entry) => entry.trim().startsWith('final_category'));
-          finalCategories[values.last as int] = values[categoryIndex] as String;
+          finalCategories[values[assignments.length] as int] = values[categoryIndex] as String;
           return 1;
         case 'insert':
           final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!.group(1)!.split(',');
@@ -83,12 +80,25 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
     });
 
-    Future<void> select(int id, String category) => AppDatabase.instance.updateTransactionCategory(
+    TransactionItem transaction(int id) => TransactionItem(
           id: id,
-          newCategory: category,
+          amount: 500,
+          type: TransactionType.expense,
+          merchant: 'Sample merchant',
+          source: 'manual',
+          timestamp: DateTime(2026, 1, 1),
           autoCategory: 'Food',
-          scrubbedToken: 'sample',
+          finalCategory: finalCategories[id]!,
+          isCorrected: finalCategories[id] != 'Food',
         );
+    Future<void> select(int id, String category) {
+      final original = transaction(id);
+      return AppDatabase.instance.updateTransaction(
+        original: original,
+        edited: original.copyWith(finalCategory: category, isCorrected: category != original.autoCategory),
+        analyticsToken: 'sample',
+      );
+    }
     Future<List<String>> categories() async =>
         (await AppDatabase.instance.getQueuedAnalytics()).map((event) => event.correctedCategory).toList();
 
@@ -109,7 +119,7 @@ void main() {
     observed['reversal'] = await categories();
     await select(2, 'Health');
     observed['repeated'] = await categories();
-    await AppDatabase.instance.deleteTransaction(2);
+    await AppDatabase.instance.deleteTransaction(transaction(2));
     observed['deleted'] = !finalCategories.containsKey(2);
     observed['delete_queue'] = await categories();
     expect(observed, {
