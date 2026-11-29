@@ -101,7 +101,8 @@ Future<void> _tapSettingsAction(WidgetTester tester, String text) async {
     250,
     scrollable: find.byType(Scrollable).first,
   );
-  await tester.tap(action);
+  await tester.pumpAndSettle();
+  await tester.tap(action.hitTestable());
   await tester.pumpAndSettle();
 }
 

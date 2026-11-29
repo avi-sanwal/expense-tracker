@@ -53,22 +53,26 @@ void main() {
 
     final category = find.text('Food: ${inr.format(170)}');
     await tester.scrollUntilVisible(category, 120);
-    await tester.tap(category);
+    await tester.pumpAndSettle();
+    await tester.tap(category.hitTestable());
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Current refund'), 120);
     expect(find.text('Current expense'), findsOneWidget);
     expect(find.text('Current savings'), findsNothing);
     expect(find.text('Previous expense'), findsNothing);
 
-    await tester.scrollUntilVisible(find.text('This month'), -200);
-    await tester.tap(find.text('This month'));
+    final reportMonth = find.byType(DropdownButtonFormField<DateTime>);
+    await tester.scrollUntilVisible(reportMonth, -200);
+    await tester.pumpAndSettle();
+    await tester.tap(reportMonth.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text(DateFormat.yMMMM().format(lastMonth)).last);
     await tester.pumpAndSettle();
     expect(find.text('Food: ${inr.format(170)}'), findsNothing);
     final previousCategory = find.text('Food: ${inr.format(100)}');
     await tester.scrollUntilVisible(previousCategory, 120);
-    await tester.tap(previousCategory);
+    await tester.pumpAndSettle();
+    await tester.tap(previousCategory.hitTestable());
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Previous expense'), 120);
     expect(find.text('Current expense'), findsNothing);
@@ -108,8 +112,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(DateFormat.yMMMM().format(previousMonth)).last);
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Get AI Suggestions'), 180);
-      await tester.tap(find.text('Get AI Suggestions'));
+      final suggestions = find.text('Get AI Suggestions');
+      await tester.scrollUntilVisible(suggestions, 180);
+      await tester.pumpAndSettle();
+      await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;
