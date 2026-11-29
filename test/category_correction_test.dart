@@ -44,7 +44,9 @@ void main() {
           if (sql.contains('FROM analytics_queue')) return queued;
           return <Map<String, Object?>>[];
         case 'update':
-          finalCategories[values.last as int] = values.first as String;
+          final assignments = RegExp(r'SET (.+) WHERE').firstMatch(sql)!.group(1)!.split(',');
+          final categoryIndex = assignments.indexWhere((entry) => entry.trim().startsWith('final_category'));
+          finalCategories[values.last as int] = values[categoryIndex] as String;
           return 1;
         case 'insert':
           final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!.group(1)!.split(',');
