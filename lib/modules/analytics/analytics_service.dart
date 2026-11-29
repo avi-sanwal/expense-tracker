@@ -2,10 +2,22 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
+import 'analytics_endpoint.dart';
 
 class AnalyticsService {
   /// Network Call #1: Sends ONLY anonymised category-correction events to your analytics backend.
   static Future<String> flushCorrections(String endpointUrl) async {
+    final endpoint = endpointUrl.trim();
+    Uri? uri;
+    if (endpoint.isNotEmpty) {
+      try {
+        uri = AnalyticsEndpoint.parse(endpoint);
+      } on FormatException catch (error) {
+        AppLogger.warn('AnalyticsService', 'Flush skipped: invalid analytics URL');
+        return error.message.toString();
+      }
+    }
+
     final db = AppDatabase.instance;
     final events = await db.getQueuedAnalytics();
     if (events.isEmpty) {
@@ -13,14 +25,14 @@ class AnalyticsService {
       return 'No queued analytics events to send.';
     }
 
-    if (endpointUrl.trim().isEmpty) {
+    if (endpoint.isEmpty) {
       AppLogger.warn('AnalyticsService', 'Flush skipped: no endpoint URL configured');
       return '${events.length} events queued locally (add your analytics endpoint URL in Settings to sync).';
     }
 
     try {
       final response = await http.post(
-        Uri.parse(endpointUrl.trim()),
+        uri!,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'app': 'expense_log_v1',

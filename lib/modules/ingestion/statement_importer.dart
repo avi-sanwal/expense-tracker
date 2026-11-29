@@ -92,8 +92,26 @@ class StatementImporter {
   /// Parses date strictly—throws FormatException instead of silently falling back to DateTime.now().
   static DateTime parseStrictDate(String raw) {
     final cleaned = raw.trim();
+
+    bool isValidDate(int year, int month, int day) {
+      if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+      try {
+        final date = DateTime.utc(year, month, day);
+        return date.year == year && date.month == month && date.day == day;
+      } on ArgumentError {
+        return false;
+      }
+    }
+
     final iso = DateTime.tryParse(cleaned);
-    if (iso != null) return iso;
+    if (iso != null) {
+      final parts = RegExp(r'^([+-]?\d{4,6})-?(\d{2})-?(\d{2})').firstMatch(cleaned);
+      if (parts != null &&
+          isValidDate(int.parse(parts.group(1)!), int.parse(parts.group(2)!), int.parse(parts.group(3)!))) {
+        return iso;
+      }
+      throw FormatException('Invalid calendar date: "$raw"');
+    }
 
     final dmy = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$').firstMatch(cleaned);
     if (dmy != null) {
@@ -101,7 +119,7 @@ class StatementImporter {
       final m = int.parse(dmy.group(2)!);
       var y = int.parse(dmy.group(3)!);
       if (y < 100) y += 2000;
-      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      if (isValidDate(y, m, d)) {
         return DateTime(y, m, d);
       }
     }

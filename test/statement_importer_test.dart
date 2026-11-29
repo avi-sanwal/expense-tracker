@@ -19,7 +19,7 @@ void main() {
   });
 
   test('rejects impossible dates in ISO and day-first formats', () {
-    for (final date in ['2026-02-31', '31/02/2026', '29/02/2025']) {
+    for (final date in ['2026-02-31', '2026-02-31T12:00:00+05:30', '31/02/2026', '29/02/2025']) {
       expect(() => StatementImporter.parseStrictDate(date), throwsFormatException);
     }
   });
@@ -27,5 +27,12 @@ void main() {
   test('accepts a leap day in ISO and day-first formats', () {
     expect(StatementImporter.parseStrictDate('2024-02-29'), DateTime(2024, 2, 29));
     expect(StatementImporter.parseStrictDate('29/02/2024'), DateTime(2024, 2, 29));
+  });
+
+  test('preserves ISO timezone conversion across calendar days', () {
+    expect(
+      StatementImporter.parseStrictDate('2024-02-29T00:30:00+05:30'),
+      DateTime.utc(2024, 2, 28, 19),
+    );
   });
 }

@@ -1,4 +1,5 @@
 import 'package:expense_log_app/modules/analytics/analytics_endpoint.dart';
+import 'package:expense_log_app/modules/analytics/analytics_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -24,5 +25,12 @@ void main() {
         reason: 'Endpoint must be rejected: $endpoint',
       );
     }
+  });
+
+  test('reports an insecure endpoint before accessing the analytics queue', () async {
+    expect(
+      await AnalyticsService.flushCorrections('http://example.com/events'),
+      'Enter a valid HTTPS analytics URL without embedded credentials.',
+    );
   });
 }
