@@ -55,7 +55,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM transactions')) return rows;
           if (sql.contains('FROM targets')) {
             return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
@@ -64,6 +64,9 @@ void main() {
         case 'execute':
           statements.add(sql);
           return null;
+        case 'insert':
+          if (sql.contains('INTO app_preferences')) return 1;
+          throw StateError('Unexpected insert: $sql');
         case 'update':
           if (sql.startsWith('DELETE FROM analytics_queue')) return 0;
           if (sql.startsWith('DELETE FROM transactions')) {

@@ -77,7 +77,14 @@ class _AppStartupState extends State<_AppStartup> {
       yearlyLimit: yearlyLimit,
       telemetryEnabled: telemetryEnabled,
     );
-    if (mounted) setState(() => _startup = _load());
+    if (mounted) _reloadSettings();
+  }
+
+  void _reloadSettings() {
+    final next = _load();
+    setState(() {
+      _startup = next;
+    });
   }
 
   @override
@@ -100,7 +107,7 @@ class _AppStartupState extends State<_AppStartup> {
                 children: [
                   const Text('Could not load your settings.'),
                   FilledButton(
-                    onPressed: () => setState(() => _startup = _load()),
+                    onPressed: _reloadSettings,
                     child: const Text('Try again'),
                   ),
                 ],
