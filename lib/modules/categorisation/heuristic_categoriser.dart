@@ -141,11 +141,23 @@ class HeuristicCategoriser {
       }
     }
 
+    CategorisationResult? marketplaceFallback;
     for (final entry in _rules.categoryKeywords.entries) {
-      if (entry.value.any((keyword) => _matchesKeyword(lower, keyword))) {
-        final isGeneric = _rules.genericMarketplaces.any((keyword) => _matchesKeyword(lower, keyword));
-        return CategorisationResult(type: txType, category: entry.key, needsReview: isGeneric);
-      }
+      final keyword = entry.value
+          .where((keyword) => _matchesKeyword(lower, keyword))
+          .firstOrNull;
+      if (keyword == null) continue;
+
+      final prebuilt = CategorisationResult(
+        type: txType,
+        category: entry.key,
+        needsReview: _rules.genericMarketplaces.any(
+          (marketplace) => _matchesKeyword(lower, marketplace),
+        ),
+      );
+      if (!_rules.genericMarketplaces.contains(keyword)) return prebuilt;
+      marketplaceFallback = prebuilt;
+      break;
     }
 
     if (modelGeneratedRules.isNotEmpty) {
@@ -173,7 +185,8 @@ class HeuristicCategoriser {
       }
     }
 
-    return CategorisationResult(type: txType, category: 'Other', needsReview: true);
+    return marketplaceFallback ??
+        CategorisationResult(type: txType, category: 'Other', needsReview: true);
   }
 
   static String extractLocalKeyword(String merchant) {

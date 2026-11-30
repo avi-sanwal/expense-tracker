@@ -50,8 +50,6 @@ class ModelRuleProposal {
             'merchant_phrase': {
               'type': 'string',
               'pattern': CategoryRule.modelKeywordPattern,
-              'minLength': 3,
-              'maxLength': 64,
             },
             'category': {'type': 'string', 'enum': allowedCategories},
           },

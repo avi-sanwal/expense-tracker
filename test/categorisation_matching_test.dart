@@ -78,6 +78,7 @@ void main() {
     expect(prebuilt.category, 'Food & Dining');
     expect(prebuilt.needsReview, isFalse);
     expect(prebuiltWithMarketplace.category, 'Food & Dining');
+    expect(prebuiltWithMarketplace.needsReview, isTrue);
   });
 
   test('a saved model rule refines a generic marketplace match and keeps it in review', () {
