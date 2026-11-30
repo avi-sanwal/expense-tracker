@@ -12,8 +12,10 @@ import 'package:http/testing.dart';
 import 'package:intl/intl.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => HeuristicCategoriser.loadFromAsset());
+
   testWidgets('offline tips use the displayed report and its calculated budget gap', (tester) async {
-    await HeuristicCategoriser.loadFromAsset();
     final offline = _RecordingOfflineModel();
     addTearDown(offline.dispose);
     final now = DateTime.now();
@@ -130,7 +132,6 @@ void main() {
   });
 
   testWidgets('advisor receives only the current month category totals', (tester) async {
-    await HeuristicCategoriser.loadFromAsset();
     FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
     final now = DateTime.now();
     final currentMonth = DateTime(now.year, now.month, 1);
