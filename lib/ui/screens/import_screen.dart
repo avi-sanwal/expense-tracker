@@ -16,7 +16,7 @@ class ImportScreen extends StatefulWidget {
 }
 
 class _ImportScreenState extends State<ImportScreen> {
-  final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
+  final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
   ParsedTable? _table;
   String _fileExt = 'csv';
   String _dateCol = '';
@@ -32,12 +32,16 @@ class _ImportScreenState extends State<ImportScreen> {
   bool _importing = false;
   int _previewGeneration = 0;
 
+  Iterable<ImportPreviewRow> get _importableRows =>
+      _preview.where((row) => !_skipDuplicates || !row.isLikelyDuplicate);
+
+  bool get _controlsDisabled => _importing || _pickingFile;
+
   Future<void> _pickFile() async {
     _previewGeneration++;
     setState(() {
       _pickingFile = true;
       _buildingPreview = false;
-      _preview = [];
     });
     try {
       final file = await FilePicker.pickFile(
@@ -74,6 +78,7 @@ class _ImportScreenState extends State<ImportScreen> {
         _errorBanner = 'Import failed: $e';
         _table = null;
         _preview = [];
+        _skippedReasons = [];
       });
     } finally {
       if (mounted) setState(() => _pickingFile = false);
@@ -86,6 +91,7 @@ class _ImportScreenState extends State<ImportScreen> {
     setState(() {
       _buildingPreview = true;
       _preview = [];
+      _skippedReasons = [];
       _errorBanner = null;
     });
     try {
@@ -119,14 +125,24 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   Future<void> _commitImport() async {
-    if (_importing || _buildingPreview) return;
-    final items = _preview
-        .where((row) => !_skipDuplicates || !row.isLikelyDuplicate)
-        .map((row) => row.item)
-        .toList();
-    setState(() => _importing = true);
+    if (_controlsDisabled || _buildingPreview) return;
+    final items = _importableRows.map((row) => row.item).toList();
+    if (items.isEmpty) return;
+    setState(() {
+      _importing = true;
+      _errorBanner = null;
+    });
     try {
       await AppDatabase.instance.insertImportedTransactions(items);
+    } on StatementPreviewChangedException {
+      if (!mounted) return;
+      setState(() => _importing = false);
+      await _buildPreview();
+      if (!mounted || _errorBanner != null) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('New possible duplicates were found. Review the refreshed preview before importing.'),
+      ));
+      return;
     } on Exception catch (error, stackTrace) {
       AppLogger.error('ImportScreen', 'Statement import failed', error: error, stackTrace: stackTrace);
       if (!mounted) return;
@@ -151,28 +167,34 @@ class _ImportScreenState extends State<ImportScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final likelyDuplicates = _preview.where((row) => row.isLikelyDuplicate).toList();
+    final ready = _importableRows.toList();
+    final skippedReasons = _skippedReasons;
+    final transactionLabel = ready.length == 1 ? 'transaction' : 'transactions';
+    final duplicateLabel = likelyDuplicates.length == 1 ? 'duplicate' : 'duplicates';
+    final invalidLabel = skippedReasons.length == 1 ? 'row' : 'rows';
+    final theme = Theme.of(context);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Import Bank / Card Statement', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        Text('Import bank or card statement', style: theme.textTheme.titleLarge),
         const SizedBox(height: 6),
         const Text(
-          'Supports .csv and .xlsx files locally on-device with ±2-day duplicate detection.',
-          style: TextStyle(fontSize: 13, color: Colors.black54),
+          'Import a CSV or Excel workbook on this device. Entries with matching amounts within two days are flagged as likely duplicates.',
         ),
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: _importing || _pickingFile ? null : _pickFile,
+          onPressed: _controlsDisabled ? null : _pickFile,
           icon: const Icon(Icons.upload_file),
-          label: const Text('Choose CSV or Excel File'),
+          label: Text(_pickingFile ? 'Opening file...' : 'Choose CSV or Excel File'),
         ),
         if (_errorBanner != null) ...[
           const SizedBox(height: 12),
           Card(
-            color: Colors.red.shade50,
+            color: theme.colorScheme.errorContainer,
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: Text(_errorBanner!, style: TextStyle(color: Colors.red.shade900, fontSize: 13)),
+              child: Text(_errorBanner!, style: TextStyle(color: theme.colorScheme.onErrorContainer)),
             ),
           ),
         ],
@@ -198,66 +220,149 @@ class _ImportScreenState extends State<ImportScreen> {
                     setState(() => _debitCol = v);
                     _buildPreview();
                   }),
+                  _colDropdown(
+                    'Credit / Refund Column (optional)',
+                    _creditCol,
+                    _table!.headers,
+                    (v) {
+                      setState(() => _creditCol = v);
+                      _buildPreview();
+                    },
+                    optional: true,
+                    key: const Key('statement-credit-column'),
+                  ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Skip ±2-day likely duplicates'),
+                    title: const Text('Skip likely duplicates'),
                     value: _skipDuplicates,
-                    onChanged: _importing || _pickingFile ? null : (v) => setState(() => _skipDuplicates = v),
+                    onChanged: _controlsDisabled ? null : (v) => setState(() => _skipDuplicates = v),
                   ),
                 ],
               ),
             ),
           ),
-          if (_skippedReasons.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Card(
-              color: Colors.amber.shade50,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  'Skipped ${_skippedReasons.length} invalid rows:\n${_skippedReasons.take(5).join('\n')}',
-                  style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
-                ),
-              ),
+          const SizedBox(height: 12),
+          if (_buildingPreview)
+            const LinearProgressIndicator(semanticsLabel: 'Building statement preview')
+          else if (_preview.isNotEmpty || skippedReasons.isNotEmpty) ...[
+            Text('Import preview', style: theme.textTheme.titleMedium),
+            _previewLink(
+              title: '${ready.length} ready to import',
+              icon: Icons.check_circle_outline,
+              count: ready.length,
+              itemBuilder: (_, index) => _previewRow(ready[index]),
+            ),
+            _previewLink(
+              title: '${likelyDuplicates.length} likely $duplicateLabel',
+              subtitle: likelyDuplicates.isEmpty
+                  ? null
+                  : (_skipDuplicates ? 'Excluded from import' : 'Included for review and excluded from totals'),
+              icon: Icons.copy_outlined,
+              count: likelyDuplicates.length,
+              itemBuilder: (_, index) => _previewRow(likelyDuplicates[index]),
+            ),
+            _previewLink(
+              title: '${skippedReasons.length} invalid $invalidLabel',
+              icon: Icons.error_outline,
+              count: skippedReasons.length,
+              itemBuilder: (_, index) => ListTile(title: Text(skippedReasons[index])),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: ready.isEmpty || _controlsDisabled ? null : _commitImport,
+              child: Text(_importing ? 'Importing...' : 'Import ${ready.length} $transactionLabel'),
             ),
           ],
-          const SizedBox(height: 12),
-          Text('Preview (${_preview.length} rows)', style: const TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          ..._preview.take(25).map((r) => Card(
-                color: r.isLikelyDuplicate ? Colors.amber.shade50 : null,
-                child: ListTile(
-                  title: Text(r.item.merchant, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${r.item.finalCategory}${r.isLikelyDuplicate ? ' · Likely Duplicate (±2d)' : ''}'),
-                  trailing: Text(_inr.format(r.item.amount), style: const TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              )),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _preview.isEmpty || _buildingPreview || _importing || _pickingFile ? null : _commitImport,
-            child: const Text('Confirm & Import Locally'),
-          ),
         ],
       ],
     );
   }
 
-  Widget _colDropdown(String label, String current, List<String> headers, ValueChanged<String> onChanged) {
+  Widget _colDropdown(
+    String label,
+    String current,
+    List<String> headers,
+    ValueChanged<String> onChanged, {
+    bool optional = false,
+    Key? key,
+  }) {
+    final options = headers.where((header) => header.isNotEmpty).toSet();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 13)),
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
           DropdownButton<String>(
-            value: headers.contains(current) ? current : headers.first,
-            onChanged: _importing || _pickingFile ? null : (v) {
-              if (v != null) onChanged(v);
-            },
-            items: headers.map((h) => DropdownMenuItem(value: h, child: Text(h))).toList(),
+            key: key,
+            isExpanded: true,
+            value: options.contains(current) || (optional && current.isEmpty) ? current : null,
+            hint: const Text('Select a column'),
+            onChanged: _controlsDisabled
+                ? null
+                : (value) {
+                    if (value != null) onChanged(value);
+                  },
+            items: [
+              if (optional) const DropdownMenuItem(value: '', child: Text('No separate credit column')),
+              for (final header in options)
+                DropdownMenuItem(value: header, child: Text(header, overflow: TextOverflow.ellipsis)),
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  Widget _previewRow(ImportPreviewRow row) {
+    final item = row.item;
+    final date = DateFormat.yMMMd().format(item.timestamp.toLocal());
+    return ListTile(
+      title: Text(item.merchant),
+      subtitle: Text('$date · ${item.type.name} · ${item.finalCategory}'),
+      trailing: Text(_inr.format(item.amount)),
+    );
+  }
+
+  Widget _previewLink({
+    required String title,
+    String? subtitle,
+    required IconData icon,
+    required int count,
+    required IndexedWidgetBuilder itemBuilder,
+  }) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      trailing: count == 0 ? null : const Icon(Icons.chevron_right),
+      onTap: count == 0 || _controlsDisabled
+          ? null
+          : () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (sheetContext) => FractionallySizedBox(
+                  heightFactor: 0.8,
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      children: [
+                        ListTile(
+                          title: Text(title, style: Theme.of(sheetContext).textTheme.titleLarge),
+                          trailing: IconButton(
+                            tooltip: 'Close',
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.of(sheetContext).pop(),
+                          ),
+                        ),
+                        Expanded(child: ListView.builder(itemCount: count, itemBuilder: itemBuilder)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
     );
   }
 }

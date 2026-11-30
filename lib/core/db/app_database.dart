@@ -1,7 +1,14 @@
-import 'dart:convert';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import '../../models/local_backup.dart';
 import '../../models/transaction_item.dart';
+
+class DuplicateCandidateUnavailableException implements Exception {
+  const DuplicateCandidateUnavailableException();
+
+  @override
+  String toString() => 'Duplicate candidate is no longer available.';
+}
 
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
@@ -13,7 +20,7 @@ class AppDatabase {
     if (_db != null) return _db!;
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, 'expense_log_v1.db');
-    _db = await openDatabase(path, version: 1, onCreate: _onCreate);
+    _db = await openDatabase(path, version: 2, onCreate: _onCreate, onUpgrade: _onUpgrade);
     return _db!;
   }
 
@@ -29,7 +36,8 @@ class AppDatabase {
         auto_category TEXT NOT NULL,
         final_category TEXT NOT NULL,
         is_corrected INTEGER NOT NULL DEFAULT 0,
-        needs_review INTEGER NOT NULL DEFAULT 0
+        needs_review INTEGER NOT NULL DEFAULT 0,
+        possible_duplicate INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
@@ -65,49 +73,71 @@ class AppDatabase {
         keyword_token TEXT NOT NULL,
         predicted_category TEXT NOT NULL,
         corrected_category TEXT NOT NULL,
-        timestamp TEXT NOT NULL
+        timestamp TEXT NOT NULL,
+        transaction_id INTEGER
       )
+    ''');
+
+    await db.execute('''
+      CREATE UNIQUE INDEX analytics_queue_transaction_id_idx
+      ON analytics_queue(transaction_id) WHERE transaction_id IS NOT NULL
     ''');
 
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
   }
 
-  Future<bool> isDuplicateWithinMinutes(double amount, DateTime timestamp, {int minutes = 5}) async {
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE transactions ADD COLUMN possible_duplicate INTEGER NOT NULL DEFAULT 0');
+      await db.execute('ALTER TABLE analytics_queue ADD COLUMN transaction_id INTEGER');
+      await db.execute('''
+        CREATE UNIQUE INDEX analytics_queue_transaction_id_idx
+        ON analytics_queue(transaction_id) WHERE transaction_id IS NOT NULL
+      ''');
+    }
+  }
+
+  Future<bool> insertAlertWithPossibleDuplicate(TransactionItem item) async {
     final db = await database;
-    final start = timestamp.subtract(Duration(minutes: minutes)).toIso8601String();
-    final end = timestamp.add(Duration(minutes: minutes)).toIso8601String();
-    final rows = await db.query(
-      'transactions',
-      where: 'amount = ? AND timestamp BETWEEN ? AND ?',
-      whereArgs: [amount, start, end],
-    );
-    return rows.isNotEmpty;
+    final start = item.timestamp.subtract(const Duration(minutes: 5)).toIso8601String();
+    final end = item.timestamp.add(const Duration(minutes: 5)).toIso8601String();
+    return db.transaction((transaction) async {
+      final rows = await transaction.query(
+        'transactions',
+        columns: ['id'],
+        where: 'amount = ? AND timestamp BETWEEN ? AND ?',
+        whereArgs: [item.amount, start, end],
+        limit: 1,
+      );
+      final possibleDuplicate = rows.isNotEmpty;
+      await transaction.insert(
+        'transactions',
+        item.copyWith(possibleDuplicate: item.possibleDuplicate || possibleDuplicate).toMap(),
+      );
+      return possibleDuplicate;
+    });
   }
 
   Future<bool> isDuplicateWithinDays(double amount, DateTime date, {int days = 2}) async {
-    final db = await database;
+    return _isDuplicateWithinDays(await database, amount, date, days);
+  }
+
+  Future<bool> _isDuplicateWithinDays(
+    DatabaseExecutor db,
+    double amount,
+    DateTime date,
+    int days,
+  ) async {
     final start = date.subtract(Duration(days: days)).toIso8601String();
     final end = date.add(Duration(days: days)).toIso8601String();
     final rows = await db.query(
       'transactions',
+      columns: ['id'],
       where: 'amount = ? AND timestamp BETWEEN ? AND ?',
-      whereArgs: [amount, start, end],
-    );
-    return rows.isNotEmpty;
-  }
-
-  Future<TransactionItem?> findGenericWalletSpend(double amount, DateTime timestamp, {int minutes = 5}) async {
-    final db = await database;
-    final start = timestamp.subtract(Duration(minutes: minutes)).toIso8601String();
-    final end = timestamp.add(Duration(minutes: minutes)).toIso8601String();
-    final rows = await db.query(
-      'transactions',
-      where: 'amount = ? AND needs_review = 1 AND timestamp BETWEEN ? AND ?',
       whereArgs: [amount, start, end],
       limit: 1,
     );
-    if (rows.isEmpty) return null;
-    return TransactionItem.fromMap(rows.first);
+    return rows.isNotEmpty;
   }
 
   Future<int> insertTransaction(TransactionItem item) async {
@@ -119,24 +149,15 @@ class AppDatabase {
     final db = await database;
     await db.transaction((transaction) async {
       for (final item in items) {
+        if (!item.possibleDuplicate &&
+            await _isDuplicateWithinDays(transaction, item.amount, item.timestamp, 2)) {
+          throw const StatementPreviewChangedException();
+        }
+      }
+      for (final item in items) {
         await transaction.insert('transactions', item.toMap());
       }
     });
-  }
-
-  Future<void> enrichTransaction(int id, String newMerchant, String newCategory) async {
-    final db = await database;
-    await db.update(
-      'transactions',
-      {
-        'merchant': newMerchant,
-        'auto_category': newCategory,
-        'final_category': newCategory,
-        'needs_review': 0,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
   }
 
   Future<List<TransactionItem>> getAllTransactions() async {
@@ -145,47 +166,95 @@ class AppDatabase {
     return rows.map(TransactionItem.fromMap).toList();
   }
 
-  Future<void> deleteTransaction(int id) async {
+  Future<void> deleteTransaction(TransactionItem original) async {
     final db = await database;
-    await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
+    final snapshot = original.toMap();
+    await db.transaction((transaction) async {
+      final deleted = await transaction.delete(
+        'transactions',
+        where: _matchTransaction(snapshot),
+        whereArgs: snapshot.values.toList(),
+      );
+      if (deleted != 1) throw const TransactionChangedException();
+      await transaction.delete(
+        'analytics_queue',
+        where: 'transaction_id = ?',
+        whereArgs: [original.id],
+      );
+    });
   }
 
-  Future<void> updateTransactionCategory({
-    required int id,
-    required String newCategory,
-    required String autoCategory,
-    required String? scrubbedToken,
-  }) async {
+  Future<void> keepPossibleDuplicate(int id) async {
     final db = await database;
-    await db.update(
+    final updated = await db.update(
       'transactions',
-      {
-        'final_category': newCategory,
-        'is_corrected': newCategory != autoCategory ? 1 : 0,
-        'needs_review': 0,
-      },
-      where: 'id = ?',
+      {'possible_duplicate': 0},
+      where: 'id = ? AND possible_duplicate = 1',
       whereArgs: [id],
     );
-
-    if (scrubbedToken != null && scrubbedToken.isNotEmpty) {
-      await db.insert('analytics_queue', {
-        'keyword_token': scrubbedToken,
-        'predicted_category': autoCategory,
-        'corrected_category': newCategory,
-        'timestamp': DateTime.now().toIso8601String(),
-      });
-    }
+    if (updated != 1) throw const DuplicateCandidateUnavailableException();
   }
 
-  Future<void> saveLearnedRule(String keyword, String category) async {
-    if (keyword.isEmpty) return;
+  Future<void> deletePossibleDuplicate(int id) async {
     final db = await database;
-    await db.insert(
-      'learned_rules',
-      {'keyword': keyword, 'category': category, 'updated_at': DateTime.now().toIso8601String()},
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((transaction) async {
+      final deleted = await transaction.delete(
+        'transactions',
+        where: 'id = ? AND possible_duplicate = 1',
+        whereArgs: [id],
+      );
+      if (deleted != 1) throw const DuplicateCandidateUnavailableException();
+      await transaction.delete('analytics_queue', where: 'transaction_id = ?', whereArgs: [id]);
+    });
+  }
+
+  String _matchTransaction(Map<String, dynamic> snapshot) =>
+      snapshot.keys.map((column) => '$column = ?').join(' AND ');
+
+  Future<void> updateTransaction({
+    required TransactionItem original,
+    required TransactionItem edited,
+    String? learnedKeyword,
+    String? analyticsToken,
+  }) async {
+    final db = await database;
+    final snapshot = original.toMap();
+    await db.transaction((transaction) async {
+      final updated = await transaction.update(
+        'transactions',
+        edited.toMap()..remove('id'),
+        where: _matchTransaction(snapshot),
+        whereArgs: snapshot.values.toList(),
+      );
+      if (updated != 1) throw const TransactionChangedException();
+
+      final now = DateTime.now().toIso8601String();
+      if (learnedKeyword != null && learnedKeyword.isNotEmpty) {
+        await transaction.insert(
+          'learned_rules',
+          {'keyword': learnedKeyword, 'category': edited.finalCategory, 'updated_at': now},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      final categoryChanged = edited.finalCategory != original.finalCategory;
+      final correction = edited.finalCategory != original.autoCategory;
+      if (categoryChanged || !correction) {
+        await transaction.delete(
+          'analytics_queue',
+          where: 'transaction_id = ?',
+          whereArgs: [original.id],
+        );
+      }
+      if (categoryChanged && correction && analyticsToken != null && analyticsToken.isNotEmpty) {
+        await transaction.insert('analytics_queue', {
+          'transaction_id': original.id,
+          'keyword_token': analyticsToken,
+          'predicted_category': original.autoCategory,
+          'corrected_category': edited.finalCategory,
+          'timestamp': now,
+        });
+      }
+    });
   }
 
   Future<Map<String, String>> getLearnedRules() async {
@@ -211,6 +280,7 @@ class AppDatabase {
     return rows
         .map((r) => AnalyticsEvent(
               id: r['id'] as int?,
+              transactionId: r['transaction_id'] as int?,
               keywordToken: r['keyword_token'] as String,
               predictedCategory: r['predicted_category'] as String,
               correctedCategory: r['corrected_category'] as String,
@@ -242,14 +312,59 @@ class AppDatabase {
   }
 
   Future<String> exportAsJson() async {
-    final txs = await getAllTransactions();
-    final rules = await getLearnedRules();
-    final targets = await getTargets();
-    return const JsonEncoder.withIndent('  ').convert({
-      'exported_at': DateTime.now().toIso8601String(),
-      'targets': targets,
-      'learned_rules': rules,
-      'transactions': txs.map((t) => t.toMap()).toList(),
+    final db = await database;
+    return db.transaction((snapshot) async {
+      final transactions = await snapshot.query('transactions', orderBy: 'timestamp DESC');
+      final rules = await snapshot.query('learned_rules');
+      final targets = await snapshot.query('targets', where: 'id = 1');
+      final target = targets.single;
+      return LocalBackup.encode(
+        exportedAt: DateTime.now().toUtc(),
+        targets: {
+          'monthly': (target['monthly_limit'] as num).toDouble(),
+          'yearly': (target['yearly_limit'] as num).toDouble(),
+        },
+        learnedRules: {
+          for (final row in rules)
+            row['keyword'] as String: row['category'] as String,
+        },
+        transactions: transactions.map(TransactionItem.fromMap).toList(),
+      );
     });
   }
+
+  Future<void> replaceFromBackup(LocalBackup backup) async {
+    final db = await database;
+    await db.transaction((transaction) async {
+      final batch = transaction.batch();
+      batch.delete('transactions');
+      batch.delete('learned_rules');
+      batch.delete('analytics_queue', where: 'transaction_id IS NOT NULL');
+      for (final item in backup.transactions) {
+        batch.insert('transactions', item.toMap());
+      }
+      final updatedAt = DateTime.now().toIso8601String();
+      for (final rule in backup.learnedRules.entries) {
+        batch.insert('learned_rules', {
+          'keyword': rule.key,
+          'category': rule.value,
+          'updated_at': updatedAt,
+        });
+      }
+      batch.insert('targets', {
+        'id': 1,
+        'monthly_limit': backup.monthlyLimit,
+        'yearly_limit': backup.yearlyLimit,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await batch.commit(noResult: true);
+    });
+  }
+}
+
+class TransactionChangedException implements Exception {
+  const TransactionChangedException();
+}
+
+class StatementPreviewChangedException implements Exception {
+  const StatementPreviewChangedException();
 }

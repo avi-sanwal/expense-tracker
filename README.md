@@ -38,3 +38,7 @@ c83c76e7801c633657678884e5227fa1884009a1115ce7fe3ee87e88682120a1
 ## Android integration
 
 The active Android notification listener is in `android/app/src/main/kotlin/com/expenselog/` and is registered in `android/app/src/main/AndroidManifest.xml`. The files in `android_native_reference/` are historical examples; do not copy them over the active implementation.
+
+## Older analytics corrections
+
+Corrections queued before the database upgrade cannot be linked to their original transactions and may be outdated. They remain on the device until you explicitly choose to send them. When syncing, you can send current linked corrections without sending older ones.

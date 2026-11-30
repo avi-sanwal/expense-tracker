@@ -21,13 +21,25 @@ For new work, follow [Flutter's architecture recommendations](https://docs.flutt
 
 Follow [Effective Dart](https://dart.dev/effective-dart): format with `dart format`, use `snake_case` for files, `UpperCamelCase` for types, and `lowerCamelCase` for members. Use null safety, explicit error handling, and descriptive names. The project depends on `flutter_lints`; add an analysis configuration when adopting its recommended rules rather than assuming they are already enabled.
 
+## UI Design
+
+Use the app's Material 3 theme. Keep routine tasks quick and usable offline. Make automation and category learning optional.
+
+- Label totals and periods, expose underlying entries, and keep unresolved duplicates in review and out of totals.
+- Show feedback and field errors in context. Preview parsed alerts, imports, and restores. Offer undo where supported.
+- Label controls and announce status for screen readers. Pair color with text. Check narrow screens and large text.
+
+Evaluate major changes with realistic tasks. Check completion, understanding, and recovery. [UI design research](docs/ui-design-research.md)
+
 ## Testing
 
 Add focused tests for behavior changes and bug fixes. Use `flutter_test`, descriptive test names, and `*_test.dart` files under `test/`. Cover service and model logic with unit tests, visible interactions with widget tests, and important platform or end-to-end flows with integration tests where appropriate. Use fakes at external boundaries and sample financial data. Run relevant tests and `flutter analyze`; report existing failures separately. No numeric coverage threshold is currently defined.
 
 ## Security and Privacy
 
-Keep credentials and personal financial data out of source, logs, fixtures, and commits. Store sensitive user-provided keys using the existing secure storage mechanism. Treat notification access as optional and preserve the Android notification listener permission boundary. Review data sent to analytics or AI services and obtain user consent where needed.
+Keep credentials and financial data out of source, logs, fixtures, and commits. Store keys in secure storage. Process notifications only from apps users select after opting in.
+
+Keep transaction details, alerts, and statements on-device. Before analytics or AI sharing, disclose the data, purpose, and recipient. Require explicit action and send only essential scrubbed or aggregate data. Treat backups and diagnostics as sensitive. Label unencrypted backups and let users choose where to save them.
 
 ## Commits and Pull Requests
 

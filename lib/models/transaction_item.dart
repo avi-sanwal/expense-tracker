@@ -23,6 +23,7 @@ class TransactionItem {
   final String finalCategory;
   final bool isCorrected;
   final bool needsReview;
+  final bool possibleDuplicate;
 
   const TransactionItem({
     this.id,
@@ -35,6 +36,7 @@ class TransactionItem {
     required this.finalCategory,
     this.isCorrected = false,
     this.needsReview = false,
+    this.possibleDuplicate = false,
   });
 
   TransactionItem copyWith({
@@ -48,6 +50,7 @@ class TransactionItem {
     String? finalCategory,
     bool? isCorrected,
     bool? needsReview,
+    bool? possibleDuplicate,
   }) {
     return TransactionItem(
       id: id ?? this.id,
@@ -60,6 +63,7 @@ class TransactionItem {
       finalCategory: finalCategory ?? this.finalCategory,
       isCorrected: isCorrected ?? this.isCorrected,
       needsReview: needsReview ?? this.needsReview,
+      possibleDuplicate: possibleDuplicate ?? this.possibleDuplicate,
     );
   }
 
@@ -74,6 +78,7 @@ class TransactionItem {
         'final_category': finalCategory,
         'is_corrected': isCorrected ? 1 : 0,
         'needs_review': needsReview ? 1 : 0,
+        'possible_duplicate': possibleDuplicate ? 1 : 0,
       };
 
   factory TransactionItem.fromMap(Map<String, dynamic> map) => TransactionItem(
@@ -87,6 +92,7 @@ class TransactionItem {
         finalCategory: map['final_category'] as String,
         isCorrected: (map['is_corrected'] as int) == 1,
         needsReview: (map['needs_review'] as int) == 1,
+        possibleDuplicate: (map['possible_duplicate'] as int) == 1,
       );
 }
 
@@ -124,6 +130,7 @@ class BankTemplate {
 
 class AnalyticsEvent {
   final int? id;
+  final int? transactionId;
   final String keywordToken;
   final String predictedCategory;
   final String correctedCategory;
@@ -131,6 +138,7 @@ class AnalyticsEvent {
 
   const AnalyticsEvent({
     this.id,
+    this.transactionId,
     required this.keywordToken,
     required this.predictedCategory,
     required this.correctedCategory,

@@ -42,4 +42,9 @@ void main() {
     final reminder = AlertParser.parseText('Your electricity bill payment is due on 24 Nov 2026. Earn Rs.25');
     expect(reminder, isNull);
   });
+
+  test('an alert with an empty merchant uses the notification label', () {
+    expect(AlertParser.parseText('Rs. 100 paid towards   ,')?.merchant,
+        'Notification Entry');
+  });
 }
