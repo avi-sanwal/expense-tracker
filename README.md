@@ -21,7 +21,7 @@ The Android CI workflow runs tests, Dart analysis, security checks, and a debug 
 
 ## Android releases
 
-The release workflow builds a signed APK from a version tag and creates a draft GitHub Release with the APK and its SHA-256 checksum. It also creates a GitHub build provenance attestation for the signed APK. The tag must match the version name in `pubspec.yaml` and point to a commit in the history of `main`. The workflow runs tests and Dart analysis on that commit. Review the draft before publishing it.
+The release workflow runs Android CI on the tagged commit, then builds a signed APK and creates a draft GitHub Release with the APK and its SHA-256 checksum. It also creates a GitHub build provenance attestation for the signed APK. The tag must match the version name in `pubspec.yaml` and point to a commit in the history of `main`. Review the draft before publishing it.
 
 The `release` GitHub environment contains the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, and `ANDROID_KEY_ALIAS`, and the variable `ANDROID_CERT_SHA256` containing the lowercase certificate SHA-256 digest without colons. The environment permits version tags and requires approval by the repository owner. A ruleset restricts version tag creation, updates, and deletion to administrators. The release job can access the private key, so only trusted commits should be tagged. The operational signing key is stored in the GitHub environment, with the keystore and password backed up in 1Password. The same signing key is needed for app updates.
 

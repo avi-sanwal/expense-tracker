@@ -6,8 +6,18 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android.yml
+
   release:
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: release
@@ -42,30 +52,8 @@ jobs:
       - name: Verify Flutter revision
         run: |
           test "$(git -C "$FLUTTER_ROOT" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
-      - name: Install dependencies and check app
-        run: |
-          flutter pub get --enforce-lockfile
-          flutter test
-          TZ=Asia/Kolkata flutter test test/reports_monthly_advisor_test.dart
-          TZ=Asia/Kolkata flutter test test/dashboard_timezone_test.dart
-          flutter analyze --no-fatal-infos
-      - name: Check out Kotlin security rules
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: semgrep/semgrep-rules
-          ref: a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2
-          path: .ci-security-rules
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Run security scan
-        env:
-          SEMGREP_SEND_METRICS: 'off'
-        run: |
-          python -m pip install -r .github/semgrep/requirements.txt
-          semgrep scan --disable-version-check --metrics=off --error --config .github/semgrep/dart-security.yaml --config .ci-security-rules/kotlin lib android/app/src
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
       - name: Build signed APK
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -96,8 +84,23 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: expense-tracker-release.apk
-      - name: Create draft release
+      - name: Check for an existing release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" expense-tracker-release.apk SHA256SUMS.txt --draft --verify-tag --generate-notes
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags.txt"
+          if grep -Fx -- "$RELEASE_TAG" "$RUNNER_TEMP/release-tags.txt"; then
+            echo "A release already exists for this tag." >&2
+            exit 1
+          fi
+      - name: Create draft release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: |
+            expense-tracker-release.apk
+            SHA256SUMS.txt
