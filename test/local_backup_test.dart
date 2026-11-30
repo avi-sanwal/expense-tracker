@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:expense_log_app/models/local_backup.dart';
+import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/ui/screens/settings_screen.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -87,10 +88,13 @@ String _sampleBackup({
   bool legacy = false,
   String merchant = 'Sample Shop',
   String timestamp = '2026-01-01T12:00:00.000',
+  Map<String, String>? modelGeneratedRules,
 }) => jsonEncode({
+  if (modelGeneratedRules != null) 'version': 2,
   'exported_at': '2026-01-01T12:00:00.000',
   'targets': {'monthly': 25000, 'yearly': 300000},
   'learned_rules': {'sample': 'Other'},
+  if (modelGeneratedRules != null) 'model_generated_rules': modelGeneratedRules,
   'transactions': [
     {
       ...(legacy ? _legacySampleTransaction : _sampleTransaction),
@@ -121,6 +125,7 @@ void main() {
     expect(current.transactions.single.possibleDuplicate, isTrue);
     expect(legacy.transactions.single.possibleDuplicate, isFalse);
     expect(legacy.transactions.single.merchant, isEmpty);
+    expect(legacy.modelGeneratedRules, isEmpty);
     await expectLater(
       LocalBackup.read(Stream.value(utf8.encode(_sampleBackup(type: 'unknown')))),
       throwsFormatException,
@@ -136,6 +141,7 @@ void main() {
   testWidgets('backup saves a portable JSON file and restore requires confirmation', (
     tester,
   ) async {
+    await HeuristicCategoriser.loadFromAsset();
     final picker = _BackupPicker(_sampleBackup());
     final originalPicker = FilePickerPlatform.instance;
     final originalFactory = databaseFactoryOrNull;
@@ -159,7 +165,14 @@ void main() {
           if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
           if (sql.contains('FROM transactions')) return [_sampleTransaction];
           if (sql.contains('FROM learned_rules')) {
-            return [{'keyword': 'sample', 'category': 'Other'}];
+            return [
+              {'keyword': 'sample', 'category': 'Other', 'origin': 'user_owned'},
+              {
+                'keyword': 'blue finch',
+                'category': 'Shopping',
+                'origin': 'model_generated',
+              },
+            ];
           }
           if (sql.contains('FROM targets')) {
             return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
@@ -199,9 +212,12 @@ void main() {
 
     await _tapSettingsAction(tester, 'Save backup file');
     final exported = jsonDecode(utf8.decode(picker.savedBytes!)) as Map;
+    expect(exported['version'], 2);
     expect(exported['transactions'], [_sampleTransaction]);
     expect(exported['learned_rules'], {'sample': 'Other'});
+    expect(exported['model_generated_rules'], {'blue finch': 'Shopping'});
     expect(exported['targets'], {'monthly': 25000.0, 'yearly': 300000.0});
+    expect(sqlOperations, contains(startsWith('ALTER TABLE learned_rules ADD COLUMN origin')));
     sqlOperations.clear();
 
     await _tapSettingsAction(tester, 'Restore from backup');
@@ -220,7 +236,7 @@ void main() {
     expect(find.textContaining('Invalid backup'), findsOneWidget);
     expect(sqlOperations, isEmpty);
 
-    picker.contents = _sampleBackup();
+    picker.contents = _sampleBackup(modelGeneratedRules: {'blue finch': 'Shopping'});
     rejectBatch = true;
     await _tapSettingsAction(tester, 'Restore from backup');
     await tester.tap(find.text('Replace local data'));
@@ -237,6 +253,7 @@ void main() {
     expect(sqlOperations, contains('DELETE FROM analytics_queue WHERE transaction_id IS NOT NULL'));
     expect(sqlOperations, contains('DELETE FROM transactions'));
     expect(sqlOperations, contains('DELETE FROM learned_rules'));
+    expect(sqlOperations.where((sql) => sql.startsWith('INSERT INTO learned_rules')), hasLength(2));
     expect(sqlOperations.last, 'COMMIT');
     expect(updates, 1);
   });

@@ -1,8 +1,10 @@
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../models/app_preferences.dart';
+import '../../models/category_rule.dart';
 import '../../models/local_backup.dart';
 import '../../models/transaction_item.dart';
+import '../../modules/categorisation/heuristic_categoriser.dart';
 import '../telemetry_config.dart';
 
 class DuplicateCandidateUnavailableException implements Exception {
@@ -13,6 +15,12 @@ class DuplicateCandidateUnavailableException implements Exception {
 }
 
 class AppDatabase {
+  static const _userOwnedOrigin = 'user_owned';
+  static const _modelGeneratedOrigin = 'model_generated';
+  static const _ruleOriginColumn =
+      "origin TEXT NOT NULL DEFAULT '$_userOwnedOrigin' "
+      "CHECK(origin IN ('$_userOwnedOrigin', '$_modelGeneratedOrigin'))";
+
   static final AppDatabase instance = AppDatabase._init();
   static Database? _db;
 
@@ -22,7 +30,7 @@ class AppDatabase {
     if (_db != null) return _db!;
     final dbPath = await getDatabasesPath();
     final path = join(dbPath, 'expense_log_v1.db');
-    _db = await openDatabase(path, version: 3, onCreate: _onCreate, onUpgrade: _onUpgrade);
+    _db = await openDatabase(path, version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade);
     return _db!;
   }
 
@@ -47,7 +55,8 @@ class AppDatabase {
       CREATE TABLE learned_rules (
         keyword TEXT PRIMARY KEY,
         category TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        $_ruleOriginColumn
       )
     ''');
 
@@ -84,6 +93,9 @@ class AppDatabase {
       await db.execute('DROP TABLE analytics_queue');
       await _createAnalyticsQueue(db);
       await _createAppPreferences(db, setupCompleted: true);
+    }
+    if (oldVersion < 4) {
+      await db.execute('ALTER TABLE learned_rules ADD COLUMN $_ruleOriginColumn');
     }
   }
 
@@ -303,11 +315,7 @@ class AppDatabase {
 
       final now = DateTime.now().toIso8601String();
       if (learnedKeyword != null && learnedKeyword.isNotEmpty) {
-        await transaction.insert(
-          'learned_rules',
-          {'keyword': learnedKeyword, 'category': edited.finalCategory, 'updated_at': now},
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        await _storeUserOwnedRule(transaction, learnedKeyword, edited.finalCategory, now);
       }
       final categoryChanged = edited.finalCategory != original.finalCategory;
       final correction = edited.finalCategory != original.autoCategory;
@@ -330,10 +338,101 @@ class AppDatabase {
     });
   }
 
-  Future<Map<String, String>> getLearnedRules() async {
-    final db = await database;
+  Future<({Map<String, String> userOwned, Map<String, String> modelGenerated})>
+      getCategoryRules() async => _readCategoryRules(await database);
+
+  Future<({Map<String, String> userOwned, Map<String, String> modelGenerated})>
+      _readCategoryRules(DatabaseExecutor db) async {
     final rows = await db.query('learned_rules');
-    return {for (final r in rows) r['keyword'] as String: r['category'] as String};
+    final userOwned = <String, String>{};
+    final modelGenerated = <String, String>{};
+    for (final row in rows) {
+      final rules = switch (row['origin']) {
+        _userOwnedOrigin => userOwned,
+        _modelGeneratedOrigin => modelGenerated,
+        _ => throw const FormatException('Unknown category rule ownership.'),
+      };
+      rules[row['keyword'] as String] = row['category'] as String;
+    }
+    return (userOwned: userOwned, modelGenerated: modelGenerated);
+  }
+
+  Future<void> saveModelGeneratedRule(String keyword, String category) async {
+    final normalized = CategoryRule.normalizeModelKeyword(keyword);
+    _verifyModelRuleCategory(category);
+    final db = await database;
+    await db.transaction((transaction) async {
+      final existing = await transaction.query(
+        'learned_rules',
+        where: 'keyword = ? COLLATE NOCASE',
+        whereArgs: [normalized],
+      );
+      if (existing.isNotEmpty) {
+        if (existing.every((row) => row['origin'] == _modelGeneratedOrigin &&
+            row['category'] == category)) {
+          return;
+        }
+        throw const CategoryRuleConflictException();
+      }
+      await transaction.insert('learned_rules', {
+        'keyword': normalized,
+        'category': category,
+        'origin': _modelGeneratedOrigin,
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+    });
+  }
+
+  Future<void> saveUserOwnedRule(String keyword, String category) async {
+    final db = await database;
+    await db.transaction((transaction) => _storeUserOwnedRule(
+      transaction, keyword, category, DateTime.now().toIso8601String(),
+    ));
+  }
+
+  Future<void> _storeUserOwnedRule(
+    Transaction transaction,
+    String keyword,
+    String category,
+    String updatedAt,
+  ) async {
+    final normalized = keyword.trim().toLowerCase();
+    if (normalized.isEmpty || category.trim().isEmpty) {
+      throw const FormatException('Enter a rule keyword and category.');
+    }
+    await transaction.delete(
+      'learned_rules',
+      where: 'keyword = ? COLLATE NOCASE AND keyword <> ?',
+      whereArgs: [normalized, normalized],
+    );
+    await transaction.insert('learned_rules', {
+      'keyword': normalized,
+      'category': category,
+      'origin': _userOwnedOrigin,
+      'updated_at': updatedAt,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> deleteModelGeneratedRule(String keyword) =>
+      _deleteCategoryRule(keyword, _modelGeneratedOrigin);
+
+  Future<void> deleteUserOwnedRule(String keyword) =>
+      _deleteCategoryRule(keyword, _userOwnedOrigin);
+
+  Future<void> _deleteCategoryRule(String keyword, String origin) async {
+    final db = await database;
+    final deleted = await db.delete(
+      'learned_rules',
+      where: 'keyword = ? AND origin = ?',
+      whereArgs: [keyword, origin],
+    );
+    if (deleted != 1) throw const CategoryRuleConflictException();
+  }
+
+  void _verifyModelRuleCategory(String category) {
+    if (!HeuristicCategoriser.modelRuleCategories.contains(category)) {
+      throw const FormatException('Choose a category supported by model rules.');
+    }
   }
 
   Future<void> saveBankTemplate(BankTemplate template) async {
@@ -385,7 +484,7 @@ class AppDatabase {
     final db = await database;
     return db.transaction((snapshot) async {
       final transactions = await snapshot.query('transactions', orderBy: 'timestamp DESC');
-      final rules = await snapshot.query('learned_rules');
+      final rules = await _readCategoryRules(snapshot);
       final targets = await snapshot.query('targets', where: 'id = 1');
       final target = targets.single;
       return LocalBackup.encode(
@@ -394,16 +493,17 @@ class AppDatabase {
           'monthly': (target['monthly_limit'] as num).toDouble(),
           'yearly': (target['yearly_limit'] as num).toDouble(),
         },
-        learnedRules: {
-          for (final row in rules)
-            row['keyword'] as String: row['category'] as String,
-        },
+        learnedRules: rules.userOwned,
+        modelGeneratedRules: rules.modelGenerated,
         transactions: transactions.map(TransactionItem.fromMap).toList(),
       );
     });
   }
 
   Future<void> replaceFromBackup(LocalBackup backup) async {
+    for (final category in backup.modelGeneratedRules.values.toSet()) {
+      _verifyModelRuleCategory(category);
+    }
     final db = await database;
     await db.transaction((transaction) async {
       final batch = transaction.batch();
@@ -418,6 +518,14 @@ class AppDatabase {
         batch.insert('learned_rules', {
           'keyword': rule.key,
           'category': rule.value,
+          'updated_at': updatedAt,
+        });
+      }
+      for (final rule in backup.modelGeneratedRules.entries) {
+        batch.insert('learned_rules', {
+          'keyword': rule.key,
+          'category': rule.value,
+          'origin': _modelGeneratedOrigin,
           'updated_at': updatedAt,
         });
       }
@@ -437,4 +545,8 @@ class TransactionChangedException implements Exception {
 
 class StatementPreviewChangedException implements Exception {
   const StatementPreviewChangedException();
+}
+
+class CategoryRuleConflictException implements Exception {
+  const CategoryRuleConflictException();
 }

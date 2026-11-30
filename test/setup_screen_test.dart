@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:expense_log_app/modules/ai_advisor/offline_model_service.dart';
 import 'package:expense_log_app/ui/screens/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,12 +14,17 @@ Future<void> _tap(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-Widget _setup({String? recipient = 'telemetry.example.com', required SetupCompletion onFinish}) =>
+Widget _setup({
+  String? recipient = 'telemetry.example.com',
+  OfflineModelService? offlineModel,
+  required SetupCompletion onFinish,
+}) =>
     MaterialApp(
       home: SetupScreen(
         monthlyLimit: 25000,
         yearlyLimit: 300000,
         telemetryRecipient: recipient,
+        offlineModel: offlineModel,
         onFinish: onFinish,
       ),
     );
@@ -24,7 +32,9 @@ Widget _setup({String? recipient = 'telemetry.example.com', required SetupComple
 void main() {
   const notificationChannel = MethodChannel('com.expenselog/notifications_control');
 
-  testWidgets('setup defaults keep telemetry off and notification access untouched', (tester) async {
+  testWidgets('setup defaults keep offline AI and telemetry off', (tester) async {
+    final offlineModel = _SetupOfflineModel();
+    addTearDown(offlineModel.dispose);
     final platformCalls = <String>[];
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(notificationChannel, (call) async {
@@ -34,7 +44,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(notificationChannel, null));
 
     ({double monthly, double yearly, bool telemetry})? saved;
-    await tester.pumpWidget(_setup(onFinish: ({
+    await tester.pumpWidget(_setup(offlineModel: offlineModel, onFinish: ({
       required monthlyLimit, required yearlyLimit, required telemetryEnabled,
     }) async {
       saved = (monthly: monthlyLimit, yearly: yearlyLimit, telemetry: telemetryEnabled);
@@ -42,11 +52,40 @@ void main() {
 
     await _tap(tester, 'Continue');
     expect(find.textContaining('telemetry.example.com'), findsOneWidget);
-    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
+    expect(tester.widget<SwitchListTile>(
+      find.widgetWithText(SwitchListTile, 'Share category corrections'),
+    ).value, isFalse);
+    expect(tester.widget<SwitchListTile>(
+      find.widgetWithText(SwitchListTile, 'Offline AI'),
+    ).value, isFalse);
+    expect(find.textContaining('533 MB'), findsOneWidget);
     await _tap(tester, 'Finish setup');
 
     expect(saved, (monthly: 25000.0, yearly: 300000.0, telemetry: false));
     expect(platformCalls, isEmpty);
+    expect(offlineModel.enableCalls, 0);
+  });
+
+  testWidgets('explicit opt-in starts the model download without blocking setup', (tester) async {
+    final offlineModel = _SetupOfflineModel();
+    addTearDown(offlineModel.dispose);
+    var finished = false;
+    await tester.pumpWidget(_setup(offlineModel: offlineModel, onFinish: ({
+      required monthlyLimit, required yearlyLimit, required telemetryEnabled,
+    }) async {
+      finished = true;
+    }));
+
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Offline AI');
+    expect(offlineModel.enableCalls, 1);
+    expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 0.25);
+    await _tap(tester, 'Finish setup');
+
+    expect(finished, isTrue);
+    expect(offlineModel.downloading, isTrue);
+    offlineModel.download.complete();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('setup validates budget inputs and can retry a failed save', (tester) async {
@@ -85,7 +124,7 @@ void main() {
 
     await tester.pumpWidget(_setup(recipient: null, onFinish: save));
     await _tap(tester, 'Continue');
-    expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.text('Share category corrections'), findsNothing);
     await _tap(tester, 'Finish setup');
     expect(enabled, isFalse);
 
@@ -133,4 +172,29 @@ void main() {
     await _tap(tester, 'Open Android settings');
     expect(platformSettingsOpened, isTrue);
   });
+}
+
+class _SetupOfflineModel extends OfflineModelService {
+  final download = Completer<void>();
+  int enableCalls = 0;
+
+  @override
+  bool get enabled => enableCalls > 0;
+
+  @override
+  bool get ready => enabled && download.isCompleted;
+
+  @override
+  bool get downloading => enabled && !download.isCompleted;
+
+  @override
+  double? get progress => downloading ? 0.25 : null;
+
+  @override
+  Future<void> enable() async {
+    enableCalls++;
+    notifyListeners();
+    await download.future;
+    notifyListeners();
+  }
 }

@@ -2,6 +2,12 @@
 
 A local-first Flutter Android app for tracking expenses. Notification capture and analytics are optional.
 
+## Offline spending advisor and category rules
+
+Enable **Offline AI** during first-run setup or in Settings to download the 533 MB Qwen3.5-0.8B Q4_K_M model. After the download, **Get offline tips** in Reports uses the selected monthly report on the device. Disabling Offline AI stops model use and keeps the verified download available for re-enabling. [Qwen model and Apache 2.0 license](https://huggingface.co/Qwen/Qwen3.5-0.8B) · [Quantized model file](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF)
+
+For a transaction that needs category review, use **Generate rule for future matches** and review the proposed merchant phrase and category before saving. Open **Category rules** in Settings to see the prebuilt rules, verify a model-generated rule as user-owned, or add a user-owned rule manually.
+
 ## Develop
 
 With Flutter and an Android SDK installed, run from the repository root:

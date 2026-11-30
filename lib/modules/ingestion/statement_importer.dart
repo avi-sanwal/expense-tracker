@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:csv/csv.dart';
-import 'package:excel/excel.dart';
+import 'package:excel_ce/excel_ce.dart';
 import '../../core/calendar_date.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
@@ -132,7 +132,7 @@ class StatementImporter {
     }
 
     final db = AppDatabase.instance;
-    final rules = await db.getLearnedRules();
+    final rules = await db.getCategoryRules();
     final preview = <ImportPreviewRow>[];
     final skippedReasons = <String>[];
 
@@ -169,7 +169,11 @@ class StatementImporter {
         continue;
       }
 
-      final catResult = HeuristicCategoriser.categorize(desc, rules);
+      final catResult = HeuristicCategoriser.categorize(
+        desc,
+        rules.userOwned,
+        modelGeneratedRules: rules.modelGenerated,
+      );
       final finalType = (creditVal > 0 && debitVal == 0 && catResult.type == TransactionType.expense)
           ? TransactionType.refund
           : catResult.type;

@@ -33,7 +33,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 4}];
           if (sql.contains('FROM app_preferences')) {
             return [{'setup_completed': 1, 'telemetry_endpoint': TelemetryConfig.endpoint?.toString()}];
           }

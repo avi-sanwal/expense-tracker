@@ -35,4 +35,81 @@ void main() {
     expect(HeuristicCategoriser.categorize('Vegas Theater', learnedRules).category, 'Other');
     expect(HeuristicCategoriser.categorize('Gas Station', learnedRules).category, 'Fuel');
   });
+
+  test('model phrases are reused across descriptions and stay in review', () {
+    const rules = {'finch': 'Entertainment', 'blue finch': 'Shopping'};
+    final match = HeuristicCategoriser.categorize(
+      'UPI / Blue-Finch POS 42',
+      {},
+      modelGeneratedRules: rules,
+    );
+
+    expect(match.category, 'Shopping');
+    expect(match.needsReview, isTrue);
+    expect(
+      HeuristicCategoriser.categorize(
+        'BLUE FINCH2',
+        {},
+        modelGeneratedRules: rules,
+      ).category,
+      'Other',
+    );
+  });
+
+  test('user-owned and definitive prebuilt rules take precedence over model phrases', () {
+    final user = HeuristicCategoriser.categorize(
+      'Blue-Finch',
+      {'blue finch': 'Health'},
+      modelGeneratedRules: {'blue finch': 'Shopping'},
+    );
+    final prebuilt = HeuristicCategoriser.categorize(
+      'Zomato',
+      {},
+      modelGeneratedRules: {'zomato': 'Shopping'},
+    );
+    final prebuiltWithMarketplace = HeuristicCategoriser.categorize(
+      'Zomato payment via Flipkart',
+      {},
+      modelGeneratedRules: {'flipkart': 'Groceries'},
+    );
+
+    expect(user.category, 'Health');
+    expect(user.needsReview, isFalse);
+    expect(prebuilt.category, 'Food & Dining');
+    expect(prebuilt.needsReview, isFalse);
+    expect(prebuiltWithMarketplace.category, 'Food & Dining');
+    expect(prebuiltWithMarketplace.needsReview, isTrue);
+  });
+
+  test('a saved model rule refines a generic marketplace match and keeps it in review', () {
+    const merchant = 'FLIPKART FRESH ORDER 42';
+    final match = HeuristicCategoriser.categorize(
+      merchant,
+      {},
+      modelGeneratedRules: {'flipkart fresh': 'Groceries'},
+    );
+
+    expect(match.category, 'Groceries');
+    expect(match.needsReview, isTrue);
+  });
+
+  test('a generic marketplace keeps its prebuilt category without a matching model rule', () {
+    final match = HeuristicCategoriser.categorize(
+      'FLIPKART ORDER 42',
+      {},
+      modelGeneratedRules: {'flipkart fresh': 'Groceries'},
+    );
+
+    expect(match.category, 'Shopping');
+    expect(match.needsReview, isTrue);
+  });
+
+  test('model keywords are bounded literal phrases', () {
+    expect(HeuristicCategoriser.normalizeModelKeyword('  Blue  Finch  '), 'blue finch');
+    for (final keyword in ['a', 'blue.*', 'blue\nfinch', 'finch5', 'a b c d e f g']) {
+      expect(() => HeuristicCategoriser.normalizeModelKeyword(keyword), throwsFormatException);
+    }
+    expect(HeuristicCategoriser.modelRuleMatches('Blue-finch', 'blue finch'), isTrue);
+    expect(HeuristicCategoriser.modelRuleMatches('Párkfinch', 'finch'), isFalse);
+  });
 }

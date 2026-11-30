@@ -11,20 +11,25 @@ import '../../modules/ingestion/alert_parser.dart';
 Future<String?> showQuickLogSheet(
   BuildContext context, {
   required Map<String, String> learnedRules,
+  Map<String, String> modelGeneratedRules = const {},
 }) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,
-    builder: (_) => _QuickLogSheet(learnedRules: learnedRules),
+    builder: (_) => _QuickLogSheet(
+      learnedRules: learnedRules,
+      modelGeneratedRules: modelGeneratedRules,
+    ),
   );
 }
 
 class _QuickLogSheet extends StatefulWidget {
-  const _QuickLogSheet({required this.learnedRules});
+  const _QuickLogSheet({required this.learnedRules, required this.modelGeneratedRules});
 
   final Map<String, String> learnedRules;
+  final Map<String, String> modelGeneratedRules;
 
   @override
   State<_QuickLogSheet> createState() => _QuickLogSheetState();
@@ -69,6 +74,7 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
     final category = HeuristicCategoriser.categorize(
       merchant,
       widget.learnedRules,
+      modelGeneratedRules: widget.modelGeneratedRules,
     );
     setState(() {
       _saving = true;

@@ -7,6 +7,8 @@ import '../../core/logging/app_logger.dart';
 import '../../models/local_backup.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../widgets/notification_setup.dart';
+import '../widgets/offline_model_card.dart';
+import 'category_rules_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final double monthlyLimit;
@@ -110,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final amount = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
       final date = DateFormat.yMMMd().format(backup.exportedAt.toLocal());
       final transactionCount = backup.transactions.length;
-      final ruleCount = backup.learnedRules.length;
+      final ruleCount = backup.learnedRules.length + backup.modelGeneratedRules.length;
       setState(() => _backupBusy = false);
       final confirmed = await showDialog<bool>(
         context: context,
@@ -304,6 +306,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 16),
         ],
+        const OfflineModelCard(),
+        Card(
+          child: ListTile(
+            title: const Text('Category rules'),
+            subtitle: const Text('View prebuilt rules and manage your saved rules.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const CategoryRulesScreen()),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
         Card(
           child: ExpansionTile(
             title: const Text('AI spending advice'),
