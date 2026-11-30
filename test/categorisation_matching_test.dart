@@ -67,19 +67,25 @@ void main() {
       {},
       modelGeneratedRules: {'zomato': 'Shopping'},
     );
+    final prebuiltWithMarketplace = HeuristicCategoriser.categorize(
+      'Zomato payment via Flipkart',
+      {},
+      modelGeneratedRules: {'flipkart': 'Groceries'},
+    );
 
     expect(user.category, 'Health');
     expect(user.needsReview, isFalse);
     expect(prebuilt.category, 'Food & Dining');
     expect(prebuilt.needsReview, isFalse);
+    expect(prebuiltWithMarketplace.category, 'Food & Dining');
   });
 
   test('a saved model rule refines a generic marketplace match and keeps it in review', () {
-    const merchant = 'FLIPKART GROCERY ORDER 42';
+    const merchant = 'FLIPKART FRESH ORDER 42';
     final match = HeuristicCategoriser.categorize(
       merchant,
       {},
-      modelGeneratedRules: {'flipkart grocery': 'Groceries'},
+      modelGeneratedRules: {'flipkart fresh': 'Groceries'},
     );
 
     expect(match.category, 'Groceries');
@@ -90,7 +96,7 @@ void main() {
     final match = HeuristicCategoriser.categorize(
       'FLIPKART ORDER 42',
       {},
-      modelGeneratedRules: {'flipkart grocery': 'Groceries'},
+      modelGeneratedRules: {'flipkart fresh': 'Groceries'},
     );
 
     expect(match.category, 'Shopping');
