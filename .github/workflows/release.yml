@@ -45,13 +45,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
         with:
-          flutter-version: '3.50.0'
+          version: '3.50.0'
           channel: stable
       - name: Verify Flutter revision
         run: |
-          test "$(git -C "$FLUTTER_ROOT" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
+          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Build signed APK
