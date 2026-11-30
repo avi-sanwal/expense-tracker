@@ -60,9 +60,9 @@ class OfflineModelCard extends StatelessWidget {
                 ),
               ),
             if (service.ready)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Semantics(liveRegion: true, child: Text('Ready for offline use')),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Semantics(liveRegion: true, child: const Text('Ready for offline use')),
               ),
           ],
         ),
