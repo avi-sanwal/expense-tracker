@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:csv/csv.dart';
-import 'package:excel_ce/excel.dart';
+import 'package:excel_ce/excel_ce.dart';
 import '../../core/calendar_date.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:excel_ce/excel.dart';
+import 'package:excel_ce/excel_ce.dart';
 import 'package:expense_log_app/modules/ingestion/statement_importer.dart';
 import 'package:flutter_test/flutter_test.dart';
 

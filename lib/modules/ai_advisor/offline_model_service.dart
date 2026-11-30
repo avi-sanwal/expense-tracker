@@ -330,7 +330,7 @@ class OfflineModelService extends ChangeNotifier {
       }
       final task = _generation = engine.createTask(
         [LlamaChatMessage.fromText(role: LlamaChatRole.user, text: prompt)],
-        params: GenerationParams(maxTokens: maxTokens, temperature: 0),
+        params: GenerationParams(maxTokens: maxTokens, temp: 0),
         enableThinking: false,
         responseFormat: schema == null
             ? null
