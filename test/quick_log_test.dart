@@ -31,7 +31,7 @@ void main() {
           return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') {
-            return [{'user_version': 3}];
+            return [{'user_version': 4}];
           }
           if (sql.contains('FROM targets')) {
             return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];

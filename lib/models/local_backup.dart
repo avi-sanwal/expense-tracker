@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../core/calendar_date.dart';
+import 'category_rule.dart';
 import 'transaction_item.dart';
 
 class LocalBackup {
-  static const _version = 1;
+  static const _legacyVersion = 1;
+  static const _version = 2;
   static const _maxBytes = 32 * 1024 * 1024;
   static final _timestampShape = RegExp(
     r'^[+-]?\d{4,6}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d'
@@ -17,6 +19,7 @@ class LocalBackup {
     required this.monthlyLimit,
     required this.yearlyLimit,
     required this.learnedRules,
+    required this.modelGeneratedRules,
     required this.transactions,
   });
 
@@ -24,6 +27,7 @@ class LocalBackup {
   final double monthlyLimit;
   final double yearlyLimit;
   final Map<String, String> learnedRules;
+  final Map<String, String> modelGeneratedRules;
   final List<TransactionItem> transactions;
 
   static Future<LocalBackup> read(Stream<List<int>> chunks) async {
@@ -34,7 +38,7 @@ class LocalBackup {
     }
     final root = _object(jsonDecode(utf8.decode(buffer.takeBytes())));
     final version = root['version'];
-    if (root.containsKey('version') && version != _version) {
+    if (root.containsKey('version') && version != _legacyVersion && version != _version) {
       throw const FormatException('Unsupported backup version.');
     }
 
@@ -44,6 +48,18 @@ class LocalBackup {
       for (final entry in rawRules.entries)
         _text(entry.key): _text(entry.value),
     };
+    final rawModelRules = version == _version
+        ? _object(root['model_generated_rules'])
+        : <String, dynamic>{};
+    final userKeywords = rules.keys.map((key) => key.toLowerCase()).toSet();
+    final modelRules = <String, String>{};
+    for (final entry in rawModelRules.entries) {
+      final keyword = CategoryRule.normalizeModelKeyword(entry.key);
+      if (userKeywords.contains(keyword) || modelRules.containsKey(keyword)) {
+        throw const FormatException('Category rule keywords must be unique.');
+      }
+      modelRules[keyword] = _text(entry.value);
+    }
     final rawTransactions = root['transactions'];
     if (rawTransactions is! List) throw const FormatException('Missing transactions.');
     final ids = <int>{};
@@ -83,6 +99,7 @@ class LocalBackup {
       monthlyLimit: _positiveNumber(targets['monthly']),
       yearlyLimit: _positiveNumber(targets['yearly']),
       learnedRules: Map.unmodifiable(rules),
+      modelGeneratedRules: Map.unmodifiable(modelRules),
       transactions: List.unmodifiable(transactions),
     );
   }
@@ -91,13 +108,15 @@ class LocalBackup {
     required DateTime exportedAt,
     required Map<String, double> targets,
     required Map<String, String> learnedRules,
+    Map<String, String> modelGeneratedRules = const {},
     required List<TransactionItem> transactions,
   }) {
     return const JsonEncoder.withIndent('  ').convert({
-      'version': _version,
+      'version': modelGeneratedRules.isEmpty ? _legacyVersion : _version,
       'exported_at': exportedAt.toIso8601String(),
       'targets': targets,
       'learned_rules': learnedRules,
+      if (modelGeneratedRules.isNotEmpty) 'model_generated_rules': modelGeneratedRules,
       'transactions': transactions.map((item) => item.toMap()).toList(),
     });
   }

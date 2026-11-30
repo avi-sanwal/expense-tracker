@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 
 import '../../core/db/app_database.dart';
 import '../../models/transaction_item.dart';
+import '../../modules/ai_advisor/offline_model_service.dart';
 import '../../modules/categorisation/heuristic_categoriser.dart';
+import '../../modules/categorisation/model_rule_proposal.dart';
 
 enum TransactionDetailsResult { saved, deleted }
 
@@ -38,6 +40,101 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   bool _learn = false;
   bool _busy = false;
   String? _error;
+  final _offlineModel = OfflineModelService.instance;
+  ModelRuleProposal? _proposedRule;
+  String? _ruleStatus;
+  bool _generatingRule = false;
+
+  Future<void> _proposeRule() async {
+    setState(() {
+      _generatingRule = true;
+      _ruleStatus = null;
+    });
+    final merchant = widget.transaction.merchant;
+    final categories = HeuristicCategoriser.modelRuleCategories;
+    try {
+      final output = await _offlineModel.generate(
+        ModelRuleProposal.prompt(merchant),
+        schema: ModelRuleProposal.schema(categories),
+        maxTokens: 100,
+      );
+      final proposal = ModelRuleProposal.parse(
+        output, merchant: merchant, allowedCategories: categories,
+      );
+      if (mounted) {
+        setState(() {
+          _proposedRule = proposal;
+          if (proposal == null) _ruleStatus = 'No reusable merchant rule found.';
+        });
+      }
+    } on FormatException {
+      if (mounted) setState(() => _ruleStatus = 'No valid merchant rule was generated.');
+    } on Exception {
+      if (mounted) setState(() => _ruleStatus = 'Could not generate a rule. Try again.');
+    } finally {
+      if (mounted) setState(() => _generatingRule = false);
+    }
+  }
+
+  Future<void> _saveProposedRule(ModelRuleProposal rule) async {
+    setState(() => _busy = true);
+    try {
+      await AppDatabase.instance.saveModelGeneratedRule(rule.keyword, rule.category);
+      if (mounted) {
+        setState(() {
+          _proposedRule = null;
+          _ruleStatus = 'Rule saved for future matches. Verify it in Settings.';
+        });
+      }
+    } on CategoryRuleConflictException {
+      if (mounted) setState(() => _ruleStatus = 'A rule for this phrase already exists. Check Category rules in Settings.');
+    } on Exception {
+      if (mounted) setState(() => _ruleStatus = 'Could not save this rule. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _modelRuleControls() => ListenableBuilder(
+    listenable: _offlineModel,
+    builder: (context, _) {
+      final rule = _proposedRule;
+      if (!_offlineModel.ready && rule == null && _ruleStatus == null) {
+        return const SizedBox.shrink();
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (rule == null && _offlineModel.ready)
+            OutlinedButton.icon(
+              onPressed: _busy || _offlineModel.busy || _generatingRule ? null : _proposeRule,
+              icon: const Icon(Icons.rule),
+              label: Text(_generatingRule ? 'Generating rule...' : 'Generate rule for future matches'),
+            ),
+          if (rule != null) ...[
+            Text('Merchant phrase: ${rule.keyword}\nCategory: ${rule.category}'),
+            Wrap(
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : () => _saveProposedRule(rule),
+                  child: const Text('Save model-generated rule'),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : () => setState(() {
+                    _proposedRule = null;
+                    _ruleStatus = null;
+                  }),
+                  child: const Text('Discard'),
+                ),
+              ],
+            ),
+          ],
+          if (_ruleStatus case final status?)
+            Semantics(liveRegion: true, child: Text(status)),
+        ],
+      );
+    },
+  );
 
   @override
   void dispose() {
@@ -186,6 +283,9 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                       value: _learn,
                       onChanged: _busy ? null : (value) => setState(() => _learn = value ?? false),
                     ),
+                  if (original.needsReview && !original.possibleDuplicate &&
+                      (original.type == TransactionType.expense || original.type == TransactionType.refund))
+                    _modelRuleControls(),
                   if (_error case final error?)
                     Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: theme.colorScheme.error))),
                   const SizedBox(height: 12),

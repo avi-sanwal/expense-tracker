@@ -14,6 +14,7 @@ void main() {
   var updated = 0;
   var reviewCandidate = false;
   var hasCandidate = true;
+  var modelRuleEnabled = false;
   Map<String, Object?>? saved;
 
   setUpAll(() async {
@@ -28,7 +29,16 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 4}];
+          if (modelRuleEnabled && sql.contains('FROM learned_rules')) {
+            return [
+              {
+                'keyword': 'blue finch',
+                'category': 'Shopping',
+                'origin': 'model_generated',
+              },
+            ];
+          }
           if (sql.contains('FROM transactions')) {
             if (!hasCandidate) return <Map<String, Object?>>[];
             if (sql.contains('needs_review') && !reviewCandidate) return <Map<String, Object?>>[];
@@ -84,6 +94,7 @@ void main() {
     updated = 0;
     reviewCandidate = false;
     hasCandidate = true;
+    modelRuleEnabled = false;
     saved = null;
   });
 
@@ -130,5 +141,15 @@ void main() {
     expect(saved, containsPair('merchant', 'Swiggy'));
     expect(saved, containsPair('needs_review', 0));
     expect(saved, containsPair('possible_duplicate', 0));
+  });
+
+  test('a saved model rule applies to a later alert and keeps it in review', () async {
+    modelRuleEnabled = true;
+    hasCandidate = false;
+
+    await AlertParser.processAndSave('Rs. 500 paid at Blue-Finch');
+
+    expect(saved, containsPair('final_category', 'Shopping'));
+    expect(saved, containsPair('needs_review', 1));
   });
 }

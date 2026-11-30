@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../modules/ai_advisor/offline_model_service.dart';
 import '../widgets/notification_setup.dart';
+import '../widgets/offline_model_card.dart';
 
 typedef SetupCompletion = Future<void> Function({
   required double monthlyLimit,
@@ -15,12 +17,14 @@ class SetupScreen extends StatefulWidget {
     required this.yearlyLimit,
     required this.telemetryRecipient,
     required this.onFinish,
+    this.offlineModel,
   });
 
   final double monthlyLimit;
   final double yearlyLimit;
   final String? telemetryRecipient;
   final SetupCompletion onFinish;
+  final OfflineModelService? offlineModel;
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -142,6 +146,8 @@ class _SetupScreenState extends State<SetupScreen> {
             onChanged: _saving ? null : (value) => setState(() => _telemetryEnabled = value),
           ),
         ],
+        const SizedBox(height: 12),
+        OfflineModelCard(model: widget.offlineModel, interactive: !_saving),
       ],
     );
   }

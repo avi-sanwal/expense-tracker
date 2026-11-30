@@ -8,6 +8,7 @@ import 'core/db/app_database.dart';
 import 'core/telemetry_config.dart';
 import 'models/app_preferences.dart';
 import 'models/transaction_item.dart';
+import 'modules/ai_advisor/offline_model_service.dart';
 import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
 import 'modules/ingestion/alert_parser.dart';
@@ -29,6 +30,7 @@ Future<void> main() async {
   };
   await HeuristicCategoriser.loadFromAsset();
   runApp(const ExpenseLogApp());
+  unawaited(OfflineModelService.instance.initialize());
 }
 
 class ExpenseLogApp extends StatelessWidget {
@@ -146,7 +148,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   int _tabIndex = 0;
   List<TransactionItem> _items = [];
-  Map<String, String> _learnedRules = {};
   double _monthlyLimit = 25000;
   double _yearlyLimit = 300000;
   late bool _telemetryEnabled = widget.initialTelemetryEnabled;
@@ -200,12 +201,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<void> _reload() async {
     final items = await _db.getAllTransactions();
-    final rules = await _db.getLearnedRules();
     final targets = await _db.getTargets();
     if (!mounted) return;
     setState(() {
       _items = items;
-      _learnedRules = rules;
       _monthlyLimit = targets['monthly']!;
       _yearlyLimit = targets['yearly']!;
     });
@@ -232,7 +231,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _openQuickLogSheet() async {
-    final result = await showQuickLogSheet(context, learnedRules: _learnedRules);
+    final rules = await _db.getCategoryRules();
+    if (!mounted) return;
+    final result = await showQuickLogSheet(
+      context,
+      learnedRules: rules.userOwned,
+      modelGeneratedRules: rules.modelGenerated,
+    );
     if (!mounted || result == null) return;
     await _reload();
     if (!mounted) return;

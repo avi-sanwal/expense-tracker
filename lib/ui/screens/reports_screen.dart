@@ -3,18 +3,22 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../models/transaction_item.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
+import '../../modules/ai_advisor/offline_model_service.dart';
+import '../../modules/categorisation/heuristic_categoriser.dart';
 import '../../modules/reports/monthly_spending_report.dart';
 
 class ReportsScreen extends StatefulWidget {
   final List<TransactionItem> transactions;
   final double monthlyLimit;
   final VoidCallback onRefresh;
+  final OfflineModelService? offlineModel;
 
   const ReportsScreen({
     super.key,
     required this.transactions,
     required this.monthlyLimit,
     required this.onRefresh,
+    this.offlineModel,
   });
 
   @override
@@ -32,6 +36,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String? _aiAdvice;
   bool _loadingAi = false;
   AiProvider _provider = AiProvider.gemini;
+  OfflineModelService get _offlineModel => widget.offlineModel ?? OfflineModelService.instance;
+  String? _offlineAdvice;
+  String? _offlineError;
+  bool _loadingOffline = false;
 
   static const List<Color> _palette = [
     Color(0xFF059669),
@@ -73,6 +81,59 @@ class _ReportsScreenState extends State<ReportsScreen> {
       _aiAdvice = advice;
       _loadingAi = false;
     });
+  }
+
+  Future<void> _askOfflineAdvisor(
+    MonthlySpendingReport report,
+    String period,
+  ) async {
+    setState(() {
+      _loadingOffline = true;
+      _offlineAdvice = null;
+      _offlineError = null;
+    });
+    final limit = widget.monthlyLimit;
+    final difference = limit - report.netSpending;
+    final String budgetStatus;
+    if (limit <= 0) {
+      budgetStatus = 'No spending target set';
+    } else if (difference < 0) {
+      budgetStatus = '${_inr.format(-difference)} over the spending target';
+    } else {
+      budgetStatus = '${_inr.format(difference)} remaining under the spending target';
+    }
+    final totals = <String, double>{};
+    for (final entry in report.categoryTotals.entries) {
+      final category = HeuristicCategoriser.categoryForSharing(entry.key);
+      totals.update(category, (total) => total + entry.value,
+          ifAbsent: () => entry.value);
+    }
+    final categories = totals.entries
+        .map((entry) => '${entry.key}: ${_inr.format(entry.value)}')
+        .join('\n');
+    try {
+      final advice = await _offlineModel.generate('''
+Write three short, distinct spending tips for the report below. Use only the
+given facts. Copy amounts and their labels accurately. Do not calculate new
+amounts or assume income, debts, or past behavior.
+Period: $period
+Net spending after refunds: ${_inr.format(report.netSpending)}
+Savings and SIPs: ${_inr.format(report.savings)}
+Budget status: $budgetStatus
+Net spending by category:
+${categories.isEmpty ? 'No categories recorded' : categories}
+''', maxTokens: 160);
+      if (advice.trim().isEmpty) {
+        throw const FormatException('Empty offline advice');
+      }
+      if (mounted) setState(() => _offlineAdvice = advice.trim());
+    } on Exception {
+      if (mounted) {
+        setState(() => _offlineError = 'Could not generate offline tips. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _loadingOffline = false);
+    }
   }
 
   @override
@@ -121,9 +182,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ),
           ],
-          onChanged: (value) => setState(() {
+          onChanged: _loadingOffline ? null : (value) => setState(() {
             _selectedMonth = value == currentMonth ? null : value;
             _selectedCategory = null;
+            _offlineAdvice = null;
+            _offlineError = null;
           }),
         ),
         const SizedBox(height: 8),
@@ -225,6 +288,39 @@ class _ReportsScreenState extends State<ReportsScreen> {
             ),
         ],
         const SizedBox(height: 20),
+        ListenableBuilder(
+          listenable: _offlineModel,
+          builder: (context, _) {
+            if (!_offlineModel.enabled) return const SizedBox.shrink();
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Offline spending advisor',
+                        style: Theme.of(context).textTheme.titleMedium),
+                    Text('Uses the ${monthFormat.format(month)} report on this device.'),
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: !_offlineModel.ready || _offlineModel.busy || _loadingOffline
+                          ? null
+                          : () => _askOfflineAdvisor(report, monthFormat.format(month)),
+                      icon: const Icon(Icons.auto_awesome),
+                      label: Text(_loadingOffline ? 'Writing tips...' : 'Get offline tips'),
+                    ),
+                    if (!_offlineModel.ready)
+                      const Text('See Settings for the model download status.'),
+                    if (_offlineError case final error?)
+                      Semantics(liveRegion: true, child: Text(error)),
+                    if (_offlineAdvice case final advice?)
+                      Semantics(liveRegion: true, child: Text(advice)),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),

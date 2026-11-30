@@ -127,8 +127,12 @@ class AlertParser {
     required String source,
   }) async {
     final db = AppDatabase.instance;
-    final rules = await db.getLearnedRules();
-    final result = HeuristicCategoriser.categorize(parsed.merchant, rules);
+    final rules = await db.getCategoryRules();
+    final result = HeuristicCategoriser.categorize(
+      parsed.merchant,
+      rules.userOwned,
+      modelGeneratedRules: rules.modelGenerated,
+    );
 
     final possibleDuplicate = await db.insertAlertWithPossibleDuplicate(
       TransactionItem(

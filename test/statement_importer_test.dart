@@ -1,10 +1,34 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:excel_ce/excel.dart';
 import 'package:expense_log_app/modules/ingestion/statement_importer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('reads a compressed XLSX statement with text and numeric cells', () {
+    final workbook = Excel.createExcel();
+    final sheet = workbook[workbook.getDefaultSheet()!];
+    sheet.appendRow([
+      TextCellValue('Date'),
+      TextCellValue('Description'),
+      TextCellValue('Amount'),
+    ]);
+    sheet.appendRow([
+      TextCellValue('2026-01-01'),
+      TextCellValue('Sample shop'),
+      DoubleCellValue(125.50),
+    ]);
+
+    final table = StatementImporter.parseFileBytes(
+      Uint8List.fromList(workbook.encode()!),
+      'xlsx',
+    );
+
+    expect(table.headers, ['Date', 'Description', 'Amount']);
+    expect(table.rows, [['2026-01-01', 'Sample shop', '125.5']]);
+  });
+
   test('parses quoted CSV fields and preserves leading zeros', () {
     final bytes = Uint8List.fromList(
       utf8.encode('Date,Description,Amount\r\n2026-01-01,"Shop, cafe",001.20\r\n'),

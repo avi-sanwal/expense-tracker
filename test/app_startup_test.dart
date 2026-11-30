@@ -26,7 +26,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 4}];
           if (sql.contains('FROM app_preferences')) {
             return [{'id': 1, 'setup_completed': completed ? 1 : 0, 'telemetry_endpoint': null}];
           }
