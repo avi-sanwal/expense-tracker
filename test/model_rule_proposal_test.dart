@@ -1,9 +1,20 @@
 import 'package:expense_log_app/modules/categorisation/model_rule_proposal.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:llamadart/llamadart.dart';
 
 void main() {
   const categories = ['Food & Dining', 'Groceries'];
   const merchant = 'UPI BLUE-FINCH CAFE 42';
+
+  test('llamadart compiles the production rule response schema', () {
+    expect(
+      () => LlamaStructuredOutput<Map<String, dynamic>>.jsonSchema(
+        schema: ModelRuleProposal.schema(categories),
+        decoder: (value) => value,
+      ),
+      returnsNormally,
+    );
+  });
 
   test(
     'accepts a reusable literal merchant phrase and an allowed category',

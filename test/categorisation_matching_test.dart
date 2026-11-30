@@ -56,7 +56,7 @@ void main() {
     );
   });
 
-  test('user-owned and prebuilt rules take precedence over model phrases', () {
+  test('user-owned and definitive prebuilt rules take precedence over model phrases', () {
     final user = HeuristicCategoriser.categorize(
       'Blue-Finch',
       {'blue finch': 'Health'},
@@ -71,6 +71,30 @@ void main() {
     expect(user.category, 'Health');
     expect(user.needsReview, isFalse);
     expect(prebuilt.category, 'Food & Dining');
+    expect(prebuilt.needsReview, isFalse);
+  });
+
+  test('a saved model rule refines a generic marketplace match and keeps it in review', () {
+    const merchant = 'FLIPKART GROCERY ORDER 42';
+    final match = HeuristicCategoriser.categorize(
+      merchant,
+      {},
+      modelGeneratedRules: {'flipkart grocery': 'Groceries'},
+    );
+
+    expect(match.category, 'Groceries');
+    expect(match.needsReview, isTrue);
+  });
+
+  test('a generic marketplace keeps its prebuilt category without a matching model rule', () {
+    final match = HeuristicCategoriser.categorize(
+      'FLIPKART ORDER 42',
+      {},
+      modelGeneratedRules: {'flipkart grocery': 'Groceries'},
+    );
+
+    expect(match.category, 'Shopping');
+    expect(match.needsReview, isTrue);
   });
 
   test('model keywords are bounded literal phrases', () {
