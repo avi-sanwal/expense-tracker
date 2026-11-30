@@ -65,7 +65,8 @@ void main() {
             return before - queued.length;
           }
           if (sql.startsWith('UPDATE app_preferences')) {
-            preferences['telemetry_endpoint'] = values.first;
+            preferences['telemetry_endpoint'] =
+                sql.contains('telemetry_endpoint = NULL') ? null : values.single;
             return 1;
           }
           if (sql.startsWith('UPDATE transactions')) return 1;
