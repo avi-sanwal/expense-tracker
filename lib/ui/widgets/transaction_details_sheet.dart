@@ -75,9 +75,6 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       original: original,
       edited: edited,
       learnedKeyword: _learn ? _keyword : null,
-      analyticsToken: _category != original.finalCategory
-          ? HeuristicCategoriser.scrubForAnalytics(original.merchant)
-          : null,
     ));
   }
 

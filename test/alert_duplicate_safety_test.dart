@@ -28,7 +28,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
           if (sql.contains('FROM transactions')) {
             if (!hasCandidate) return <Map<String, Object?>>[];
             if (sql.contains('needs_review') && !reviewCandidate) return <Map<String, Object?>>[];

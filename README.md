@@ -23,6 +23,10 @@ The Android CI workflow runs tests, Dart analysis, security checks, and a debug 
 
 The active Android notification listener is in `android/app/src/main/kotlin/com/expenselog/` and is registered in `android/app/src/main/AndroidManifest.xml`. The files in `android_native_reference/` are historical examples; do not copy them over the active implementation.
 
-## Older analytics corrections
+## Setup and privacy
 
-Corrections queued before the database upgrade cannot be linked to their original transactions and may be outdated. They remain on the device until you explicitly choose to send them. When syncing, you can send current linked corrections without sending older ones.
+First-run setup offers spending targets and optional Android notification capture. Skip setup to use the defaults. Existing installations keep their settings.
+
+Telemetry starts off. A build with a configured recipient offers an optional privacy switch during setup and in Settings. If enabled, the app automatically sends counts of corrections between bundled categories. Turning it off discards unsent corrections. The upgrade discards the queue created before opt-in.
+
+Release builders can configure the HTTPS destination with `--dart-define=EXPENSE_TELEMETRY_URL=...`. The standard build supplies no destination, so it offers no upload option and collects no telemetry.

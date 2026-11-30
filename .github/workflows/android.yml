@@ -36,6 +36,11 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - name: Run tests
         run: flutter test
+      - name: Test telemetry with a configured test destination
+        run: >-
+          flutter test --dart-define=EXPENSE_TELEMETRY_URL=https://example.com/events
+          test/category_correction_test.dart test/legacy_analytics_consent_test.dart
+          test/logging_privacy_test.dart
       - name: Test advisor month boundaries in India
         run: TZ=Asia/Kolkata flutter test test/reports_monthly_advisor_test.dart
       - name: Test dashboard period boundaries in India

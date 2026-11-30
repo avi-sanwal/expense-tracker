@@ -156,7 +156,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 2}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
           if (sql.contains('FROM transactions')) return [_sampleTransaction];
           if (sql.contains('FROM learned_rules')) {
             return [{'keyword': 'sample', 'category': 'Other'}];
@@ -192,7 +192,6 @@ void main() {
         body: SettingsScreen(
           monthlyLimit: 25000,
           yearlyLimit: 300000,
-          analyticsQueueCount: 0,
           onUpdated: () => updates++,
         ),
       ),

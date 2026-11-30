@@ -33,7 +33,6 @@ void main() {
         body: SettingsScreen(
           monthlyLimit: 100,
           yearlyLimit: 1200,
-          analyticsQueueCount: 0,
           onUpdated: () {},
         ),
       ),

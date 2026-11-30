@@ -1,4 +1,5 @@
 import 'package:expense_log_app/core/logging/app_logger.dart';
+import 'package:expense_log_app/core/telemetry_config.dart';
 import 'package:expense_log_app/modules/ai_advisor/ai_advisor_service.dart';
 import 'package:expense_log_app/modules/analytics/analytics_service.dart';
 import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
@@ -32,16 +33,17 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
+          if (sql.contains('FROM app_preferences')) {
+            return [{'setup_completed': 1, 'telemetry_endpoint': TelemetryConfig.endpoint?.toString()}];
+          }
           if (sql.contains('FROM analytics_queue')) {
             return [
               {
                 'id': 1,
                 'transaction_id': 42,
-                'keyword_token': 'sample',
                 'predicted_category': 'Other',
                 'corrected_category': 'Food',
-                'timestamp': '2026-01-01T00:00:00.000',
               }
             ];
           }
@@ -72,31 +74,33 @@ void main() {
     expect(logs, isNot(contains('731')));
   });
 
-  test('analytics failure diagnostics omit response body', () async {
-    final result = await http.runWithClient(
-      () => AnalyticsService.flushCorrections('https://example.com/events'),
-      () => MockClient((_) async => http.Response('sample-private-response', 503)),
-    );
+  if (TelemetryConfig.endpoint != null) {
+    test('analytics failure diagnostics omit response body', () async {
+      await http.runWithClient(
+        AnalyticsService.syncPending,
+        () => MockClient((_) async => http.Response('sample-private-response', 503)),
+      );
 
-    expect(result, contains('HTTP 503'));
-    final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
-    expect(logs, contains('HTTP 503'));
-    expect(logs, isNot(contains('sample-private-response')));
-  });
+      final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
+      expect(logs, contains('HTTP 503'));
+      expect(logs, isNot(contains('sample-private-response')));
+    });
 
-  test('analytics network failures omit exception details', () async {
-    final result = await http.runWithClient(
-      () => AnalyticsService.flushCorrections('https://example.com/events?token=sample-secret'),
-      () => MockClient((request) async => throw http.ClientException('sample-private-exception', request.url)),
-    );
+    test('analytics network failures omit exception details', () async {
+      await http.runWithClient(
+        AnalyticsService.syncPending,
+        () => MockClient((_) async => throw http.ClientException(
+          'sample-private-exception',
+          Uri.parse('https://example.com/?token=sample-secret'),
+        )),
+      );
 
-    final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
-    expect(result, contains('failed'));
-    expect(result, isNot(contains('sample-secret')));
-    expect(result, isNot(contains('sample-private-exception')));
-    expect(logs, isNot(contains('sample-secret')));
-    expect(logs, isNot(contains('sample-private-exception')));
-  });
+      final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
+      expect(logs, contains('Network error'));
+      expect(logs, isNot(contains('sample-secret')));
+      expect(logs, isNot(contains('sample-private-exception')));
+    });
+  }
 
   for (final provider in AiProvider.values) {
     test('${provider.name} accepts a valid suggestion response', () async {

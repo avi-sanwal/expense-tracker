@@ -129,26 +129,13 @@ class BankTemplate {
 }
 
 class AnalyticsEvent {
-  final int? id;
-  final int? transactionId;
-  final String keywordToken;
+  final int id;
   final String predictedCategory;
   final String correctedCategory;
-  final String timestamp;
 
   const AnalyticsEvent({
-    this.id,
-    this.transactionId,
-    required this.keywordToken,
+    required this.id,
     required this.predictedCategory,
     required this.correctedCategory,
-    required this.timestamp,
   });
-
-  Map<String, dynamic> toJson() => {
-        'keyword_token': keywordToken,
-        'predicted_category': predictedCategory,
-        'corrected_category': correctedCategory,
-        'timestamp': timestamp,
-      };
 }

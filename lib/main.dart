@@ -5,12 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'core/db/app_database.dart';
+import 'core/telemetry_config.dart';
+import 'models/app_preferences.dart';
 import 'models/transaction_item.dart';
+import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
 import 'modules/ingestion/alert_parser.dart';
 import 'ui/screens/import_screen.dart';
 import 'ui/screens/reports_screen.dart';
 import 'ui/screens/settings_screen.dart';
+import 'ui/screens/setup_screen.dart';
 import 'ui/widgets/quick_log_sheet.dart';
 import 'ui/widgets/transaction_details_sheet.dart';
 
@@ -39,19 +43,103 @@ class ExpenseLogApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF059669)),
         useMaterial3: true,
       ),
-      home: const AppShell(),
+      home: const _AppStartup(),
+    );
+  }
+}
+
+typedef _StartupData = ({AppPreferences preferences, Map<String, double> targets});
+
+class _AppStartup extends StatefulWidget {
+  const _AppStartup();
+
+  @override
+  State<_AppStartup> createState() => _AppStartupState();
+}
+
+class _AppStartupState extends State<_AppStartup> {
+  late Future<_StartupData> _startup = _load();
+
+  Future<_StartupData> _load() async {
+    final db = AppDatabase.instance;
+    final preferences = await db.getAppPreferences();
+    final targets = await db.getTargets();
+    return (preferences: preferences, targets: targets);
+  }
+
+  Future<void> _finishSetup({
+    required double monthlyLimit,
+    required double yearlyLimit,
+    required bool telemetryEnabled,
+  }) async {
+    await AppDatabase.instance.finishSetup(
+      monthlyLimit: monthlyLimit,
+      yearlyLimit: yearlyLimit,
+      telemetryEnabled: telemetryEnabled,
+    );
+    if (mounted) _reloadSettings();
+  }
+
+  void _reloadSettings() {
+    final next = _load();
+    setState(() {
+      _startup = next;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<_StartupData>(
+      future: _startup,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(semanticsLabel: 'Loading your settings'),
+            ),
+          );
+        }
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Could not load your settings.'),
+                  FilledButton(
+                    onPressed: _reloadSettings,
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        final data = snapshot.requireData;
+        if (data.preferences.setupCompleted) {
+          return AppShell(initialTelemetryEnabled: data.preferences.telemetryEnabled);
+        }
+        return SetupScreen(
+          monthlyLimit: data.targets['monthly']!,
+          yearlyLimit: data.targets['yearly']!,
+          telemetryRecipient: TelemetryConfig.endpoint?.host,
+          onFinish: _finishSetup,
+        );
+      },
     );
   }
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  const AppShell({super.key, this.initialTelemetryEnabled = false});
+
+  final bool initialTelemetryEnabled;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _db = AppDatabase.instance;
   final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2)
     ..minimumFractionDigits = 0;
@@ -61,7 +149,8 @@ class _AppShellState extends State<AppShell> {
   Map<String, String> _learnedRules = {};
   double _monthlyLimit = 25000;
   double _yearlyLimit = 300000;
-  int _analyticsCount = 0;
+  late bool _telemetryEnabled = widget.initialTelemetryEnabled;
+  bool _savingTelemetryChoice = false;
   bool _reviewOnly = false;
   final Set<int> _resolvingDuplicates = {};
   StreamSubscription<String>? _notifSub;
@@ -69,7 +158,9 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _reload();
+    _syncTelemetry();
     _notifSub = AlertParser.liveNotificationStream.listen((raw) async {
       await AlertParser.processAndSave(raw, source: 'notification');
       _reload();
@@ -78,22 +169,45 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notifSub?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncTelemetry();
+  }
+
+  void _syncTelemetry() {
+    if (_telemetryEnabled && !_savingTelemetryChoice) {
+      unawaited(AnalyticsService.syncPending());
+    }
+  }
+
+  Future<void> _setTelemetryEnabled(bool enabled) async {
+    _savingTelemetryChoice = true;
+    if (!enabled) AnalyticsService.cancelPendingSync();
+    try {
+      await _db.setTelemetryEnabled(enabled);
+    } finally {
+      _savingTelemetryChoice = false;
+    }
+    if (!mounted) return;
+    setState(() => _telemetryEnabled = enabled);
+    _syncTelemetry();
   }
 
   Future<void> _reload() async {
     final items = await _db.getAllTransactions();
     final rules = await _db.getLearnedRules();
     final targets = await _db.getTargets();
-    final qCount = (await _db.getQueuedAnalytics()).length;
     if (!mounted) return;
     setState(() {
       _items = items;
       _learnedRules = rules;
       _monthlyLimit = targets['monthly']!;
       _yearlyLimit = targets['yearly']!;
-      _analyticsCount = qCount;
     });
   }
 
@@ -137,6 +251,7 @@ class _AppShellState extends State<AppShell> {
     await _reload();
     if (!mounted) return;
     if (result == TransactionDetailsResult.saved) {
+      _syncTelemetry();
       _showMessage('Transaction saved.');
       return;
     }
@@ -287,7 +402,9 @@ class _AppShellState extends State<AppShell> {
       SettingsScreen(
         monthlyLimit: _monthlyLimit,
         yearlyLimit: _yearlyLimit,
-        analyticsQueueCount: _analyticsCount,
+        telemetryEnabled: _telemetryEnabled,
+        telemetryRecipient: TelemetryConfig.endpoint?.host,
+        onTelemetryChanged: _setTelemetryEnabled,
         onUpdated: _reload,
       ),
     ];

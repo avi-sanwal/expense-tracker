@@ -64,6 +64,9 @@ void main() {
         case 'execute':
           statements.add(sql);
           return null;
+        case 'insert':
+          if (sql.contains('INTO app_preferences')) return 1;
+          throw StateError('Unexpected insert: $sql');
         case 'update':
           if (sql.startsWith('DELETE FROM analytics_queue')) return 0;
           if (sql.startsWith('DELETE FROM transactions')) {

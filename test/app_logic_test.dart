@@ -26,13 +26,6 @@ void main() {
     expect(HeuristicCategoriser.classifyType('Swiggy Order'), TransactionType.expense);
   });
 
-  test('PII scrubber blocks VPA handles and personal names', () {
-    expect(HeuristicCategoriser.scrubForAnalytics('VPA 1234@okaxis (Rahul)'), isNull);
-    expect(HeuristicCategoriser.scrubForAnalytics('Swiggy Lunch Order'), 'swiggy');
-    expect(HeuristicCategoriser.scrubForAnalytics('Local Snack Stall'), 'custom_merchant');
-    expect(HeuristicCategoriser.scrubForAnalytics('Local Chai Tapri'), 'chai');
-  });
-
   test('AlertParser extracts amount and merchant from real HDFC/Amazon alerts', () {
     final hdfc = AlertParser.parseText('Rs. 459.00 has been debited towards HOTEL HIVE on 20 Nov 2026');
     expect(hdfc, isNotNull);

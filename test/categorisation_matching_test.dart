@@ -26,7 +26,6 @@ void main() {
 
   test('category keywords do not match inside unrelated words', () {
     expect(HeuristicCategoriser.categorize('Vegas Theater', {}).category, 'Other');
-    expect(HeuristicCategoriser.scrubForAnalytics('Vegas Theater'), 'custom_merchant');
     expect(HeuristicCategoriser.categorize('Gas Bill', {}).category, 'Utilities & Bills');
   });
 
