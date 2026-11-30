@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -25,13 +26,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Set up Flutter
+        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
+        with:
+          version: '3.50.0'
+          channel: stable
+      - name: Verify Flutter revision
         run: |
-          git init "$RUNNER_TEMP/flutter"
-          git -C "$RUNNER_TEMP/flutter" remote add origin https://github.com/flutter/flutter.git
-          git -C "$RUNNER_TEMP/flutter" fetch --depth 1 origin refs/tags/3.50.0:refs/tags/3.50.0
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse 'refs/tags/3.50.0^{commit}')" = ab2912035e160d9cad6306df307576da6128ebdb
-          git -C "$RUNNER_TEMP/flutter" switch --detach FETCH_HEAD
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Run tests
@@ -65,13 +66,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Flutter
+        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
+        with:
+          version: '3.50.0'
+          channel: stable
+      - name: Verify Flutter revision
         run: |
-          git init "$RUNNER_TEMP/flutter"
-          git -C "$RUNNER_TEMP/flutter" remote add origin https://github.com/flutter/flutter.git
-          git -C "$RUNNER_TEMP/flutter" fetch --depth 1 origin refs/tags/3.50.0:refs/tags/3.50.0
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse 'refs/tags/3.50.0^{commit}')" = ab2912035e160d9cad6306df307576da6128ebdb
-          git -C "$RUNNER_TEMP/flutter" switch --detach FETCH_HEAD
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Analyze Dart
