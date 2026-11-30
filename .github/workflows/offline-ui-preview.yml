@@ -8,6 +8,33 @@ permissions:
   contents: read
 
 jobs:
+  test-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - category_rule_persistence
+          - local_backup
+          - offline_model_service
+          - reports_monthly_advisor
+          - setup_screen
+          - statement_importer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
+        with:
+          version: '3.50.0'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - name: Run focused test with an explicit timeout
+        env:
+          TEST_NAME: ${{ matrix.test }}
+        run: timeout 100s flutter test --timeout 35s --reporter expanded "test/${TEST_NAME}_test.dart"
+
   preview:
     runs-on: ubuntu-latest
     timeout-minutes: 10
