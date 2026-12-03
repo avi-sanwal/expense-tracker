@@ -140,7 +140,7 @@ class _AccountFormState extends State<_AccountForm> {
 
   String? _privateLabelError(String? value) {
     final label = value?.trim() ?? '';
-    if (containsExternalNumber(label) || label.contains('@')) {
+    if (containsTooManyAccountDigits(label) || label.contains('@')) {
       return 'Do not include account or card numbers or payment addresses.';
     }
     return null;

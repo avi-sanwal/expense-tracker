@@ -556,8 +556,8 @@ class LedgerRepository {
   }
 
   Future<void> insertAccount(Account account) async {
-    _validateMetadata(account.institution);
-    _validateMetadata(account.alias);
+    _validateAccountMetadata(account.institution);
+    _validateAccountMetadata(account.alias);
     await _db.insert('ledger_accounts', {
       'id': account.id,
       'type': account.type.name,
@@ -569,8 +569,8 @@ class LedgerRepository {
   }
 
   Future<void> insertInstrument(PaymentInstrument instrument) async {
-    _validateMetadata(instrument.institution);
-    _validateMetadata(instrument.alias);
+    _validateAccountMetadata(instrument.institution);
+    _validateAccountMetadata(instrument.alias);
     await _db.insert('ledger_instruments', {
       'id': instrument.id,
       'account_id': instrument.accountId,
@@ -1041,6 +1041,12 @@ String _categoryText(String value) {
 void _validateMetadata(String? value) {
   if (value != null && containsExternalNumber(value)) {
     throw ArgumentError('Metadata must not contain an external number.');
+  }
+}
+
+void _validateAccountMetadata(String? value) {
+  if (value != null && containsTooManyAccountDigits(value)) {
+    throw ArgumentError('Account metadata must contain at most four digits.');
   }
 }
 

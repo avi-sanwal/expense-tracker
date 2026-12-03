@@ -1,4 +1,5 @@
 const _numberSeparator = r'[\p{Z}\s./\p{Pd}\u2212\u00B7\u2022]*';
+final _decimalDigit = RegExp(r'\p{Nd}', unicode: true);
 final _externalNumberPattern = RegExp(
   r'\p{Nd}(?:' '$_numberSeparator' r'\p{Nd}){4}',
   unicode: true,
@@ -19,6 +20,10 @@ final _labeledExternalNumberPattern = RegExp(
 
 /// Identifies five or more decimal digits, including grouped Unicode digits.
 bool containsExternalNumber(String value) => _externalNumberPattern.hasMatch(value);
+
+/// Account labels may retain at most four external digits in total.
+bool containsTooManyAccountDigits(String value) =>
+    _decimalDigit.allMatches(value).take(5).length > 4;
 
 /// Identifies long digit runs and explicitly labeled account and card numbers.
 bool containsExternalNumberInCategoryText(String value) =>
