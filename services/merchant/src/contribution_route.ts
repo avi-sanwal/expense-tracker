@@ -15,7 +15,7 @@ type ContributionWrite = {
 
 type ContributionCommit =
   | { status: 'recorded'; receipt: string }
-  | { status: 'conflict' | 'unavailable' };
+  | { status: 'conflict' | 'suppressed' | 'unavailable' };
 
 export type ContributionDependencies = {
   enabled: boolean;
@@ -31,6 +31,7 @@ export type ContributionDependencies = {
 
 // Includes the escaped token and the bounded metadata in app-generated JSON.
 const maxBodyBytes = 36 * 1024;
+export const merchantContributionPath = '/v1/merchants/contribute';
 const maxReceiptLength = 4_096;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const headers = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
@@ -49,7 +50,7 @@ export async function handleMerchantContribution(
   }
 
   const url = new URL(request.url);
-  if (url.pathname !== '/v1/merchants/contribute') return error(404, 'not found');
+  if (url.pathname !== merchantContributionPath) return error(404, 'not found');
   const contentType = request.headers.get('Content-Type')?.trim() ?? '';
   const contentLength = request.headers.get('Content-Length');
   if (request.method !== 'POST' || url.search || request.body === null || request.bodyUsed ||
@@ -95,6 +96,7 @@ export async function handleMerchantContribution(
       requestHash,
     });
     if (result.status === 'conflict') return error(409, 'request conflict');
+    if (result.status === 'suppressed') return error(404, 'not found');
     if (result.status !== 'recorded' || !isPublicReceipt(result.receipt, deps.builtInCategoryIds)) {
       return error(503, 'unavailable');
     }
