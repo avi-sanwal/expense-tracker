@@ -22,11 +22,23 @@ CREATE TABLE mapping_revisions (
     AND evidence_reference IS NOT NULL AND length(trim(evidence_reference)) > 0))
 );
 CREATE TRIGGER mapping_revisions_evidence BEFORE INSERT ON mapping_revisions
-WHEN (NEW.state = 'accepted' AND EXISTS (
+WHEN (NEW.state = 'accepted' AND (EXISTS (
   SELECT 1 FROM json_each(NEW.tally_snapshot) WHERE type <> 'integer' OR value < 0 OR length(key) = 0
-)) OR (NEW.state = 'verified' AND NOT EXISTS (
-  SELECT 1 FROM mapping_revisions WHERE merchant_id = NEW.merchant_id AND scope = NEW.scope
-    AND revision = NEW.candidate_revision AND category_id = NEW.category_id AND state IN ('pending', 'accepted')
+) OR NOT EXISTS (SELECT 1 FROM json_each(NEW.tally_snapshot)
+  WHERE key = NEW.category_id AND type = 'integer' AND value > 0))) OR (NEW.state = 'verified' AND NOT EXISTS (
+  SELECT 1 FROM mapping_revisions candidate
+  WHERE candidate.merchant_id = NEW.merchant_id AND candidate.scope = NEW.scope
+    AND candidate.revision = NEW.candidate_revision AND candidate.category_id = NEW.category_id
+    AND NOT EXISTS (SELECT 1 FROM verification_decisions d
+      WHERE d.merchant_id = candidate.merchant_id AND d.scope = candidate.scope
+        AND d.revision = candidate.revision AND d.decision IN ('rejected', 'revoked'))
+    AND ((candidate.state = 'accepted' AND EXISTS (
+      SELECT 1 FROM current_mappings c WHERE c.merchant_id = candidate.merchant_id
+        AND c.scope = candidate.scope AND c.revision = candidate.revision
+    )) OR (candidate.state = 'pending' AND NOT EXISTS (
+      SELECT 1 FROM mapping_revisions newer WHERE newer.merchant_id = candidate.merchant_id
+        AND newer.scope = candidate.scope AND newer.revision > candidate.revision
+    )))
 ))
 BEGIN
   SELECT RAISE(ABORT, 'Invalid mapping evidence');
@@ -82,11 +94,24 @@ CREATE VIEW eligible_mapping_revisions AS
     SELECT 1 FROM verification_decisions d WHERE d.merchant_id = r.merchant_id
       AND d.scope = r.scope AND d.revision = r.revision AND d.decision IN ('rejected', 'revoked')
   );
+CREATE VIEW promotable_mapping_revisions AS
+  SELECT e.merchant_id, e.scope, e.revision FROM eligible_mapping_revisions e
+  WHERE NOT EXISTS (SELECT 1 FROM mapping_revisions newer WHERE newer.merchant_id = e.merchant_id
+    AND newer.scope = e.scope AND newer.revision > e.revision);
 CREATE TRIGGER current_mappings_eligible_insert BEFORE INSERT ON current_mappings
-WHEN NOT EXISTS (SELECT 1 FROM eligible_mapping_revisions WHERE merchant_id = NEW.merchant_id AND scope = NEW.scope AND revision = NEW.revision)
+WHEN NOT EXISTS (SELECT 1 FROM current_mappings WHERE merchant_id = NEW.merchant_id AND scope = NEW.scope AND revision = NEW.revision)
+ AND (NOT EXISTS (SELECT 1 FROM promotable_mapping_revisions WHERE merchant_id = NEW.merchant_id AND scope = NEW.scope AND revision = NEW.revision)
+ OR EXISTS (SELECT 1 FROM current_mappings c JOIN mapping_revisions old ON old.merchant_id = c.merchant_id AND old.scope = c.scope AND old.revision = c.revision
+   JOIN mapping_revisions target ON target.merchant_id = NEW.merchant_id AND target.scope = NEW.scope AND target.revision = NEW.revision
+   WHERE c.merchant_id = NEW.merchant_id AND c.scope = NEW.scope AND old.state = 'verified' AND target.state = 'accepted'))
 BEGIN SELECT RAISE(ABORT, 'Mapping revision is not eligible'); END;
 CREATE TRIGGER current_mappings_eligible_update BEFORE UPDATE ON current_mappings
-WHEN NOT EXISTS (SELECT 1 FROM eligible_mapping_revisions WHERE merchant_id = NEW.merchant_id AND scope = NEW.scope AND revision = NEW.revision)
+WHEN NEW.merchant_id <> OLD.merchant_id OR NEW.scope <> OLD.scope OR (NEW.revision <> OLD.revision AND
+ (NOT EXISTS (SELECT 1 FROM promotable_mapping_revisions WHERE merchant_id = NEW.merchant_id AND scope = NEW.scope AND revision = NEW.revision)
+ OR EXISTS (SELECT 1 FROM mapping_revisions previous JOIN mapping_revisions target
+   ON target.merchant_id = NEW.merchant_id AND target.scope = NEW.scope AND target.revision = NEW.revision
+   WHERE previous.merchant_id = OLD.merchant_id AND previous.scope = OLD.scope AND previous.revision = OLD.revision
+     AND previous.state = 'verified' AND target.state = 'accepted')))
 BEGIN SELECT RAISE(ABORT, 'Mapping revision is not eligible'); END;
 CREATE TRIGGER verification_decisions_invalidate AFTER INSERT ON verification_decisions
 WHEN NEW.decision IN ('rejected', 'revoked')
