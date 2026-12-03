@@ -8,6 +8,7 @@ import '../../core/db/ledger_repository.dart'
     show DuplicateReview, TransferLink;
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
+import '../../models/ledger_payment_split.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../../modules/ai_advisor/offline_model_service.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
@@ -18,6 +19,7 @@ class ReportsScreen extends StatefulWidget {
   final List<LedgerEntry> entries;
   final List<DuplicateReview> duplicateReviews;
   final List<TransferLink> transferLinks;
+  final Map<String, LedgerPaymentSplit> paymentSplitsByEntryId;
   final double monthlyLimit;
   final VoidCallback onRefresh;
   final OfflineModelService? offlineModel;
@@ -27,6 +29,7 @@ class ReportsScreen extends StatefulWidget {
     required this.entries,
     required this.duplicateReviews,
     required this.transferLinks,
+    this.paymentSplitsByEntryId = const {},
     required this.monthlyLimit,
     required this.onRefresh,
     this.offlineModel,
@@ -119,6 +122,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         endDateExclusive: DateTime(month.year, month.month + 1),
         duplicateReviews: widget.duplicateReviews,
         transferLinks: widget.transferLinks,
+        paymentSplitsByEntryId: widget.paymentSplitsByEntryId,
       );
 
   DateTime? _monthForEntry(LedgerEntry entry) {
@@ -308,7 +312,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
     String category,
   ) => totals.expenses
       .where((expense) =>
-          _categoryName(expense.entry.userSelectedCategoryId) == category)
+          _categoryName(expense.categoryId) == category)
       .toList();
 
   @override
@@ -567,10 +571,19 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
       currencyCode: amount.currencyCode,
       currencyPrecision: amount.currencyPrecision,
     );
+    final componentLabel = switch (expense.componentKind) {
+      LedgerPaymentComponentKind.interest => 'Interest',
+      LedgerPaymentComponentKind.fee => 'Fees',
+      LedgerPaymentComponentKind.principal => 'Principal',
+      null => null,
+    };
     return Card(
       child: ListTile(
         title: Text(observation.merchantLabel ?? 'Unlabeled expense'),
-        subtitle: Text(dateFormat.format(displayDate)),
+        subtitle: Text([
+          dateFormat.format(displayDate),
+          if (componentLabel != null) componentLabel,
+        ].join(' · ')),
         trailing: Text(
           _formatAmount(expense.minorUnits, currency),
           style: const TextStyle(fontWeight: FontWeight.bold),
