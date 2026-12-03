@@ -147,12 +147,16 @@ class LedgerRepository {
       'selected_category_id': updated.categoryId,
       'needs_review': updated.needsReview ? 1 : 0,
       'possible_duplicate': updated.possibleDuplicate ? 1 : 0,
-    }, where: 'id = ? AND selected_account_id IS ? AND selected_treatment IS ? '
-        'AND selected_category_id IS ? AND needs_review = ? AND possible_duplicate = ?'
+    }, where: 'id = ? AND selected_account_id ${expected.accountId == null ? 'IS NULL' : '= ?'} '
+        'AND selected_treatment ${expected.treatment == null ? 'IS NULL' : '= ?'} '
+        'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
+        'AND needs_review = ? AND possible_duplicate = ?'
         '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
         '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
-        whereArgs: [id, expected.accountId, expected.treatment?.name,
-          expected.categoryId, expected.needsReview ? 1 : 0,
+        whereArgs: [id, if (expected.accountId != null) expected.accountId,
+          if (expected.treatment != null) expected.treatment!.name,
+          if (expected.categoryId != null) expected.categoryId,
+          expected.needsReview ? 1 : 0,
           expected.possibleDuplicate ? 1 : 0,
           if (changesTransferEvidence) ...[id, id],
           if (changesAccount) ...[id, id]]);

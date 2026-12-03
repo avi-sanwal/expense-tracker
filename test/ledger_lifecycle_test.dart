@@ -50,9 +50,6 @@ void main() {
             return [{'outgoing_entry_id': 'entry', 'incoming_entry_id': 'other'}];
           }
           throw StateError('Unexpected query: $sql');
-        case 'delete':
-          operations.add(sql);
-          return 1;
         case 'insert':
           operations.add(sql);
           if (failRestore && sql.contains('ledger_transfers')) {
@@ -60,6 +57,10 @@ void main() {
           }
           return 1;
         case 'update':
+          if (sql.startsWith('DELETE')) {
+            operations.add(sql);
+            return 1;
+          }
           updateSql = sql;
           arguments = List<Object?>.from(args?['arguments'] as List);
           return changed;
@@ -76,15 +77,21 @@ void main() {
     const after = (accountId: 'account', treatment: LedgerEntryTreatment.expense,
         categoryId: null, needsReview: false, possibleDuplicate: false);
     await repository.updateSelections(id: 'entry', expected: before, updated: after);
-    expect(updateSql, contains('selected_account_id IS ?'));
-    expect(updateSql, contains('selected_treatment IS ?'));
-    expect(updateSql, contains('selected_category_id IS ?'));
+    expect(updateSql, contains('selected_account_id IS NULL'));
+    expect(updateSql, contains('selected_treatment IS NULL'));
+    expect(updateSql, contains('selected_category_id IS NULL'));
     expect(updateSql, contains('NOT EXISTS (SELECT 1 FROM ledger_transfers'));
     expect(updateSql, contains('NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews'));
     expect(updateSql, contains("decision IS NULL OR decision = 'duplicate'"));
     expect(updateSql, isNot(contains('minor_units')));
     expect(updateSql, isNot(contains('source_date')));
     expect(arguments, containsAll(['entry', 'account', 'expense', 0, 1]));
+    expect(arguments, isNot(contains(null)));
+    await repository.updateSelections(id: 'entry', expected: after, updated: before);
+    expect(updateSql, contains('selected_account_id = ?'));
+    expect(updateSql, contains('selected_treatment = ?'));
+    expect(updateSql, contains('selected_category_id IS NULL'));
+    expect(arguments, isNot(contains(null)));
     changed = 0;
     await expectLater(repository.updateSelections(id: 'entry', expected: before,
         updated: after), throwsStateError);
