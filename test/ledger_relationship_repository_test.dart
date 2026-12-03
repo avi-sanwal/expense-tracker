@@ -68,10 +68,11 @@ void main() {
 
     await repository.resolveDuplicateCandidate(
       candidateEntryId: 'candidate',
+      originalEntryId: 'original',
       decision: DuplicateReviewDecision.keepBoth,
     );
     expect(writes.last.$1, contains('decision IS NULL'));
-    expect(writes.last.$2, ['keepBoth', 'candidate']);
+    expect(writes.last.$2, ['keepBoth', 'candidate', 'original']);
 
     duplicateRows.single['decision'] = 'keepBoth';
     expect((await repository.duplicateCandidates()).single.decision,
@@ -79,10 +80,11 @@ void main() {
 
     await repository.reopenDuplicateCandidate(
       candidateEntryId: 'candidate',
+      originalEntryId: 'original',
       decision: DuplicateReviewDecision.keepBoth,
     );
     expect(writes.last.$1, contains('SET decision = NULL'));
-    expect(writes.last.$2, ['candidate', 'keepBoth']);
+    expect(writes.last.$2, ['candidate', 'original', 'keepBoth']);
 
     await repository.linkTransfer(
       outgoingEntryId: 'outgoing',
@@ -115,10 +117,12 @@ void main() {
     ), throwsStateError);
     await expectLater(repository.resolveDuplicateCandidate(
       candidateEntryId: 'stale',
+      originalEntryId: 'original',
       decision: DuplicateReviewDecision.duplicate,
     ), throwsStateError);
     await expectLater(repository.reopenDuplicateCandidate(
       candidateEntryId: 'candidate',
+      originalEntryId: 'original',
       decision: DuplicateReviewDecision.duplicate,
     ), throwsStateError);
   });

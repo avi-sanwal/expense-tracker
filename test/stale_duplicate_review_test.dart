@@ -1,5 +1,4 @@
 import 'package:expense_log_app/main.dart';
-import 'package:expense_log_app/models/transaction_item.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,18 +7,24 @@ import 'package:sqflite/sqflite.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('stale duplicate resolution shows an error instead of crashing', (tester) async {
-    final candidate = TransactionItem(
-      id: 1,
-      amount: 100,
-      type: TransactionType.expense,
-      merchant: 'Stale Candidate',
-      source: 'notification',
-      timestamp: DateTime.now(),
-      autoCategory: 'Other',
-      finalCategory: 'Other',
-      possibleDuplicate: true,
-    ).toMap();
+  testWidgets('replacing the original after comparison rejects a stale duplicate decision', (tester) async {
+    final rows = [
+      for (final (id, merchant) in [
+        ('candidate', 'Stale Candidate'),
+        ('original', 'Displayed Original'),
+        ('replacement', 'Replacement Original'),
+      ])
+        <String, Object?>{
+          'id': id, 'merchant_label': merchant, 'source': 'notification',
+          'minor_units': -10000, 'currency_code': 'INR', 'currency_precision': 2,
+          'source_date': DateTime.now().toUtc().toIso8601String(),
+          'source_date_precision': 'instant', 'selected_treatment': 'expense',
+          'needs_review': 0, 'possible_duplicate': id == 'candidate' ? 1 : 0,
+        },
+    ];
+    final reviewRow = <String, Object?>{
+      'candidate_entry_id': 'candidate', 'original_entry_id': 'original',
+    };
     final oldFactory = databaseFactoryOrNull;
     const dbChannel = MethodChannel('com.tekartik.sqflite');
     const notificationChannel = MethodChannel('com.expenselog/notifications_stream');
@@ -27,24 +32,28 @@ void main() {
     databaseFactory = databaseFactorySqflitePlugin;
     messenger.setMockMethodCallHandler(notificationChannel, (_) async => null);
     messenger.setMockMethodCallHandler(dbChannel, (call) async {
-      final arguments = call.arguments as Map<Object?, Object?>?;
-      final sql = arguments?['sql'] as String? ?? '';
+      final args = call.arguments as Map<Object?, Object?>?;
+      final sql = args?['sql'] as String? ?? '';
       switch (call.method) {
-        case 'getDatabasesPath':
-          return '/sample';
-        case 'openDatabase':
-          return {'id': 1};
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
-          if (sql.contains('FROM transactions')) return [candidate];
-          if (sql.contains('FROM targets')) {
-            return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
+          if (sql.contains('FROM ledger_entries')) return rows;
+          if (sql.contains('FROM ledger_duplicate_reviews')) {
+            return [Map<String, Object?>.of(reviewRow)];
           }
           return <Map<String, Object?>>[];
         case 'update':
-          return 0;
+          expect(sql, startsWith('UPDATE ledger_duplicate_reviews'));
+          final values = args!['arguments'] as List;
+          expect(values.take(2), ['duplicate', 'candidate']);
+          if (sql.contains('original_entry_id = ?') &&
+              values[2] != reviewRow['original_entry_id']) return 0;
+          reviewRow['decision'] = values.first;
+          return 1;
         case 'execute':
-          return null;
+          return sql.startsWith('BEGIN') ? {'transactionId': 1} : null;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
       }
@@ -57,15 +66,21 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: AppShell()));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Stale Candidate'), 200, scrollable: find.byType(Scrollable).first);
-    final card = find.ancestor(of: find.text('Stale Candidate'), matching: find.byType(Card));
-    final keep = find.descendant(of: card, matching: find.text('Keep'));
-    await tester.ensureVisible(keep);
+    final review = find.text('Review duplicate');
+    await tester.scrollUntilVisible(review, 100, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(review);
     await tester.pumpAndSettle();
-    await tester.tap(keep);
+    await tester.tap(review.hitTestable());
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.text('Displayed Original')), findsOneWidget);
+    reviewRow['original_entry_id'] = 'replacement';
+    await tester.tap(find.text('Mark duplicate'));
     await tester.pumpAndSettle();
 
     expect(find.text('Could not update this transaction. Please try again.'), findsOneWidget);
+    expect(reviewRow['original_entry_id'], 'replacement');
+    expect(reviewRow['decision'], isNull);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,10 +1,7 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
-import '../../models/local_backup.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
@@ -38,7 +35,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _geminiCtrl = TextEditingController();
   final _openaiCtrl = TextEditingController();
   bool _savingTelemetry = false;
-  bool _backupBusy = false;
 
   String _targetText(double value) =>
       value % 1 == 0 ? value.toStringAsFixed(0) : value.toString();
@@ -73,102 +69,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     widget.onUpdated();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Targets saved locally.')));
-  }
-
-  Future<void> _exportBackup() async {
-    if (_backupBusy) return;
-    setState(() => _backupBusy = true);
-    try {
-      final json = await AppDatabase.instance.exportAsJson();
-      if (!mounted) return;
-      final date = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      final file = await FilePicker.saveFile(
-        fileName: 'expense-log-$date.json',
-        mimeType: 'application/json',
-        bytes: LocalBackup.fileBytes(json),
-      );
-      if (file != null) _showSettingsMessage('Backup file saved.');
-    } on FormatException catch (error) {
-      _showSettingsMessage(error.message);
-    } on Exception {
-      _showSettingsMessage('Could not save the backup. Choose a writable location and try again.');
-    } finally {
-      if (mounted) setState(() => _backupBusy = false);
-    }
-  }
-
-  Future<void> _restoreBackup() async {
-    if (_backupBusy) return;
-    setState(() => _backupBusy = true);
-    try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
-      if (file == null || !mounted) return;
-      final backup = await LocalBackup.read(file.readAsByteStream());
-      if (!mounted) return;
-
-      final amount = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
-      final date = DateFormat.yMMMd().format(backup.exportedAt.toLocal());
-      final transactionCount = backup.transactions.length;
-      final ruleCount = backup.learnedRules.length + backup.modelGeneratedRules.length;
-      setState(() => _backupBusy = false);
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          scrollable: true,
-          title: const Text('Review backup restore'),
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Backup from $date'),
-              const SizedBox(height: 12),
-              Text('$transactionCount transaction${transactionCount == 1 ? '' : 's'}'),
-              Text('$ruleCount category rule${ruleCount == 1 ? '' : 's'}'),
-              Text('Monthly target: ${amount.format(backup.monthlyLimit)}'),
-              Text('Yearly target: ${amount.format(backup.yearlyLimit)}'),
-              const SizedBox(height: 12),
-              const Text(
-                'Restoring replaces every transaction, category rule, and spending target on this device. '
-                'It discards queued corrections linked to replaced transactions. '
-                'Save a backup first if you want to keep your current data.',
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(dialogContext).colorScheme.error,
-                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-              ),
-              child: const Text('Replace local data'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-      setState(() => _backupBusy = true);
-      final onUpdated = widget.onUpdated;
-      await AppDatabase.instance.replaceFromBackup(backup);
-      onUpdated();
-      if (!mounted) return;
-      _monthlyCtrl.text = _targetText(backup.monthlyLimit);
-      _yearlyCtrl.text = _targetText(backup.yearlyLimit);
-      _showSettingsMessage('Backup restored. Loaded $transactionCount transactions.');
-    } on FormatException {
-      _showSettingsMessage('Invalid backup. Choose an Expense Log JSON file up to 32 MB.');
-    } on Exception {
-      _showSettingsMessage('Could not restore the backup. Your local data was kept.');
-    } finally {
-      if (mounted) setState(() => _backupBusy = false);
-    }
   }
 
   void _showSettingsMessage(String message) {
@@ -295,8 +195,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: SwitchListTile(
               title: const Text('Share category corrections'),
               subtitle: Text(
-                'Send counts of changes between built-in categories to $telemetryRecipient '
-                'to help improve automatic categorization. Turning this off clears unsent corrections.',
+                'Send already queued counts of changes between built-in categories to $telemetryRecipient '
+                'to help improve automatic categorization. This build keeps ledger corrections '
+                'on this device. Turning this off clears unsent corrections.',
               ),
               value: widget.telemetryEnabled,
               onChanged: _savingTelemetry || widget.onTelemetryChanged == null
@@ -310,7 +211,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: ListTile(
             title: const Text('Category rules'),
-            subtitle: const Text('View prebuilt rules and manage your saved rules.'),
+            subtitle: const Text('Manage local rules. They are not applied to new ledger entries yet.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const CategoryRulesScreen()),
@@ -395,22 +296,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const Text('Local backup', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
                 const Text(
-                  'Save your transactions, category rules, and spending targets '
-                  'to a JSON file. Choose a private location for this unencrypted backup.',
+                  'Backup and restore are unavailable while support for the new ledger is being prepared.',
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: _backupBusy ? null : _exportBackup,
+                  onPressed: null,
                   icon: const Icon(Icons.download),
                   label: const Text('Save backup file'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _backupBusy ? null : _restoreBackup,
+                  onPressed: null,
                   icon: const Icon(Icons.restore),
                   label: const Text('Restore from backup'),
                 ),
-                if (_backupBusy)
-                  const LinearProgressIndicator(semanticsLabel: 'Processing backup'),
                 const Divider(height: 24),
                 OutlinedButton.icon(
                   onPressed: _showLocalLogs,
