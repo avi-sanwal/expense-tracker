@@ -1,0 +1,25 @@
+import { expect, it } from 'vitest';
+import { validatePublicRegistry } from '../src/registry';
+
+const sample = () => ({ version: 1, merchants: [{ id: 'sample-shop', categoryMode: 'single', aliases: [{ name: 'Sample Shop', provenance: 'public-registry' }] }] });
+
+it('derives the documented v1 domain digest only for curated entries', async () => {
+  const result = await validatePublicRegistry(sample());
+  expect(result.merchants).toEqual([{ id: 'sample-shop', categoryMode: 'single', digest: '5a17b54956df68812ea3aa7ef51bf4d188755f208beb32b9da3090cd2c440dbc', aliases: [{ name: 'Sample Shop', provenance: 'public-registry' }] }]);
+});
+
+it('preserves explicit multi-category mode without assigning a category', async () => {
+  const result = await validatePublicRegistry({ version: 1, merchants: [{ id: 'sample-multi', categoryMode: 'multi', aliases: [{ name: 'Sample Multi', provenance: 'source' }] }] });
+  expect(result.merchants[0].categoryMode).toBe('multi');
+  expect(result.merchants[0]).not.toHaveProperty('category');
+});
+
+it('rejects malformed and duplicate registry identities and ambiguous aliases', async () => {
+  await expect(validatePublicRegistry({ ...sample(), version: 2 })).rejects.toThrow();
+  await expect(validatePublicRegistry({ version: 1, merchants: [{ id: 'USER TEXT', categoryMode: 'single', aliases: [] }] })).rejects.toThrow();
+  await expect(validatePublicRegistry({ version: 1, merchants: [sample().merchants[0], sample().merchants[0]] })).rejects.toThrow();
+  await expect(validatePublicRegistry({ version: 1, merchants: [sample().merchants[0], { id: 'another-shop', categoryMode: 'single', aliases: [{ name: 'sample shop', provenance: 'source' }] }] })).rejects.toThrow();
+  await expect(validatePublicRegistry({ version: 1, merchants: [{ id: 'shop', categoryMode: 'single', aliases: [{ name: 'Shop', provenance: '' }] }] })).rejects.toThrow();
+  await expect(validatePublicRegistry({ version: 1, merchants: [{ id: 'shop', categoryMode: 'unknown', aliases: [{ name: 'Shop', provenance: 'source' }] }] })).rejects.toThrow();
+  await expect(validatePublicRegistry({ ...sample(), unknown: 'x' })).rejects.toThrow();
+});
