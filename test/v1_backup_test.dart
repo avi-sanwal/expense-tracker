@@ -135,6 +135,22 @@ void main() {
     await expectLater(readBackup(value), throwsFormatException);
   });
 
+  test('malformed JSON and UTF-8 errors do not expose source data', () async {
+    const privateValue = 'sample-sensitive-value';
+    for (final bytes in [
+      utf8.encode('{"note":"$privateValue",'),
+      [...utf8.encode(privateValue), 0xff],
+    ]) {
+      await expectLater(
+        V1Backup.read(Stream.value(bytes)),
+        throwsA(isA<FormatException>().having(
+          (error) => error.toString(), 'message',
+          allOf(contains('Invalid backup JSON or UTF-8.'), isNot(contains(privateValue))),
+        )),
+      );
+    }
+  });
+
   test('rejects payment identifiers in metadata without blocking ordinary labels', () async {
     for (final field in ['alias', 'institution']) {
       final account = sampleBackup();

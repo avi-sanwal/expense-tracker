@@ -42,8 +42,14 @@ final class V1Backup {
       }
       buffer.add(chunk);
     }
+    final Object? parsed;
     try {
-      return _decode(jsonDecode(utf8.decode(buffer.takeBytes())));
+      parsed = jsonDecode(utf8.decode(buffer.takeBytes()));
+    } on FormatException {
+      throw const FormatException('Invalid backup JSON or UTF-8.');
+    }
+    try {
+      return _decode(parsed);
     } on FormatException {
       rethrow;
     } on ArgumentError {
