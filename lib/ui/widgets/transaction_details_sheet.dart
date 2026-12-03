@@ -20,6 +20,7 @@ class _CategorySelection {
   final String? id;
   final bool created;
 }
+class _SavingsConfirmationExists implements Exception {}
 class TransactionDetailsResult {
   const TransactionDetailsResult({
     this.deletedEntry,
@@ -77,6 +78,15 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   List<LedgerCategory> _categories = [];
   BuiltInCategoryCatalog? _catalog;
   ({RefundLink link, LedgerEntry expense})? _linkedRefund;
+  String? _savingsCounterpartyId;
+  String get _savingsCounterpartyName {
+    for (final account in _accounts) {
+      if (account.id == _savingsCounterpartyId) {
+        return account.alias ?? account.institution ?? account.type.name;
+      }
+    }
+    return 'Account unavailable';
+  }
   bool _loading = true;
   bool _loadFailed = false;
   bool _busy = false;
@@ -99,6 +109,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       final accounts = await repository.accounts();
       final categories = await repository.categories();
       final catalog = await BuiltInCategoryCatalog.loadFromAsset();
+      final savingsCounterparties = await repository.savingsCounterparties();
       final linkedRefund = widget.transaction.userSelectedTreatment == LedgerEntryTreatment.refund
           ? await database.transaction((transaction) async {
               final reader = LedgerRepository.inTransaction(transaction);
@@ -114,6 +125,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
+        _savingsCounterpartyId = savingsCounterparties[widget.transaction.id];
         _categories = categories;
         _catalog = catalog;
         _linkedRefund = linkedRefund;
@@ -123,6 +135,95 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       _showChoicesLoadFailure();
     } on StateError {
       _showChoicesLoadFailure();
+    }
+  }
+
+  Future<void> _changeSavingsCounterparty() async {
+    if (_busy || _loading || _loadFailed) return;
+    if (_hasPendingChanges) {
+      setState(() => _error = 'Save or discard transaction changes before changing the savings confirmation.');
+      return;
+    }
+    final current = _savingsCounterpartyId;
+    if (current != null) {
+      final clear = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Clear savings confirmation?'),
+          content: const Text('Clear this confirmation before linking a matching transfer. Review the entry again.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Clear confirmation')),
+          ],
+        ),
+      );
+      if (clear != true || !mounted) return;
+      setState(() { _busy = true; _error = null; });
+      try {
+        final repository = LedgerRepository(await AppDatabase.instance.database);
+        await repository.clearSavingsCounterparty(entryId: widget.transaction.id,
+            expectedCounterpartyAccountId: current);
+        if (mounted) Navigator.pop(context, const TransactionDetailsResult(message: 'Savings confirmation cleared. Review the entry before linking a transfer.'));
+      } on StateError {
+        if (mounted) setState(() => _error = 'Savings confirmation changed. Reopen transaction details.');
+      } on DatabaseException {
+        AppLogger.error('TransactionDetails', 'Could not clear savings confirmation');
+        if (mounted) setState(() => _error = 'Could not clear savings confirmation. Try again.');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
+    final amount = _existingAmount;
+    final date = widget.transaction.confirmedReportDate ?? _observedReportDay;
+    final sourceId = widget.transaction.userSelectedAccountId;
+    final sources = _accounts.where((account) => account.id == sourceId).toList();
+    if (widget.transaction.userSelectedTreatment != LedgerEntryTreatment.transfer ||
+        widget.transaction.needsReview || amount == null || amount.minorUnits == 0 ||
+        date == null || sources.length != 1) {
+      setState(() => _error = 'Save a reviewed transfer with an account, amount and date first.');
+      return;
+    }
+    bool isSavings(Account account) => account.type == AccountType.fixedDeposit || account.type == AccountType.investment;
+    final source = sources.single;
+    final choices = _accounts.where((account) => account.id != source.id &&
+        account.currency == amount.currencyCode && source.currency == amount.currencyCode &&
+        isSavings(account) != isSavings(source)).toList();
+    if (choices.isEmpty) {
+      setState(() => _error = 'No eligible other account is available. Add a matching account in Settings.');
+      return;
+    }
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirm other account'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Choose the other account for this observed transfer. No second transaction will be created.'),
+          for (final account in choices)
+            ListTile(
+              title: Text(account.alias ?? account.institution ?? account.type.name),
+              subtitle: Text('${account.type.name} - ${account.currency}${account.suffix == null ? '' : ' - ending ${account.suffix}'}'),
+              onTap: () => Navigator.pop(context, account.id),
+            ),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      await repository.confirmSavingsCounterparty(entryId: widget.transaction.id,
+        counterpartyAccountId: selected, expected: _expected,
+        expectedAmount: amount, expectedReportDate: date);
+      if (mounted) Navigator.pop(context, const TransactionDetailsResult(message: 'Savings account confirmed.'));
+    } on StateError {
+      if (mounted) setState(() => _error = 'Transfer or account changed. Reopen transaction details and review it.');
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not confirm savings account');
+      if (mounted) setState(() => _error = 'Could not confirm savings account. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -535,6 +636,112 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     }
   }
 
+  Future<void> _linkManualTransfer() async {
+    if (_busy || _loading || _loadFailed) return;
+    if (_hasPendingChanges) {
+      setState(() => _error = 'Save transaction changes first, then reopen its details to link a transfer.');
+      return;
+    }
+    final anchor = widget.transaction;
+    final amount = anchor.confirmedAmount ?? anchor.observation.amount;
+    if (anchor.userSelectedTreatment != LedgerEntryTreatment.transfer || anchor.needsReview ||
+        anchor.userSelectedAccountId == null || amount == null || amount.minorUnits == 0 ||
+        (anchor.confirmedReportDate ?? anchor.observation.sourceDate) == null) {
+      setState(() => _error = 'Save a reviewed transfer with an account, amount and date first.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; });
+    try {
+      final database = await AppDatabase.instance.database;
+      final candidates = await database.transaction((transaction) async {
+        final reader = LedgerRepository.inTransaction(transaction);
+        final entries = await reader.entries();
+        final reviews = await reader.duplicateCandidates();
+        final transfers = await reader.transferLinks();
+        final refunds = await reader.refundLinks();
+        final confirmed = await reader.savingsCounterparties();
+        if (confirmed.containsKey(anchor.id)) throw _SavingsConfirmationExists();
+        final blocked = <String>{
+          ...confirmed.keys,
+          for (final link in transfers) ...[link.outgoingEntryId, link.incomingEntryId],
+          for (final link in refunds) ...[
+            link.refundEntryId, if (link.componentKind == null) link.expenseEntryId,
+          ],
+        };
+        final decisions = {for (final review in reviews) review.candidateEntryId: review.decision};
+        bool eligible(LedgerEntry entry) {
+          final value = entry.confirmedAmount ?? entry.observation.amount;
+          final account = entry.userSelectedAccountId;
+          final decision = decisions[entry.id];
+          return !blocked.contains(entry.id) && !entry.needsReview &&
+              entry.userSelectedTreatment == LedgerEntryTreatment.transfer && account != null &&
+              _accounts.any((item) => item.id == account && item.currency == amount.currencyCode) &&
+              (decision == DuplicateReviewDecision.keepBoth ||
+                  (!decisions.containsKey(entry.id) && !entry.possibleDuplicate)) &&
+              (entry.confirmedReportDate ?? entry.observation.sourceDate) != null && value != null &&
+              value.currencyCode == amount.currencyCode && value.currencyPrecision == amount.currencyPrecision;
+        }
+        final current = entries.where((entry) => entry.id == anchor.id).firstOrNull;
+        if (current == null || !eligible(current)) throw StateError('Transfer entry is no longer eligible.');
+        return entries.where((entry) {
+          final value = entry.confirmedAmount ?? entry.observation.amount;
+          if (entry.id == anchor.id || !eligible(entry) || entry.userSelectedAccountId == anchor.userSelectedAccountId || value == null ||
+              BigInt.from(value.minorUnits) + BigInt.from(amount.minorUnits) != BigInt.zero) return false;
+          final first = anchor.observation.provenance;
+          final second = entry.observation.provenance;
+          return first.sourceReferenceKind == null || first.sourceReferenceKind != second.sourceReferenceKind ||
+              first.sourceReference == null || second.sourceReference == null || first.sourceReference == second.sourceReference;
+        }).toList();
+      });
+      if (!mounted) return;
+      final selected = await _chooseManualTransfer(candidates);
+      if (!mounted || selected == null) return;
+      await LedgerRepository(database).confirmManualTransfer(
+        outgoing: amount.minorUnits < 0 ? anchor : selected,
+        incoming: amount.minorUnits < 0 ? selected : anchor,
+      );
+      if (mounted) Navigator.pop(context, const TransactionDetailsResult(message: 'Transfer linked.'));
+    } on _SavingsConfirmationExists {
+      if (mounted) setState(() => _error = 'Clear the savings confirmation before linking a transfer.');
+    } on StateError {
+      if (mounted) setState(() => _error = 'This transfer changed. Close and reopen its details.');
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not link transfer');
+      if (mounted) setState(() => _error = 'Could not link the transfer. Please try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<LedgerEntry?> _chooseManualTransfer(List<LedgerEntry> entries) {
+    LedgerEntry? selected;
+    return showDialog<LedgerEntry>(context: context, builder: (dialogContext) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: const Text('Choose transfer entry'),
+        content: entries.isEmpty ? const Text('No eligible transfer entry found.') : SizedBox(
+          width: double.maxFinite, height: MediaQuery.sizeOf(context).height * 0.45,
+          child: ListView.builder(itemCount: entries.length, itemBuilder: (context, index) {
+            final entry = entries[index];
+            final money = (entry.confirmedAmount ?? entry.observation.amount)!;
+            final day = entry.confirmedReportDate ??
+                (entry.observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+                    ? entry.observation.sourceDate!.toLocal() : entry.observation.sourceDate!);
+            return ListTile(
+              selected: selected == entry,
+              title: Text(entry.observation.merchantLabel ?? 'Unlabeled transaction'),
+              subtitle: Text('${_refundAccountName(entry.userSelectedAccountId)}\n'
+                  '${DateFormat.yMMMd().format(day)} · ${formatLedgerMinorUnits(BigInt.from(money.minorUnits), (currencyCode: money.currencyCode, currencyPrecision: money.currencyPrecision))}'),
+              trailing: selected == entry ? const Icon(Icons.check) : null,
+              onTap: () => update(() => selected = entry),
+            );
+          }),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          if (entries.isNotEmpty) FilledButton(onPressed: selected == null ? null : () => Navigator.pop(dialogContext, selected), child: const Text('Link transfer'))],
+      ),
+    ));
+  }
+
   Future<RefundTarget?> _chooseRefundTarget(
     List<RefundTarget> targets,
     MinorUnitMoney amount,
@@ -781,6 +988,18 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                   onPressed: _busy ? null : _changeRefundLink,
                   child: const Text('Link refund'),
                 ),
+              if (matched == null && !_loading && !_loadFailed &&
+                  entry.userSelectedTreatment == LedgerEntryTreatment.transfer)
+                OutlinedButton(onPressed: _busy ? null : _linkManualTransfer,
+                  child: const Text('Find transfer entry')),
+              if (matched == null && !_loading && !_loadFailed &&
+                  (entry.userSelectedTreatment == LedgerEntryTreatment.transfer || _savingsCounterpartyId != null)) ...[
+                if (_savingsCounterpartyId != null)
+                  Text('Confirmed other account: $_savingsCounterpartyName'),
+                OutlinedButton(onPressed: _busy ? null : _changeSavingsCounterparty,
+                  child: Text(_savingsCounterpartyId == null
+                      ? 'Confirm other savings account' : 'Clear savings confirmation')),
+              ],
               if (_error case final error?) Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
               const SizedBox(height: 12),
               if (matched == null) FilledButton(
