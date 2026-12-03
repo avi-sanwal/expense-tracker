@@ -89,9 +89,9 @@ final class LedgerSpendingReport {
       final day = ledgerReportingDay(entry, projectInstant);
       if (day == null) {
         undatedReviewEntries.add(entry);
+      } else if (day.isBefore(start) || !day.isBefore(end)) {
         continue;
       }
-      if (day.isBefore(start) || !day.isBefore(end)) continue;
 
       final pendingDuplicate = duplicateDecision == null &&
           (entry.possibleDuplicate || duplicateDecisions.containsKey(entry.id));
@@ -113,17 +113,18 @@ final class LedgerSpendingReport {
             basis.minorUnits != amount.minorUnits ||
             basis.currencyCode != amount.currencyCode ||
             basis.currencyPrecision != amount.currencyPrecision) {
-          reviewEntries.add(entry);
+          if (day != null) reviewEntries.add(entry);
           continue;
         }
         if (!requiresTransferMatch && treatment != LedgerEntryTreatment.expense) {
-          if (requiresReview) reviewEntries.add(entry);
+          if (day != null && requiresReview) reviewEntries.add(entry);
           continue;
         }
         final remainder = split.unresolvedAmountMinorUnits;
         if (remainder != BigInt.zero) {
           unresolvedPaymentMinorUnitsByEntryId[entry.id] = remainder;
         }
+        if (day == null) continue;
         if (requiresReview || remainder != BigInt.zero) reviewEntries.add(entry);
         final currency = (
           currencyCode: amount.currencyCode,
@@ -134,12 +135,15 @@ final class LedgerSpendingReport {
           (groupedExpenses[currency] ??= []).add((
             entry: entry,
             minorUnits: -BigInt.from(component.amount.minorUnits),
-            categoryId: null,
+            categoryId: treatment == LedgerEntryTreatment.expense
+                ? entry.userSelectedCategoryId
+                : null,
             componentKind: component.kind,
           ));
         }
         continue;
       }
+      if (day == null) continue;
       if (requiresReview) reviewEntries.add(entry);
       if (pendingDuplicate || linkedTransfer || amount == null ||
           treatment != LedgerEntryTreatment.expense || invalidExpenseDirection) {

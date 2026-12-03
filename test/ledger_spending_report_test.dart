@@ -152,6 +152,8 @@ void main() {
     ]!;
     expect(rupees.totalMinorUnits, BigInt.from(10));
     expect(rupees.expenses.single.entry.id, expense.id);
+    expect(rupees.expenses.single.categoryId, parentCategory);
+    expect(rupees.categoryTotals, {parentCategory: BigInt.from(10)});
     expect(report.reviewEntries.map((entry) => entry.id), ['outgoing', 'pending']);
     expect(report.unresolvedPaymentMinorUnitsByEntryId, {
       'outgoing': BigInt.from(-101),
@@ -181,6 +183,25 @@ void main() {
     expect(total.expenses.single.componentKind, isNull);
     expect(report.reviewEntries, isEmpty);
     expect(report.unresolvedPaymentMinorUnitsByEntryId, isEmpty);
+  });
+
+  test('keeps the exact remainder of an undated payment out of period totals', () {
+    final payment = _entry('undated-payment', units: -100, precisionOfDate: null);
+    final report = LedgerSpendingReport.forPeriod(
+      [payment],
+      startDate: start,
+      endDateExclusive: end,
+      paymentSplitsByEntryId: {
+        payment.id: _split(payment, {LedgerPaymentComponentKind.fee: -17}),
+      },
+    );
+
+    expect(report.expensesByCurrency, isEmpty);
+    expect(report.reviewEntries, isEmpty);
+    expect(report.undatedReviewEntries, [payment]);
+    expect(report.unresolvedPaymentMinorUnitsByEntryId, {
+      payment.id: BigInt.from(-83),
+    });
   });
 
   test('uses civil dates and projected instants, never capture time', () {
