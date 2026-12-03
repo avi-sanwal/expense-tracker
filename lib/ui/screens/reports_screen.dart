@@ -45,6 +45,8 @@ class ReportsScreen extends StatefulWidget {
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
 
+enum _AdvicePhase { idle, preparing, preview, sending }
+
 class _ReportsScreenState extends State<ReportsScreen> {
   static const _inrPaise = (currencyCode: 'INR', currencyPrecision: 2);
   static const List<Color> _palette = [
@@ -64,7 +66,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   bool _hasSelectedCategory = false;
   LedgerReportCurrency? _selectedCurrency;
   String? _aiAdvice;
-  bool _loadingAi = false;
+  _AdvicePhase _advicePhase = _AdvicePhase.idle;
   int _adviceSnapshotVersion = 0;
   AiProvider _provider = AiProvider.gemini;
   String? _offlineAdvice;
@@ -221,7 +223,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final report = _reportForMonth(month);
     final provider = _provider;
     final snapshotVersion = _adviceSnapshotVersion;
-    setState(() => _loadingAi = true);
+    setState(() => _advicePhase = _AdvicePhase.preparing);
     try {
       final prepared = await AiAdvisorService.prepareSpendingSuggestions(
         provider: provider,
@@ -235,6 +237,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
         return;
       }
+      setState(() => _advicePhase = _AdvicePhase.preview);
       final send = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -254,6 +257,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
         return;
       }
+      setState(() => _advicePhase = _AdvicePhase.sending);
       final advice = await AiAdvisorService.sendPreparedSpendingSuggestions(prepared: prepared);
       if (mounted && snapshotVersion == _adviceSnapshotVersion) {
         setState(() => _aiAdvice = advice);
@@ -263,7 +267,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     } on PlatformException {
       if (mounted) setState(() => _aiAdvice = 'Could not access the provider key. Try again.');
     } finally {
-      if (mounted) setState(() => _loadingAi = false);
+      if (mounted) setState(() => _advicePhase = _AdvicePhase.idle);
     }
   }
 
@@ -789,13 +793,18 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed: _loadingAi ||
+                onPressed: _advicePhase != _AdvicePhase.idle ||
                         _loadingCategories ||
                         _categoryLoadError != null
                     ? null
                     : _askAiAdvisor,
                 icon: const Icon(Icons.auto_awesome),
-                label: Text(_loadingAi ? 'Analyzing...' : 'Get AI Suggestions'),
+                label: Text(switch (_advicePhase) {
+                  _AdvicePhase.idle => 'Get AI Suggestions',
+                  _AdvicePhase.preparing => 'Preparing preview...',
+                  _AdvicePhase.preview => 'Review preview',
+                  _AdvicePhase.sending => 'Analyzing...',
+                }),
               ),
               if (_aiAdvice != null) ...[
                 const SizedBox(height: 12),
