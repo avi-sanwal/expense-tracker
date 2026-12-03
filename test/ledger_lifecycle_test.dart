@@ -130,6 +130,20 @@ void main() {
     expect(updateSql, contains('confirmed_amount_minor_units = ?'));
     expect(updateSql, contains('confirmed_report_date = ?'));
     expect(arguments, containsAll([-2451, 'INR', 2, '2026-01-15']));
+    final whereStart = updateSql.indexOf(' WHERE ');
+    expect(whereStart, greaterThan(0));
+    final where = updateSql.substring(whereStart);
+    expect(where, contains('ledger_payment_components'));
+    expect(where, contains(
+      'minor_units IS COALESCE(confirmed_amount_minor_units, minor_units)',
+    ));
+    final bindMarker = RegExp(r'\?');
+    final setBindings = bindMarker.allMatches(
+      updateSql.substring(0, whereStart),
+    ).length;
+    final whereArguments = arguments.skip(setBindings);
+    expect(whereArguments, hasLength(bindMarker.allMatches(where).length));
+    expect(whereArguments, isNot(contains(null)));
     await repository.updateSelections(id: 'entry', expected: after, updated: before);
     expect(updateSql, contains('selected_account_id = ?'));
     expect(updateSql, contains('selected_treatment = ?'));

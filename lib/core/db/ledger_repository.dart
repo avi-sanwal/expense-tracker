@@ -271,13 +271,16 @@ class LedgerRepository {
     final changesTransferEvidence = expected.accountId != updated.accountId ||
         expected.treatment != updated.treatment;
     final changesAccount = expected.accountId != updated.accountId;
-    const unchangedPaymentAmount = '''
+    final updatedAmount = updatedCorrections?.amount;
+    final changesConfirmedAmount =
+        _moneyValue(expectedCorrections?.amount) != _moneyValue(updatedAmount);
+    final unchangedPaymentAmount = '''
       AND (NOT EXISTS (
         SELECT 1 FROM ledger_payment_components WHERE entry_id = ledger_entries.id
       ) OR (
-        COALESCE(?, minor_units) IS COALESCE(confirmed_amount_minor_units, minor_units)
-        AND COALESCE(?, currency_code) IS COALESCE(confirmed_currency_code, currency_code)
-        AND COALESCE(?, currency_precision) IS COALESCE(confirmed_currency_precision, currency_precision)
+        ${updatedAmount == null ? 'minor_units' : '?'} IS COALESCE(confirmed_amount_minor_units, minor_units)
+        AND ${updatedAmount == null ? 'currency_code' : '?'} IS COALESCE(confirmed_currency_code, currency_code)
+        AND ${updatedAmount == null ? 'currency_precision' : '?'} IS COALESCE(confirmed_currency_precision, currency_precision)
       ))''';
     final changed = await _db.update('ledger_entries', {
       'selected_account_id': updated.accountId,
@@ -290,7 +293,7 @@ class LedgerRepository {
         'AND selected_treatment ${expected.treatment == null ? 'IS NULL' : '= ?'} '
         'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
         'AND needs_review = ? AND possible_duplicate = ?$correctionWhere'
-        '${updatedCorrections != null ? unchangedPaymentAmount : ''}'
+        '${changesConfirmedAmount ? unchangedPaymentAmount : ''}'
         '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
         '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
         whereArgs: [id, if (expected.accountId != null) expected.accountId,
@@ -299,10 +302,10 @@ class LedgerRepository {
           expected.needsReview ? 1 : 0,
           expected.possibleDuplicate ? 1 : 0,
           ...expectedValues.values.where((value) => value != null),
-          if (updatedCorrections != null) ...[
-            updatedCorrections.amount?.minorUnits,
-            updatedCorrections.amount?.currencyCode,
-            updatedCorrections.amount?.currencyPrecision,
+          if (changesConfirmedAmount && updatedAmount != null) ...[
+            updatedAmount.minorUnits,
+            updatedAmount.currencyCode,
+            updatedAmount.currencyPrecision,
           ],
           if (changesTransferEvidence) ...[id, id],
           if (changesAccount) ...[id, id]]);
@@ -679,8 +682,9 @@ List<LedgerPaymentComponent> _paymentComponents(
     ),
 ];
 
-(int, String, int) _moneyValue(MinorUnitMoney amount) =>
-    (amount.minorUnits, amount.currencyCode, amount.currencyPrecision);
+(int, String, int)? _moneyValue(MinorUnitMoney? amount) => amount == null
+    ? null
+    : (amount.minorUnits, amount.currencyCode, amount.currencyPrecision);
 
 void _validateMetadata(String? value) {
   if (value != null && containsExternalNumber(value)) {
