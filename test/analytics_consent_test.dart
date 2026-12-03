@@ -74,6 +74,7 @@ void main() {
             preferences.addAll({
               'id': values[0],
               'setup_completed': values[1],
+              'setup_step': 'welcome',
               'telemetry_endpoint': null,
             });
             return 1;

@@ -49,6 +49,7 @@ void main() {
             'app_preferences' => <String, Object?>{
                 'id': values[0],
                 'setup_completed': values[1],
+                'setup_step': 'welcome',
               },
             'targets' => <String, Object?>{
                 'id': values[0],
