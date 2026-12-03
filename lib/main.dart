@@ -11,6 +11,7 @@ import 'models/account_identity.dart';
 import 'models/app_preferences.dart';
 import 'models/inr_paise_parser.dart';
 import 'models/ledger_entry.dart';
+import 'models/ledger_payment_split.dart';
 import 'modules/ai_advisor/offline_model_service.dart';
 import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
@@ -155,6 +156,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   List<LedgerEntry> _items = [];
   List<DuplicateReview> _duplicateReviews = [];
   List<TransferLink> _transferLinks = [];
+  Map<String, LedgerPaymentSplit> _paymentSplitsByEntryId = {};
   List<Account> _accounts = [];
   bool _hasSnapshot = false;
   bool _loadFailed = false;
@@ -217,6 +219,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           entries: await repository.entries(),
           duplicateReviews: await repository.duplicateCandidates(),
           transferLinks: await repository.transferLinks(),
+          paymentSplitsByEntryId: await repository.paymentSplitsByEntryId(),
           accounts: await repository.accounts(),
         );
       });
@@ -226,6 +229,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _items = snapshot.entries;
         _duplicateReviews = snapshot.duplicateReviews;
         _transferLinks = snapshot.transferLinks;
+        _paymentSplitsByEntryId = snapshot.paymentSplitsByEntryId;
         _accounts = snapshot.accounts;
         _monthlyLimit = targets['monthly']!;
         _yearlyLimit = targets['yearly']!;
@@ -234,6 +238,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       });
     } on DatabaseException {
       if (!mounted || generation != _loadGeneration) return;
+      setState(() => _loadFailed = true);
+    } on StateError {
+      if (!mounted || generation != _loadGeneration) return;
+      AppLogger.error('AppShell', 'Could not load ledger data');
+      setState(() => _loadFailed = true);
+    } on ArgumentError {
+      if (!mounted || generation != _loadGeneration) return;
+      AppLogger.error('AppShell', 'Could not load ledger data');
       setState(() => _loadFailed = true);
     }
   }
@@ -254,6 +266,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         endDateExclusive: end,
         duplicateReviews: _duplicateReviews,
         transferLinks: _transferLinks,
+        paymentSplitsByEntryId: _paymentSplitsByEntryId,
       );
 
   Future<void> _openQuickLogSheet() async {
@@ -605,6 +618,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               reviewIds.contains(entry.id),
               transfersByEntryId[entry.id],
               entriesById,
+              activity.unresolvedPaymentMinorUnitsByEntryId[entry.id],
             ),
       ],
     );
@@ -616,8 +630,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     bool needsReview,
     TransferLink? transferLink,
     Map<String, LedgerEntry> entriesById,
+    BigInt? unresolvedPayment,
   ) {
     final observation = entry.observation;
+    final amount = entry.confirmedAmount ?? observation.amount;
     final date = ledgerReportingDay(entry);
     final decision = review?.decision;
     final pending = decision == null &&
@@ -650,6 +666,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (pending) 'Possible duplicate (excluded from totals)',
             if (decision == DuplicateReviewDecision.duplicate) 'Duplicate (excluded from totals)',
             if (needsReview && !pending) 'Needs review',
+            if (unresolvedPayment != null && amount != null)
+              'Unresolved payment: ${formatLedgerMinorUnits(unresolvedPayment, (currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision))}',
           ].join(' · ')),
           onTap: () => _openTransaction(entry, matchedTransfer),
           trailing: Row(
@@ -693,6 +711,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         entries: _items,
         duplicateReviews: _duplicateReviews,
         transferLinks: _transferLinks,
+        paymentSplitsByEntryId: _paymentSplitsByEntryId,
         monthlyLimit: _monthlyLimit,
         onRefresh: _reload,
       ),

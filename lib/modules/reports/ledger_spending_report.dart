@@ -1,10 +1,16 @@
 import '../../core/db/ledger_repository.dart'
     show DuplicateReview, DuplicateReviewDecision, TransferLink;
 import '../../models/ledger_entry.dart';
+import '../../models/ledger_payment_split.dart';
 
 typedef LedgerReportCurrency = ({String currencyCode, int currencyPrecision});
 
-typedef LedgerReportedExpense = ({LedgerEntry entry, BigInt minorUnits});
+typedef LedgerReportedExpense = ({
+  LedgerEntry entry,
+  BigInt minorUnits,
+  String? categoryId,
+  LedgerPaymentComponentKind? componentKind,
+});
 
 final class LedgerExpenseTotals {
   LedgerExpenseTotals._(List<LedgerReportedExpense> entries)
@@ -27,7 +33,7 @@ final class LedgerExpenseTotals {
     final totals = <String?, BigInt>{};
     for (final expense in expenses) {
       totals.update(
-        expense.entry.userSelectedCategoryId,
+        expense.categoryId,
         (total) => total + expense.minorUnits,
         ifAbsent: () => expense.minorUnits,
       );
@@ -43,6 +49,7 @@ final class LedgerSpendingReport {
     required this.expensesByCurrency,
     required this.reviewEntries,
     required this.undatedReviewEntries,
+    required this.unresolvedPaymentMinorUnitsByEntryId,
   });
 
   /// Period boundaries use calendar fields. [projectInstant] converts verified
@@ -53,6 +60,7 @@ final class LedgerSpendingReport {
     required DateTime endDateExclusive,
     Iterable<DuplicateReview> duplicateReviews = const [],
     Iterable<TransferLink> transferLinks = const [],
+    Map<String, LedgerPaymentSplit> paymentSplitsByEntryId = const {},
     DateTime Function(DateTime instant)? projectInstant,
   }) {
     final start = _civilDate(startDate);
@@ -69,6 +77,7 @@ final class LedgerSpendingReport {
     final groupedExpenses = <LedgerReportCurrency, List<LedgerReportedExpense>>{};
     final reviewEntries = <LedgerEntry>[];
     final undatedReviewEntries = <LedgerEntry>[];
+    final unresolvedPaymentMinorUnitsByEntryId = <String, BigInt>{};
     for (final entry in entries) {
       final treatment = entry.userSelectedTreatment;
       final duplicateDecision = duplicateDecisions[entry.id];
@@ -95,10 +104,43 @@ final class LedgerSpendingReport {
       final invalidExpenseDirection =
           treatment == LedgerEntryTreatment.expense &&
           amount != null && amount.minorUnits >= 0;
-      if (needsOtherReview || pendingDuplicate || requiresTreatmentReview ||
-          amount == null || invalidExpenseDirection) {
-        reviewEntries.add(entry);
+      final requiresReview = needsOtherReview || pendingDuplicate ||
+          requiresTreatmentReview || amount == null || invalidExpenseDirection;
+      final split = paymentSplitsByEntryId[entry.id];
+      if (split != null && !pendingDuplicate) {
+        final basis = split.observedAmount;
+        if (amount == null ||
+            basis.minorUnits != amount.minorUnits ||
+            basis.currencyCode != amount.currencyCode ||
+            basis.currencyPrecision != amount.currencyPrecision) {
+          reviewEntries.add(entry);
+          continue;
+        }
+        if (!requiresTransferMatch && treatment != LedgerEntryTreatment.expense) {
+          if (requiresReview) reviewEntries.add(entry);
+          continue;
+        }
+        final remainder = split.unresolvedAmountMinorUnits;
+        if (remainder != BigInt.zero) {
+          unresolvedPaymentMinorUnitsByEntryId[entry.id] = remainder;
+        }
+        if (requiresReview || remainder != BigInt.zero) reviewEntries.add(entry);
+        final currency = (
+          currencyCode: amount.currencyCode,
+          currencyPrecision: amount.currencyPrecision,
+        );
+        for (final component in split.components) {
+          if (!component.isExpense) continue;
+          (groupedExpenses[currency] ??= []).add((
+            entry: entry,
+            minorUnits: -BigInt.from(component.amount.minorUnits),
+            categoryId: null,
+            componentKind: component.kind,
+          ));
+        }
+        continue;
       }
+      if (requiresReview) reviewEntries.add(entry);
       if (pendingDuplicate || linkedTransfer || amount == null ||
           treatment != LedgerEntryTreatment.expense || invalidExpenseDirection) {
         continue;
@@ -110,6 +152,8 @@ final class LedgerSpendingReport {
       (groupedExpenses[currency] ??= []).add((
         entry: entry,
         minorUnits: -BigInt.from(amount.minorUnits),
+        categoryId: entry.userSelectedCategoryId,
+        componentKind: null,
       ));
     }
 
@@ -122,6 +166,9 @@ final class LedgerSpendingReport {
       }),
       reviewEntries: List.unmodifiable(reviewEntries),
       undatedReviewEntries: List.unmodifiable(undatedReviewEntries),
+      unresolvedPaymentMinorUnitsByEntryId: Map.unmodifiable(
+        unresolvedPaymentMinorUnitsByEntryId,
+      ),
     );
   }
 
@@ -130,6 +177,7 @@ final class LedgerSpendingReport {
   final Map<LedgerReportCurrency, LedgerExpenseTotals> expensesByCurrency;
   final List<LedgerEntry> reviewEntries;
   final List<LedgerEntry> undatedReviewEntries;
+  final Map<String, BigInt> unresolvedPaymentMinorUnitsByEntryId;
 }
 
 DateTime? ledgerReportingDay(
