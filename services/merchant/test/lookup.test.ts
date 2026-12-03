@@ -25,6 +25,9 @@ it('reads the current committed revision and never writes', async () => {
   expect(miss.headers.get('cache-control')).toBe('no-store');
   const unknown = await lookup('b'.repeat(64));
   expect(unknown.status).toBe(404);
+  const utf8 = await SELF.fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: 'b'.repeat(64) });
+  expect(utf8.status).toBe(404);
+  expect(await utf8.text()).toBe(await unknown.clone().text());
   expect(await unknown.text()).toBe(await miss.clone().text());
   expect(await counts()).toEqual(before);
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')

@@ -10,8 +10,9 @@ export default {
     if (!url.pathname.startsWith('/v1/merchants/')) {
       return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
+    const contentType = request.headers.get('content-type')?.trim().toLowerCase() ?? '';
     if (request.method !== 'POST' || url.pathname !== '/v1/merchants/lookup' || url.search ||
-        request.headers.get('content-type')?.trim().toLowerCase() !== 'text/plain' || request.body === null) {
+        !/^text\/plain(?:\s*;\s*charset\s*=\s*utf-8)?$/.test(contentType) || request.body === null) {
       return response('{"error":"invalid request"}', 400);
     }
     const reader = request.body.getReader();
@@ -21,13 +22,15 @@ export default {
         const chunk = await reader.read();
         if (chunk.done) break;
         if (digest.length + chunk.value.length > 64) {
-          await reader.cancel();
+          void reader.cancel().catch(() => {});
           return response('{"error":"invalid request"}', 400);
         }
         for (const byte of chunk.value) digest += String.fromCharCode(byte);
       }
     } catch {
       return response('{"error":"invalid request"}', 400);
+    } finally {
+      reader.releaseLock();
     }
     if (!/^[0-9a-f]{64}$/.test(digest)) return response('{"error":"invalid request"}', 400);
     try {
