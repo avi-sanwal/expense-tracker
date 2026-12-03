@@ -1010,6 +1010,69 @@ class LedgerRepository {
     expectedRefundAmount: expectedRefundAmount,
   ));
 
+  /// Confirms a reviewed pair after checking both observations again in the write transaction.
+  Future<void> confirmManualTransfer({
+    required LedgerEntry outgoing,
+    required LedgerEntry incoming,
+  }) => _atomic((db) async {
+    if (outgoing.id == incoming.id) throw StateError('Transfer entries must be distinct.');
+    final debit = await _paymentEntryRow(db, outgoing.id);
+    final credit = await _paymentEntryRow(db, incoming.id);
+    for (final pair in [(debit, outgoing), (credit, incoming)]) {
+      final row = pair.$1;
+      final expected = pair.$2;
+      final amount = expected.confirmedAmount ?? expected.observation.amount;
+      final expectedDay = expected.confirmedReportDate ??
+          (expected.observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+              ? expected.observation.sourceDate?.toLocal() : expected.observation.sourceDate);
+      if (amount == null || expectedDay == null ||
+          row['selected_account_id'] != expected.userSelectedAccountId ||
+          row['selected_treatment'] != LedgerEntryTreatment.transfer.name ||
+          expected.userSelectedTreatment != LedgerEntryTreatment.transfer ||
+          row['needs_review'] != 0 || expected.needsReview ||
+          row['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0) ||
+          _moneyValue(_paymentAmountFromRow(row)) != _moneyValue(amount) ||
+          _reportDateFromRow(row) != _calendarDate(expectedDay) ||
+          row['source_reference_kind'] != expected.observation.provenance.sourceReferenceKind?.name ||
+          row['source_reference'] != expected.observation.provenance.sourceReference) {
+        throw StateError('Transfer entry has changed or needs review.');
+      }
+      final id = expected.id;
+      final reviews = await db.query('ledger_duplicate_reviews', where: 'candidate_entry_id = ?', whereArgs: [id]);
+      if (!_allowsRefundDuplicateStatus(hasReview: reviews.isNotEmpty,
+          keptBoth: reviews.isNotEmpty && reviews.single['decision'] == DuplicateReviewDecision.keepBoth.name,
+          possibleDuplicate: row['possible_duplicate'] == 1)) {
+        throw StateError('Transfer entry needs duplicate review.');
+      }
+      if ((await db.query('ledger_transfers', where: 'outgoing_entry_id = ? OR incoming_entry_id = ?', whereArgs: [id, id])).isNotEmpty) {
+        throw StateError('Transfer entry is already linked.');
+      }
+    }
+    final from = debit['selected_account_id'] as String?;
+    final to = credit['selected_account_id'] as String?;
+    final debitAmount = _paymentAmountFromRow(debit);
+    final creditAmount = _paymentAmountFromRow(credit);
+    if (from == null || to == null || from == to ||
+        debitAmount.minorUnits >= 0 || creditAmount.minorUnits <= 0 ||
+        !_sameRefundCurrency(debitAmount, creditAmount) ||
+        BigInt.from(debitAmount.minorUnits) + BigInt.from(creditAmount.minorUnits) != BigInt.zero) {
+      throw StateError('Transfer entries are incompatible.');
+    }
+    for (final accountId in [from, to]) {
+      final accounts = await db.query('ledger_accounts', where: 'id = ?', whereArgs: [accountId]);
+      if (accounts.length != 1 || accounts.single['currency'] != debitAmount.currencyCode) {
+        throw StateError('Transfer accounts are incompatible.');
+      }
+    }
+    if (debit['source_reference_kind'] != null &&
+        debit['source_reference_kind'] == credit['source_reference_kind'] &&
+        debit['source_reference'] != null && credit['source_reference'] != null &&
+        debit['source_reference'] != credit['source_reference']) {
+      throw StateError('Transfer references conflict.');
+    }
+    await _addTransferLink(db, (outgoingEntryId: outgoing.id, incomingEntryId: incoming.id));
+  });
+
   Future<List<RefundLink>> refundLinks() async {
     final rows = await _db.query('ledger_refund_links');
     return List.unmodifiable(rows.map(_refundLink));
