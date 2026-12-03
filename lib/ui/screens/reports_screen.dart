@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/db/ledger_repository.dart'
@@ -64,6 +65,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   LedgerReportCurrency? _selectedCurrency;
   String? _aiAdvice;
   bool _loadingAi = false;
+  int _adviceSnapshotVersion = 0;
   AiProvider _provider = AiProvider.gemini;
   String? _offlineAdvice;
   String? _offlineError;
@@ -79,6 +81,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void initState() {
     super.initState();
     unawaited(_loadCategoryCatalog());
+  }
+
+  @override
+  void didUpdateWidget(covariant ReportsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entries != widget.entries ||
+        oldWidget.duplicateReviews != widget.duplicateReviews ||
+        oldWidget.transferLinks != widget.transferLinks ||
+        oldWidget.refundLinks != widget.refundLinks ||
+        oldWidget.paymentSplitsByEntryId != widget.paymentSplitsByEntryId ||
+        oldWidget.monthlyLimit != widget.monthlyLimit) {
+      _adviceSnapshotVersion++;
+    }
   }
 
   Future<void> _loadCategoryCatalog() async {
@@ -202,22 +217,54 @@ class _ReportsScreenState extends State<ReportsScreen> {
   };
 
   Future<void> _askAiAdvisor() async {
-    final report = _reportForMonth(_currentMonth);
+    final month = _currentMonth;
+    final report = _reportForMonth(month);
+    final provider = _provider;
+    final snapshotVersion = _adviceSnapshotVersion;
     setState(() => _loadingAi = true);
-    final advice = await AiAdvisorService.getSpendingSuggestions(
-      provider: _provider,
-      monthlyExpensesByCurrency: _expensesByCurrency(report),
-      categoryTotalsByCurrency: _categoriesByCurrency(report),
-      monthlyTargetPaise: _monthlyTargetPaise == null
-          ? null
-          : BigInt.from(_monthlyTargetPaise!),
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _aiAdvice = advice;
-      _loadingAi = false;
-    });
+    try {
+      final prepared = await AiAdvisorService.prepareSpendingSuggestions(
+        provider: provider,
+        monthlyExpensesByCurrency: _expensesByCurrency(report),
+        categoryTotalsByCurrency: _categoriesByCurrency(report),
+        monthlyTargetPaise: _monthlyTargetPaise == null
+            ? null : BigInt.from(_monthlyTargetPaise!),
+      );
+      if (!mounted) return;
+      if (snapshotVersion != _adviceSnapshotVersion) {
+        setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
+        return;
+      }
+      final send = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Send ${DateFormat.yMMMM().format(month)} to ${prepared.provider == AiProvider.gemini ? 'Gemini' : 'OpenAI'}?'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(child: SelectableText(prepared.prompt)),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Send')),
+          ],
+        ),
+      );
+      if (send != true || !mounted) return;
+      if (snapshotVersion != _adviceSnapshotVersion) {
+        setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
+        return;
+      }
+      final advice = await AiAdvisorService.sendPreparedSpendingSuggestions(prepared: prepared);
+      if (mounted && snapshotVersion == _adviceSnapshotVersion) {
+        setState(() => _aiAdvice = advice);
+      }
+    } on FormatException {
+      if (mounted) setState(() => _aiAdvice = 'Could not prepare spending advice. Try again.');
+    } on PlatformException {
+      if (mounted) setState(() => _aiAdvice = 'Could not access the provider key. Try again.');
+    } finally {
+      if (mounted) setState(() => _loadingAi = false);
+    }
   }
 
   String _offlinePrompt(LedgerSpendingReport report, String period) {
@@ -737,7 +784,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                 ],
               ),
               const Text(
-                'Sends this month’s confirmed expense totals by currency and '
+                'Shows a preview of this month’s confirmed expense totals by currency and '
                 'public category, plus the INR expense target, to the selected provider.',
               ),
               const SizedBox(height: 12),
