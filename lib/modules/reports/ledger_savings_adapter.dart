@@ -39,34 +39,56 @@ List<LedgerSavingsMovement> ledgerSavingsMovements(
 Set<String> _possibleReciprocals(List<LedgerSavingsMovement> movements,
     DateTime Function(DateTime instant)? projectInstant) {
   final groups = <(String, String, String, int, BigInt, String),
-      ({List<String> debits, List<String> credits})>{};
+      ({List<({String id, String? reference})> debits,
+        List<({String id, String? reference})> credits})>{};
   for (final movement in movements) {
     final entry = movement.anchor;
     final amount = entry.confirmedAmount ?? entry.observation.amount;
+    final principal = movement.principal;
     final from = movement.fromAccount;
     final to = movement.toAccount;
-    if (amount == null || amount.minorUnits == 0 || from == null || to == null || from.id == to.id) continue;
+    if (amount == null || amount.minorUnits == 0 || principal == null ||
+        from == null || to == null || from.id == to.id) continue;
     final day = ledgerReportingDay(entry, projectInstant);
     final provenance = entry.observation.provenance;
     final reference = provenance.sourceReference;
+    final trustedReference = provenance.source == LedgerEntrySource.statement &&
+        provenance.sourceReferenceKind == LedgerReferenceKind.impsRrn &&
+        reference != null && RegExp(r'^[0-9]{12}$').hasMatch(reference)
+        ? reference : null;
     final keys = <String>[
       if (day != null) 'day:${day.year}-${day.month}-${day.day}',
-      if (provenance.source == LedgerEntrySource.statement &&
-          provenance.sourceReferenceKind == LedgerReferenceKind.impsRrn &&
-          reference != null && RegExp(r'^[0-9]{12}$').hasMatch(reference)) 'imps:$reference',
+      if (trustedReference != null) 'imps:$trustedReference',
     ];
     for (final evidence in keys) {
       final key = (from.id, to.id, amount.currencyCode, amount.currencyPrecision,
-          BigInt.from(amount.minorUnits).abs(), evidence);
-      final group = groups.putIfAbsent(key, () => (debits: <String>[], credits: <String>[]));
-      (amount.minorUnits < 0 ? group.debits : group.credits).add(entry.id);
+          BigInt.from(principal.minorUnits), evidence);
+      final group = groups.putIfAbsent(key, () => (
+        debits: <({String id, String? reference})>[],
+        credits: <({String id, String? reference})>[],
+      ));
+      (amount.minorUnits < 0 ? group.debits : group.credits)
+          .add((id: entry.id, reference: trustedReference));
     }
   }
-  return {
-    for (final group in groups.values)
-      if (group.debits.isNotEmpty && group.credits.isNotEmpty)
-        ...[...group.debits, ...group.credits],
-  };
+  final matches = <String>{};
+  for (final group in groups.values) {
+    final debitRefs = group.debits.map((item) => item.reference).toSet();
+    final creditRefs = group.credits.map((item) => item.reference).toSet();
+    for (final item in group.debits) {
+      if (creditRefs.isNotEmpty &&
+          (item.reference == null || creditRefs.contains(null) || creditRefs.contains(item.reference))) {
+        matches.add(item.id);
+      }
+    }
+    for (final item in group.credits) {
+      if (debitRefs.isNotEmpty &&
+          (item.reference == null || debitRefs.contains(null) || debitRefs.contains(item.reference))) {
+        matches.add(item.id);
+      }
+    }
+  }
+  return matches;
 }
 
 LedgerSavingsMovement _oneSidedMovement(

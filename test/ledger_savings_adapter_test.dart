@@ -181,6 +181,25 @@ void main() {
     expect(movements.map((movement) => movement.anchor.id), ['debit-one', 'debit-two', 'credit']);
   });
 
+  test('holds a fee-bearing debit and reciprocal credit by evidenced principal', () {
+    final movements = ledgerSavingsMovements([
+      _entry('debit', 'bank', -1100, treatment: LedgerEntryTreatment.transfer),
+      _entry('credit', 'investment', 1000, treatment: LedgerEntryTreatment.transfer),
+    ], accounts: accounts, transferLinks: const [], confirmedCounterparties: {
+      'debit': 'investment', 'credit': 'bank',
+    }, paymentSplitsByEntryId: {
+      'debit': _split(-1100, {
+        LedgerPaymentComponentKind.principal: -1000,
+        LedgerPaymentComponentKind.fee: -100,
+      }),
+    });
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency, isEmpty);
+    expect(report.reviewMovements, hasLength(2));
+    expect(report.reviewMovements.every((review) =>
+        review.reason == LedgerSavingsReviewReason.possibleReciprocal), isTrue);
+  });
+
   test('same-side observations remain separate and count normally', () {
     final movements = ledgerSavingsMovements([
       _entry('first', 'bank', -100, treatment: LedgerEntryTreatment.transfer),
@@ -206,6 +225,30 @@ void main() {
     expect(report.netMinorUnitsByCurrency, isEmpty);
     expect(report.reviewMovements, hasLength(2));
     expect(report.reviewMovements.every((review) => review.reason == LedgerSavingsReviewReason.possibleReciprocal), isTrue);
+  });
+
+  test('different trusted IMPS references distinguish same-day movements', () {
+    LedgerEntry referenced(String id, String account, int units, String? reference) => LedgerEntry(
+      id: id, userSelectedAccountId: account, userSelectedTreatment: LedgerEntryTreatment.transfer,
+      observation: LedgerEntryObservation(amount: _money(units), sourceDate: DateTime.utc(2026, 2, 10),
+        sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+        provenance: LedgerEntryProvenance(source: LedgerEntrySource.statement,
+          sourceReference: reference, sourceReferenceKind: reference == null ? null : LedgerReferenceKind.impsRrn)));
+    final distinct = ledgerSavingsMovements([
+      referenced('debit', 'bank', -100, '123456789012'),
+      referenced('credit', 'investment', 100, '987654321098'),
+    ], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'debit': 'investment', 'credit': 'bank'});
+    expect(distinct.every((movement) => !movement.possibleReciprocal), isTrue);
+    final distinctReport = LedgerSavingsReport.forPeriod(distinct, startDate: start, endDateExclusive: end);
+    expect(distinctReport.netMinorUnitsByCurrency.values.single, BigInt.from(200));
+    expect(distinctReport.reviewMovements, isEmpty);
+    final missing = ledgerSavingsMovements([
+      referenced('debit', 'bank', -100, '123456789012'),
+      referenced('credit', 'investment', 100, null),
+    ], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'debit': 'investment', 'credit': 'bank'});
+    expect(missing.every((movement) => movement.possibleReciprocal), isTrue);
   });
 
   test('different days without a shared trusted reference do not imply a match', () {
