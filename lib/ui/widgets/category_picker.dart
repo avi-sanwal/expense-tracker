@@ -101,7 +101,7 @@ class _CategoryPickerState extends State<CategoryPicker> {
           ),
         ] else ...[
           if (matchingBuiltIns.isEmpty && matchingPrivate.isEmpty) ...[
-            const Semantics(liveRegion: true, child: ListTile(title: Text('No categories found.'))),
+            Semantics(liveRegion: true, child: const ListTile(title: Text('No categories found.'))),
             TextButton(
               onPressed: () => setState(() { _search.clear(); _query = ''; }),
               child: const Text('Clear search'),
