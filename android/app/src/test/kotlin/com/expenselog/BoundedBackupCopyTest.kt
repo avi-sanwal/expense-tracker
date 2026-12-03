@@ -68,6 +68,27 @@ class BoundedBackupCopyTest {
         }
     }
 
+    @Test fun failedLiveReleaseRetainsOwnershipAndFailedDisposeAbandonsIt() {
+        val root = Files.createTempDirectory("backup-owned-test").toFile()
+        try {
+            val file = root.resolve("restore-sample.tmp").apply { writeText("sample") }
+            val active = mutableSetOf(file.absolutePath)
+            val owned = mutableSetOf(file.absolutePath)
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, false) { false })
+            assertTrue(file.absolutePath in active && file.absolutePath in owned)
+            assertTrue(releaseOwnedBackupTemp(root, file, active, owned, false))
+            assertTrue(active.isEmpty() && owned.isEmpty())
+            file.writeText("sample")
+            active.add(file.absolutePath)
+            owned.add(file.absolutePath)
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, true) { false })
+            assertTrue(file.exists())
+            assertTrue(active.isEmpty() && owned.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun closingAControllableBlockedInputLetsCopySettle() {
         val entered = CountDownLatch(1)
         val released = CountDownLatch(1)

@@ -42,6 +42,7 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
     private var copying = false
     @Volatile private var disposed = false
     private var cleanupFailed = false
+    private var startupCleanupFailed = false
     private var cleanupPending = true
     private var generation = 0L
     private var cancellation = CancellationDispatch()
@@ -60,7 +61,7 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
                     }
                 }
             }
-            main.post { cleanupFailed = failed; cleanupPending = false }
+            main.post { startupCleanupFailed = failed; cleanupFailed = failed; cleanupPending = false }
         }
     }
 
@@ -191,17 +192,14 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
         cleanupExecutor.execute {
             val removed = removeActive(File(path))
             main.post {
-                if (!removed) cleanupFailed = true
+                cleanupFailed = if (removed) startupCleanupFailed else true
                 result.success(mapOf("status" to if (removed) "released" else "cleanup_failed"))
             }
         }
     }
 
     private fun removeActive(file: File): Boolean = synchronized(activeFiles) {
-            val removed = discardBackupTemp(directory, file)
-            activeFiles.remove(file.absolutePath)
-            ownedFiles.remove(file.absolutePath)
-            removed
+        releaseOwnedBackupTemp(directory, file, activeFiles, ownedFiles, abandonOnFailure = disposed)
     }
 
     private fun cancelCopy() {
