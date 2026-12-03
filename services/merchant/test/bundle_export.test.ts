@@ -23,8 +23,10 @@ it('exports only deterministic public fields from current eligible verified mapp
   await env.DB.prepare(`INSERT INTO verification_decisions
     (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)`)
     .bind('fixture-revocation', 'revoked', 'revoked', 2, 'revoked').run();
-  await addMerchant('outside-catalog', 'e');
-  await addCurrent('outside-catalog', { categoryId: unlisted });
+  await addMerchant('multi', 'e', 'multi');
+  await addCurrent('multi');
+  await addMerchant('missing-metadata', '7', null);
+  await addCurrent('missing-metadata');
   await addMerchant('future-context', 'f');
   await addCurrent('future-context', { scope: 'future-context:delivery' });
   await addMerchant('ambiguous', '8');
@@ -42,13 +44,21 @@ it('exports only deterministic public fields from current eligible verified mapp
   ];
   expect(await exportVerifiedMerchantMappings(env.DB, allowedCategories)).toEqual(expected);
   expect(await exportVerifiedMerchantMappings(env.DB, allowedCategories)).toEqual(expected);
-  expect(await exportVerifiedMerchantMappings(env.DB, new Set())).toEqual([]);
   expect(await tableCounts()).toEqual(before);
+
+  await addMerchant('outside-catalog', '6');
+  await addCurrent('outside-catalog', { categoryId: unlisted });
+  await expect(exportVerifiedMerchantMappings(env.DB, allowedCategories))
+    .rejects.toThrow('Invalid verified merchant export data');
 });
 
-async function addMerchant(id: string, digestCharacter: string) {
+async function addMerchant(id: string, digestCharacter: string, mode: 'single' | 'multi' | null = 'single') {
   await env.DB.prepare('INSERT INTO merchants (id, digest) VALUES (?, ?)')
     .bind(id, digestCharacter.repeat(64)).run();
+  if (mode !== null) {
+    await env.DB.prepare('INSERT INTO merchant_registry_metadata VALUES (?, 1, ?)')
+      .bind(id, mode).run();
+  }
 }
 
 async function addCurrent(merchantId: string, {
@@ -76,7 +86,7 @@ async function addCurrent(merchantId: string, {
 
 async function tableCounts() {
   const tables = ['merchants', 'mapping_revisions', 'current_mappings',
-    'verification_decisions', 'receipts', 'tallies'];
+    'verification_decisions', 'receipts', 'tallies', 'merchant_registry_metadata'];
   return Promise.all(tables.map((table) =>
     env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first(),
   ));

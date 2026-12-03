@@ -7,6 +7,7 @@ export type VerifiedMerchantMapping = {
 };
 
 const digestPattern = /^[0-9a-f]{64}$/;
+const merchantIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export async function exportVerifiedMerchantMappings(
@@ -17,6 +18,8 @@ export async function exportVerifiedMerchantMappings(
     SELECT m.id AS merchantId, m.digest, c.scope, r.category_id AS categoryId, c.revision
     FROM current_mappings c
     JOIN merchants m ON m.id = c.merchant_id
+    JOIN merchant_registry_metadata registry ON registry.merchant_id = m.id
+      AND registry.category_mode = 'single'
     JOIN eligible_mapping_revisions e ON e.merchant_id = c.merchant_id
       AND e.scope = c.scope AND e.revision = c.revision
     JOIN mapping_revisions r ON r.merchant_id = c.merchant_id
@@ -30,10 +33,15 @@ export async function exportVerifiedMerchantMappings(
     ORDER BY m.digest, c.scope
   `).all<VerifiedMerchantMapping>();
 
-  return result.results.filter((row) =>
-    row.merchantId.length > 0 &&
-    digestPattern.test(row.digest) &&
-    uuidPattern.test(row.categoryId) && builtInCategoryIds.has(row.categoryId) &&
-    Number.isSafeInteger(row.revision) && row.revision > 0,
-  );
+  for (const row of result.results) {
+    if (typeof row.merchantId !== 'string' || !merchantIdPattern.test(row.merchantId) ||
+        row.merchantId.length > 128 || row.scope !== row.merchantId ||
+        typeof row.digest !== 'string' || !digestPattern.test(row.digest) ||
+        typeof row.categoryId !== 'string' || !uuidPattern.test(row.categoryId) ||
+        !builtInCategoryIds.has(row.categoryId) ||
+        !Number.isSafeInteger(row.revision) || row.revision <= 0) {
+      throw new Error('Invalid verified merchant export data');
+    }
+  }
+  return result.results;
 }
