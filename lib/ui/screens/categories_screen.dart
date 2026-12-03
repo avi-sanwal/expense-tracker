@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/db/ledger_repository.dart';
@@ -51,7 +52,13 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     } on FlutterError {
       AppLogger.error('CategoriesScreen', 'Could not load categories');
       if (mounted) setState(() => _loadFailed = true);
-    } on Exception {
+    } on FormatException {
+      AppLogger.error('CategoriesScreen', 'Could not load categories');
+      if (mounted) setState(() => _loadFailed = true);
+    } on StateError {
+      AppLogger.error('CategoriesScreen', 'Could not load categories');
+      if (mounted) setState(() => _loadFailed = true);
+    } on DatabaseException {
       AppLogger.error('CategoriesScreen', 'Could not load categories');
       if (mounted) setState(() => _loadFailed = true);
     }
@@ -111,7 +118,11 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         setState(() => _message = 'This category is used by transactions. '
             'Change those transactions before deleting it.');
       }
-    } on Exception {
+    } on StateError {
+      if (mounted) {
+        setState(() => _message = 'This category has changed or is no longer available. Please try again.');
+      }
+    } on DatabaseException {
       AppLogger.error('CategoriesScreen', 'Could not delete category');
       if (mounted) setState(() => _message = 'Could not delete category. Try again.');
     } finally {
@@ -270,7 +281,11 @@ class _CategoryFormState extends State<_CategoryForm> {
       if (mounted) {
         setState(() => _error = 'Could not save category. Check the entered values.');
       }
-    } on Exception {
+    } on StateError {
+      if (mounted) {
+        setState(() => _error = 'This category has changed or is no longer available. Please try again.');
+      }
+    } on DatabaseException {
       AppLogger.error('CategoriesScreen', 'Could not save category');
       if (mounted) setState(() => _error = 'Could not save category. Try again.');
     } finally {

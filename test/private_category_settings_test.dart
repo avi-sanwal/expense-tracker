@@ -102,6 +102,20 @@ void main() {
     await tapVisible(action('Delete category: Music lessons'));
     await tapVisible(find.text('Delete'));
     expect(fixture.rows.containsKey(id), isFalse);
+
+    await tapVisible(find.text('Add private category'));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Stale category');
+    await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Family');
+    await tapVisible(find.text('Save'));
+    final staleId = fixture.rows.values.singleWhere((row) => row['name'] == 'Stale category')['id'] as String;
+    final staleRow = find.byKey(ValueKey('category-$staleId'));
+    await tapVisible(find.descendant(of: staleRow, matching: find.byTooltip('Edit category: Stale category')));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Unfinished edit');
+    fixture.rows.remove(staleId);
+    await tapVisible(find.text('Save'));
+    expect(find.text('This category has changed or is no longer available. Please try again.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Name')).controller!.text, 'Unfinished edit');
+    expect(tester.takeException(), isNull);
   });
 }
 
