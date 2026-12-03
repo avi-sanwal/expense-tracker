@@ -31,9 +31,64 @@ void main() {
     expect(hdfc, isNotNull);
     expect(hdfc!.amount, 459.0);
     expect(hdfc.merchant, 'HOTEL HIVE');
+    expect(hdfc.evidence?.exactInrAmount?.minorUnits, 45900);
+    expect(hdfc.evidence?.exactInrAmount?.currencyCode, 'INR');
+    expect(hdfc.evidence?.direction, AlertMovementDirection.debit);
 
     final reminder = AlertParser.parseText('Your electricity bill payment is due on 24 Nov 2026. Earn Rs.25');
     expect(reminder, isNull);
+  });
+
+  test('alert evidence preserves exact INR amount and clear credit direction', () {
+    final alert = AlertParser.parseText(
+      'INR 1,234.56 has been credited to the account',
+    );
+
+    expect(alert, isNotNull);
+    expect(alert!.evidence?.exactInrAmount?.minorUnits, 123456);
+    expect(alert.evidence?.direction, AlertMovementDirection.credit);
+  });
+
+  test('alert evidence leaves unclear direction unresolved', () {
+    final alert = AlertParser.parseText('Rs. 500 paid at Swiggy');
+
+    expect(alert?.evidence?.exactInrAmount?.minorUnits, 50000);
+    expect(alert?.evidence?.direction, isNull);
+  });
+
+  test('alert evidence does not trust an amount truncated at fractional paise', () {
+    final alert = AlertParser.parseText('Rs. 1.234 debited towards HOTEL');
+
+    expect(alert, isNotNull);
+    expect(alert!.amount, 1.23);
+    expect(alert.evidence?.exactInrAmount, isNull);
+    expect(alert.evidence?.direction, AlertMovementDirection.debit);
+  });
+
+  test('alert evidence leaves conflicting debit and credit direction unresolved', () {
+    final alert = AlertParser.parseText(
+      'Rs. 50 has been debited and credited during reversal',
+    );
+
+    expect(alert?.evidence?.direction, isNull);
+  });
+
+  test('alert evidence leaves future and negated directions unresolved', () {
+    final future = AlertParser.parseText('Rs. 50 will be credited to the account');
+    final negated = AlertParser.parseText('Rs. 50 was not debited after a decline');
+
+    expect(future?.evidence?.direction, isNull);
+    expect(negated?.evidence?.direction, isNull);
+  });
+
+  test('alert evidence leaves balance and transaction amounts unresolved', () {
+    final alert = AlertParser.parseText(
+      'Available balance Rs. 5,000.00; Rs. 500.00 has been debited towards SHOP',
+    );
+
+    expect(alert, isNotNull);
+    expect(alert!.amount, 5000.0);
+    expect(alert.evidence, isNull);
   });
 
   test('an alert with an empty merchant uses the notification label', () {
