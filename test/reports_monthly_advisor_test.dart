@@ -293,6 +293,8 @@ void main() {
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
       expect(find.textContaining('Send ${DateFormat.yMMMM().format(current)} to Gemini?'), findsOneWidget);
+      expect(find.text('Review preview', skipOffstage: false), findsOneWidget);
+      expect(find.text('Analyzing...', skipOffstage: false), findsNothing);
       previewPrompt = tester.widget<SelectableText>(find.byType(SelectableText)).data;
       expect(requestBody, isNull);
       await tester.tap(find.text('Cancel'));

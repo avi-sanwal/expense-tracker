@@ -65,6 +65,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   LedgerReportCurrency? _selectedCurrency;
   String? _aiAdvice;
   bool _loadingAi = false;
+  bool _sendingAi = false;
   int _adviceSnapshotVersion = 0;
   AiProvider _provider = AiProvider.gemini;
   String? _offlineAdvice;
@@ -254,6 +255,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
         return;
       }
+      setState(() => _sendingAi = true);
       final advice = await AiAdvisorService.sendPreparedSpendingSuggestions(prepared: prepared);
       if (mounted && snapshotVersion == _adviceSnapshotVersion) {
         setState(() => _aiAdvice = advice);
@@ -263,7 +265,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     } on PlatformException {
       if (mounted) setState(() => _aiAdvice = 'Could not access the provider key. Try again.');
     } finally {
-      if (mounted) setState(() => _loadingAi = false);
+      if (mounted) setState(() { _loadingAi = false; _sendingAi = false; });
     }
   }
 
@@ -795,7 +797,9 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                     ? null
                     : _askAiAdvisor,
                 icon: const Icon(Icons.auto_awesome),
-                label: Text(_loadingAi ? 'Analyzing...' : 'Get AI Suggestions'),
+                label: Text(_loadingAi
+                    ? (_sendingAi ? 'Analyzing...' : 'Review preview')
+                    : 'Get AI Suggestions'),
               ),
               if (_aiAdvice != null) ...[
                 const SizedBox(height: 12),
