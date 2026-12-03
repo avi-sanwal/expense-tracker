@@ -6,11 +6,17 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** Standalone SAF bridge. The activity owns request-code routing and calls dispose. */
 internal class BackupDocumentReader(private val activity: Activity, private val requestCode: Int) {
@@ -19,35 +25,53 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
         private const val DIRECTORY = "restore-imports"
         private const val PREFIX = "restore-"
         private val activeFiles = mutableSetOf<String>()
+        private val copyExecutor = Executors.newSingleThreadExecutor()
+        private val cancelExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(1), ThreadPoolExecutor.DiscardPolicy())
+        private val cleanupExecutor = Executors.newSingleThreadExecutor()
+        private var globalCopyActive = false
+        private const val DEADLINE_MS = 30000L
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
     private val directory = File(activity.cacheDir, DIRECTORY)
-    private var pending: MethodChannel.Result? = null
+    private val ownedFiles = mutableSetOf<String>()
+    @Volatile private var signal = CancellationSignal()
+    @Volatile private var descriptor: ParcelFileDescriptor? = null
+    @Volatile private var pending: MethodChannel.Result? = null
     private var copying = false
-    private var disposed = false
+    @Volatile private var disposed = false
     private var cleanupFailed = false
+    private var cleanupPending = true
+    private var generation = 0L
+    private var cancellation = CancellationDispatch()
 
     init {
-        synchronized(activeFiles) {
-            if (directory.exists()) {
-                val files = directory.listFiles()
-                if (files == null) cleanupFailed = true
-                else for (file in files) {
-                    if (file.absolutePath !in activeFiles && isOwnedBackupTemp(directory, file)) {
-                        if (!discardBackupTemp(directory, file)) cleanupFailed = true
+        cleanupExecutor.execute {
+            var failed = false
+            synchronized(activeFiles) {
+                if (directory.exists()) {
+                    val files = directory.listFiles()
+                    if (files == null) failed = true
+                    else for (file in files) {
+                        if (file.absolutePath !in activeFiles && isOwnedBackupTemp(directory, file)) {
+                            if (!discardBackupTemp(directory, file)) failed = true
+                        }
                     }
                 }
             }
+            main.post { cleanupFailed = failed; cleanupPending = false }
         }
     }
 
     /** Called on the main thread. Results contain a static status and, on success, a private path. */
     fun pick(result: MethodChannel.Result) {
         if (disposed) { result.success(mapOf("status" to "unavailable")); return }
+        if (cleanupPending) { result.success(mapOf("status" to "busy")); return }
         if (cleanupFailed) { result.success(mapOf("status" to "cleanup_failed")); return }
-        if (pending != null || copying) { result.success(mapOf("status" to "busy")); return }
+        if (pending != null || copying || synchronized(activeFiles) { globalCopyActive || ownedFiles.isNotEmpty() }) {
+            result.success(mapOf("status" to "busy")); return
+        }
         pending = result
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -75,8 +99,21 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
             finish(mapOf("status" to "unavailable"))
             return true
         }
+        synchronized(activeFiles) {
+            if (globalCopyActive) { finish(mapOf("status" to "busy")); return true }
+            globalCopyActive = true
+        }
         copying = true
-        executor.execute { copy(uri) }
+        signal = CancellationSignal()
+        cancellation = CancellationDispatch()
+        val requestGeneration = ++generation
+        main.postDelayed({
+            if (generation == requestGeneration && copying && pending != null && !disposed) {
+                finish(mapOf("status" to "timeout"))
+                cancelCopy()
+            }
+        }, DEADLINE_MS)
+        copyExecutor.execute { copy(uri) }
         return true
     }
 
@@ -84,7 +121,7 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
         var file: File? = null
         var status = "unavailable"
         try {
-            val size = activity.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            val size = activity.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null, signal)?.use { cursor ->
                 val index = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getLong(index) else null
             }
@@ -95,9 +132,15 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
             synchronized(activeFiles) {
                 file = File.createTempFile(PREFIX, ".tmp", directory)
                 activeFiles.add(file!!.absolutePath)
+                ownedFiles.add(file!!.absolutePath)
             }
-            val input = activity.contentResolver.openInputStream(uri) ?: throw IOException("Input unavailable")
-            input.use { source -> file!!.outputStream().use { output -> copyBackupBounded(source, output, MAX_BYTES) } }
+            val opened = activity.contentResolver.openFileDescriptor(uri, "r", signal) ?: throw IOException("Input unavailable")
+            descriptor = opened
+            ParcelFileDescriptor.AutoCloseInputStream(opened).use { source ->
+                signal.throwIfCanceled()
+                file!!.outputStream().use { output -> copyBackupBounded(source, output, MAX_BYTES) }
+            }
+            descriptor = null
             status = "ready"
         } catch (_: BackupTooLarge) {
             status = "too_large"
@@ -107,16 +150,30 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
             status = "unavailable"
         } catch (_: IllegalArgumentException) {
             status = "unavailable"
-        }
-        val completedFile = file
-        main.post {
-            copying = false
-            if (disposed || pending == null || status != "ready") {
-                val removed = completedFile?.let { removeActive(it) } ?: true
-                if (!removed) cleanupFailed = true
-                if (!disposed) finish(mapOf("status" to if (removed) status else "cleanup_failed"))
-            } else {
-                finish(mapOf("status" to status, "path" to completedFile!!.absolutePath))
+        } catch (_: OperationCanceledException) {
+            status = "cancelled"
+        } catch (_: IllegalStateException) {
+            status = "unavailable"
+        } catch (_: UnsupportedOperationException) {
+            status = "unavailable"
+        } finally {
+            descriptor = null
+            val completedFile = file
+            val removed = if (disposed || pending == null || status != "ready") {
+                completedFile?.let { removeActive(it) } ?: true
+            } else true
+            synchronized(activeFiles) { globalCopyActive = false }
+            main.post {
+                copying = false
+                if (disposed || pending == null || status != "ready") {
+                    if (!removed) cleanupFailed = true
+                    if (removed && completedFile != null && status == "ready") {
+                        cleanupExecutor.execute { removeActive(completedFile) }
+                    }
+                    if (!disposed) finish(mapOf("status" to if (removed) status else "cleanup_failed"))
+                } else {
+                    finish(mapOf("status" to status, "path" to completedFile!!.absolutePath))
+                }
             }
         }
     }
@@ -128,29 +185,52 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
     }
 
     /** Release a successful copy after the consumer finishes reading it. */
-    fun release(path: String): String = synchronized(activeFiles) {
-        if (path !in activeFiles) return@synchronized "invalid_path"
-        val file = File(path)
-        if (!isOwnedBackupTemp(directory, file)) return@synchronized "invalid_path"
-        if (!discardBackupTemp(directory, file)) {
-            cleanupFailed = true
-            return@synchronized "cleanup_failed"
+    fun release(path: String, result: MethodChannel.Result) {
+        val valid = synchronized(activeFiles) { path in ownedFiles && path in activeFiles }
+        if (!valid) { result.success(mapOf("status" to "invalid_path")); return }
+        cleanupExecutor.execute {
+            val removed = removeActive(File(path))
+            main.post {
+                if (!removed) cleanupFailed = true
+                result.success(mapOf("status" to if (removed) "released" else "cleanup_failed"))
+            }
         }
-        activeFiles.remove(path)
-        "released"
     }
 
     private fun removeActive(file: File): Boolean = synchronized(activeFiles) {
             val removed = discardBackupTemp(directory, file)
             activeFiles.remove(file.absolutePath)
+            ownedFiles.remove(file.absolutePath)
             removed
     }
 
+    private fun cancelCopy() {
+        val requestSignal = signal
+        val requestDescriptor = descriptor
+        cancellation.dispatch {
+            cancelExecutor.execute {
+                requestSignal.cancel()
+                try { requestDescriptor?.close() } catch (_: IOException) { }
+            }
+        }
+    }
+
     /** Called on activity teardown; an active worker deletes its file on completion. */
-    fun dispose() {
-        if (disposed) return
+    fun dispose(result: MethodChannel.Result? = null) {
+        if (disposed) { result?.success(mapOf("status" to "cancelled")); return }
         disposed = true
         finish(mapOf("status" to "cancelled"))
-        executor.shutdown()
+        val wasCopying = copying
+        if (wasCopying) cancelCopy()
+        val paths = synchronized(activeFiles) { ownedFiles.toList() }
+        cleanupExecutor.execute {
+            var failed = false
+            for (path in paths) if (!removeActive(File(path))) failed = true
+            main.post { result?.success(mapOf("status" to when {
+                failed -> "cleanup_failed"
+                wasCopying -> "pending"
+                else -> "cancelled"
+            })) }
+        }
     }
 }
