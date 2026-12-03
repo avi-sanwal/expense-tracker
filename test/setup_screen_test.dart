@@ -19,7 +19,7 @@ Widget _setup({
   String? recipient = 'telemetry.example.com',
   OfflineModelService? offlineModel,
   SetupStep initialStep = SetupStep.welcome,
-  Future<void> Function({required SetupStep step, double? monthlyLimit, double? yearlyLimit})? onProgress,
+  SetupProgress? onProgress,
   required SetupCompletion onFinish,
 }) =>
     MaterialApp(
@@ -29,7 +29,7 @@ Widget _setup({
         telemetryRecipient: recipient,
         offlineModel: offlineModel,
         initialStep: initialStep,
-        onProgress: onProgress ?? ({required step, monthlyLimit, yearlyLimit}) async {},
+        onProgress: onProgress ?? ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {},
         onFinish: onFinish,
       ),
     );
@@ -37,6 +37,7 @@ Widget _setup({
 Future<void> _reachTargets(WidgetTester tester) async {
   await _tap(tester, 'Continue');
   await _tap(tester, 'Continue');
+  await _tap(tester, 'Skip assistance');
 }
 
 void main() {
@@ -55,7 +56,8 @@ void main() {
     var savedStep = SetupStep.welcome;
     double monthly = 25000;
     double yearly = 300000;
-    Future<void> progress({required SetupStep step, double? monthlyLimit, double? yearlyLimit}) async {
+    Future<void> progress({required SetupStep step, double? monthlyLimit, double? yearlyLimit,
+      AssistanceChoice? assistanceChoice, required bool saveAssistanceChoice}) async {
       savedStep = step;
       monthly = monthlyLimit ?? monthly;
       yearly = yearlyLimit ?? yearly;
@@ -99,7 +101,7 @@ void main() {
       throw StateError('Unexpected call ${call.method}');
     });
     addTearDown(() => messenger.setMockMethodCallHandler(notificationChannel, null));
-    await tester.pumpWidget(_setup(onProgress: ({required step, monthlyLimit, yearlyLimit}) async {
+    await tester.pumpWidget(_setup(onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {
       if (attempts++ == 0) throw StateError('Setup is no longer in progress.');
     }, onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {
       finished = true;
@@ -140,10 +142,6 @@ void main() {
     expect(tester.widget<SwitchListTile>(
       find.widgetWithText(SwitchListTile, 'Share category corrections'),
     ).value, isFalse);
-    expect(tester.widget<SwitchListTile>(
-      find.widgetWithText(SwitchListTile, 'Offline AI'),
-    ).value, isFalse);
-    expect(find.textContaining('533 MB'), findsOneWidget);
     await _tap(tester, 'Finish setup');
 
     expect(saved, (monthly: 25000.0, yearly: 300000.0, telemetry: false));
@@ -161,11 +159,14 @@ void main() {
       finished = true;
     }));
 
-    await _reachTargets(tester);
     await _tap(tester, 'Continue');
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'On-device Qwen');
     await _tap(tester, 'Offline AI');
     expect(offlineModel.enableCalls, 1);
     expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 0.25);
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Continue');
     await _tap(tester, 'Finish setup');
 
     expect(finished, isTrue);

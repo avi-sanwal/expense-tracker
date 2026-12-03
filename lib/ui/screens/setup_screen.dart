@@ -16,6 +16,8 @@ typedef SetupCompletion = Future<void> Function({
 });
 typedef SetupProgress = Future<void> Function({
   required SetupStep step, double? monthlyLimit, double? yearlyLimit,
+  AssistanceChoice? assistanceChoice,
+  required bool saveAssistanceChoice,
 });
 
 class SetupScreen extends StatefulWidget {
@@ -27,6 +29,7 @@ class SetupScreen extends StatefulWidget {
     required this.onFinish,
     required this.onProgress,
     this.initialStep = SetupStep.welcome,
+    this.initialAssistanceChoice,
     this.offlineModel,
   });
 
@@ -36,6 +39,7 @@ class SetupScreen extends StatefulWidget {
   final SetupCompletion onFinish;
   final SetupProgress onProgress;
   final SetupStep initialStep;
+  final AssistanceChoice? initialAssistanceChoice;
   final OfflineModelService? offlineModel;
 
   @override
@@ -47,11 +51,13 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   late final _monthly = TextEditingController(text: _limitText(widget.monthlyLimit));
   late final _yearly = TextEditingController(text: _limitText(widget.yearlyLimit));
   late SetupStep _step = widget.initialStep;
+  late AssistanceChoice? _assistanceChoice = widget.initialAssistanceChoice;
   late double _savedMonthly = widget.monthlyLimit;
   late double _savedYearly = widget.yearlyLimit;
   bool _telemetryEnabled = false;
   bool _saving = false;
   bool _saveFailed = false;
+  bool _disablePending = false;
   bool? _notificationAccess;
   List<String>? _selectedApps;
   bool _statusLoading = true;
@@ -98,7 +104,18 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     final yearly = saveTargets ? double.parse(_yearly.text.trim()) : null;
     setState(() { _saving = true; _saveFailed = false; });
     try {
-      await widget.onProgress(step: next, monthlyLimit: monthly, yearlyLimit: yearly);
+      if (_step == SetupStep.assistance && next == SetupStep.targets &&
+          (_assistanceChoice == AssistanceChoice.none || _assistanceChoice == AssistanceChoice.cloud)) {
+        final model = widget.offlineModel ?? OfflineModelService.instance;
+        if (model.enabled || _disablePending) {
+          _disablePending = true;
+          await model.disable();
+          _disablePending = false;
+        }
+      }
+      await widget.onProgress(step: next, monthlyLimit: monthly, yearlyLimit: yearly,
+          assistanceChoice: _step == SetupStep.assistance ? _assistanceChoice : null,
+          saveAssistanceChoice: _step == SetupStep.assistance && next == SetupStep.targets);
       if (!mounted) return;
       setState(() {
         _step = next;
@@ -117,6 +134,8 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     } on StateError {
       _showSaveFailure('Could not save setup progress');
     } on ArgumentError {
+      _showSaveFailure('Could not save setup progress');
+    } on OfflineModelException {
       _showSaveFailure('Could not save setup progress');
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -227,10 +246,28 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
           ),
         ],
         const SizedBox(height: 12),
-        OfflineModelCard(model: widget.offlineModel, interactive: !_saving),
       ],
     );
   }
+
+  Widget _assistance() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (choice, label) in [
+        (AssistanceChoice.onDevice, 'On-device Qwen'),
+        (AssistanceChoice.cloud, 'Cloud'),
+        (AssistanceChoice.none, 'None'),
+      ])
+        RadioListTile<AssistanceChoice>(
+          title: Text(label), value: choice, groupValue: _assistanceChoice,
+          onChanged: _saving ? null : (value) => setState(() => _assistanceChoice = value),
+        ),
+      if (_assistanceChoice == AssistanceChoice.onDevice)
+        OfflineModelCard(model: widget.offlineModel, interactive: !_saving),
+      if (_assistanceChoice == AssistanceChoice.cloud)
+        const Text('You can configure cloud provider keys in Settings. Aggregate preview before sharing is planned for a later update.'),
+    ],
+  );
 
   Widget _notifications() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -277,7 +314,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Step ${_step.index + 1} of 4', style: theme.textTheme.labelMedium),
+                    Text('Step ${_step.index + 1} of 5', style: theme.textTheme.labelMedium),
                     const SizedBox(height: 8),
                     Semantics(
                       header: true,
@@ -286,6 +323,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                         switch (_step) {
                           SetupStep.welcome => 'Welcome to Expense Log',
                           SetupStep.notifications => 'Notification access',
+                          SetupStep.assistance => 'Choose assistance',
                           SetupStep.targets => 'Set spending targets',
                           SetupStep.options => 'Choose optional features',
                         },
@@ -296,6 +334,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                     switch (_step) {
                       SetupStep.welcome => const Text('Your transactions and account details stay on this device. You can record expenses manually without granting access.'),
                       SetupStep.notifications => _notifications(),
+                      SetupStep.assistance => _assistance(),
                       SetupStep.targets => _budgetFields(),
                       SetupStep.options => _options(context),
                     },
@@ -313,7 +352,8 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                     FilledButton(
                       onPressed: _saving ? null : switch (_step) {
                         SetupStep.welcome => () => _move(SetupStep.notifications),
-                        SetupStep.notifications => () => _move(SetupStep.targets),
+                        SetupStep.notifications => () => _move(SetupStep.assistance),
+                        SetupStep.assistance => _assistanceChoice == null ? null : () => _move(SetupStep.targets),
                         SetupStep.targets => () => _move(SetupStep.options, saveTargets: true),
                         SetupStep.options => () => _finish(useExistingLimits: false),
                       },
@@ -322,6 +362,14 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                         _ => 'Continue',
                       }),
                     ),
+                    if (_step == SetupStep.assistance)
+                      TextButton(
+                        onPressed: _saving ? null : () {
+                          setState(() => _assistanceChoice = null);
+                          _move(SetupStep.targets);
+                        },
+                        child: const Text('Skip assistance'),
+                      ),
                     TextButton(
                       onPressed: _saving ? null : () => _finish(useExistingLimits: true),
                       child: const Text('Skip setup'),

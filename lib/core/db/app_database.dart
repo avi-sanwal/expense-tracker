@@ -114,7 +114,8 @@ class AppDatabase {
       CREATE TABLE app_preferences (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         setup_completed INTEGER NOT NULL CHECK (setup_completed IN (0, 1)),
-        setup_step TEXT NOT NULL DEFAULT 'welcome' CHECK (setup_step IN ('welcome', 'notifications', 'targets', 'options')),
+        setup_step TEXT NOT NULL DEFAULT 'welcome' CHECK (setup_step IN ('welcome', 'notifications', 'assistance', 'targets', 'options')),
+        assistance_choice TEXT CHECK (assistance_choice IS NULL OR assistance_choice IN ('onDevice', 'cloud', 'none')),
         telemetry_endpoint TEXT
       )
     ''');
@@ -133,6 +134,7 @@ class AppDatabase {
       setupCompleted: row['setup_completed'] == 1,
       telemetryEnabled: endpoint != null && row['telemetry_endpoint'] == endpoint.toString(),
       setupStep: SetupStep.values.byName(row['setup_step'] as String),
+      assistanceChoice: row['assistance_choice'] == null ? null : AssistanceChoice.values.byName(row['assistance_choice'] as String),
     );
   }
 
@@ -140,6 +142,8 @@ class AppDatabase {
     required SetupStep step,
     double? monthlyLimit,
     double? yearlyLimit,
+    AssistanceChoice? assistanceChoice,
+    required bool saveAssistanceChoice,
   }) async {
     if ((monthlyLimit == null) != (yearlyLimit == null) ||
         (monthlyLimit != null && (!monthlyLimit.isFinite || monthlyLimit <= 0 ||
@@ -156,6 +160,7 @@ class AppDatabase {
       }
       final changed = await transaction.update('app_preferences', {
         'setup_step': step.name,
+        if (saveAssistanceChoice) 'assistance_choice': assistanceChoice?.name,
       }, where: 'id = 1 AND setup_completed = 0');
       if (changed != 1) throw StateError('Setup is no longer in progress.');
     });
