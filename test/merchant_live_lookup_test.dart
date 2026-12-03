@@ -69,6 +69,14 @@ void main() {
     expect(client.closed, isTrue);
   });
 
+  test('TLS handshake failure returns unavailable and closes the client', () async {
+    final client = FakeClient((_) async => throw const HandshakeException('private transport detail'));
+    final lookup = MerchantLiveLookup(origin: Uri.parse('https://example.invalid'), categories: categories,
+      createClient: () => client);
+    expect((await lookup.lookup(match('single'), optedIn: true)).status, MerchantLookupStatus.unavailable);
+    expect(client.closed, isTrue);
+  });
+
   test('miss is distinct; malformed, unrecognized and oversized responses are unavailable', () async {
     for (final entry in <(int, String, MerchantLookupStatus)>[
       (404, '{"error":"not found"}', MerchantLookupStatus.miss),
