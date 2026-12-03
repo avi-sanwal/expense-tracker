@@ -41,6 +41,8 @@ void main() {
     expect(find.textContaining('example.invalid'), findsOneWidget);
     expect(find.textContaining(category.primaryName), findsOneWidget);
     expect(find.textContaining('5a17b54956df68812ea3aa7ef51bf4d188755f208beb32b9da3090cd2c440dbc'), findsOneWidget);
+    expect(find.textContaining('Google Play Integrity checks app, licensing and device integrity'), findsOneWidget);
+    expect(find.textContaining('No transaction details or private categories are sent.'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(tokens, 0);
@@ -91,7 +93,7 @@ void main() {
     expect(requests, 1);
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('recorded'), findsOneWidget);
+    expect(find.text('Contribution recorded. The mapping is pending.'), findsOneWidget);
     expect(ids, [requestId, requestId]);
     expect(tokens, 2);
   });

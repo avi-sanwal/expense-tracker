@@ -116,7 +116,7 @@ final class _MerchantShareDialogState extends State<_MerchantShareDialog> {
           Text('Public merchant digest: ${widget.prepared.merchantDigest}'),
           Text('Built-in category: ${widget.categoryName} (${widget.prepared.categoryId})'),
           const SizedBox(height: 12),
-          const Text('Sharing sends the public digest and category. The service also receives a request ID, an Integrity token, and connection details such as your network address. Reports are recorded immediately.'),
+          const Text('Sharing sends the public digest and category. Google Play Integrity checks app, licensing and device integrity to help block abuse. A temporary verification token and request ID go to the merchant service, which can also see connection details such as your network address. No transaction details or private categories are sent. Reports are recorded immediately.'),
           if (_busy) const LinearProgressIndicator(semanticsLabel: 'Sharing correction'),
           if (_permissionUnavailable) Semantics(liveRegion: true, child: const Text('Sharing is unavailable. Check your choice in Settings.')),
           if (_result != null) Semantics(liveRegion: true, child: Text(_resultText())),
