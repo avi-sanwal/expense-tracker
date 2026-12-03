@@ -1,0 +1,107 @@
+import 'package:expense_log_app/core/db/app_database.dart';
+import 'package:expense_log_app/core/db/ledger_repository.dart';
+import 'package:expense_log_app/models/account_identity.dart';
+import 'package:expense_log_app/models/ledger_entry.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite/sqflite.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('writes and reads bound observations and user choices', () async {
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final previousFactory = databaseFactoryOrNull;
+    final writes = <Map<Object?, Object?>>[];
+    final storedRows = <Map<String, Object?>>[];
+    databaseFactory = databaseFactorySqflitePlugin;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>?;
+      final sql = args?['sql'] as String? ?? '';
+      switch (call.method) {
+        case 'getDatabasesPath':
+          return '/sample';
+        case 'openDatabase':
+          return {'id': 1};
+        case 'query':
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_entries')) return storedRows;
+          throw StateError('Unexpected query: $sql');
+        case 'execute':
+          return null;
+        case 'insert':
+          writes.add(args!);
+          final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!
+              .group(1)!.split(',').map((column) => column.trim()).toList();
+          final values = args['arguments'] as List;
+          storedRows.add(Map.fromIterables(columns, values));
+          return 1;
+        default:
+          throw StateError('Unexpected operation: ${call.method}');
+      }
+    });
+    addTearDown(() {
+      databaseFactory = previousFactory;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final repository = LedgerRepository(await AppDatabase.instance.database);
+    final localInstant = DateTime(2026, 1, 2, 3, 4, 5);
+    await repository.insertEntry(LedgerEntry(
+      id: 'entry',
+      observation: LedgerEntryObservation(
+        amount: MinorUnitMoney(
+          minorUnits: -1234,
+          currencyCode: 'INR',
+          currencyPrecision: 2,
+        ),
+        sourceDate: localInstant,
+        sourceDatePrecision: LedgerEntryDatePrecision.instant,
+        provenance: const LedgerEntryProvenance(
+          source: LedgerEntrySource.statement,
+          sourceReference: '987654321012345',
+        ),
+      ),
+      userSelectedAccountId: 'account',
+      userSelectedTreatment: LedgerEntryTreatment.expense,
+    ));
+    expect(writes.single['sql'], contains('INSERT INTO ledger_entries'));
+    expect(writes.single['arguments'], containsAll([
+      'entry', -1234, 'INR', 2, 'instant', 'statement', 'account', 'expense',
+      localInstant.toUtc().toIso8601String(), '987654321012345',
+    ]));
+    final saved = (await repository.entries()).single;
+    expect(saved.observation.provenance.sourceReference, '987654321012345');
+    expect(saved.observation.sourceDate, localInstant.toUtc());
+
+    await repository.insertEntry(LedgerEntry(
+      id: 'calendar',
+      observation: LedgerEntryObservation(
+        amount: MinorUnitMoney(
+          minorUnits: 1,
+          currencyCode: 'INR',
+          currencyPrecision: 2,
+        ),
+        sourceDate: DateTime.utc(2026, 1, 2, 23, 30),
+        sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual),
+      ),
+    ));
+    expect(writes.last['arguments'], contains('2026-01-02'));
+    expect((await repository.entries()).last.observation.sourceDate,
+        DateTime(2026, 1, 2));
+
+    await expectLater(
+      repository.insertAccount(Account(
+        id: 'bad',
+        type: AccountType.wallet,
+        currency: 'INR',
+        alias: 'Account 123456789',
+      )),
+      throwsArgumentError,
+    );
+    expect(writes, hasLength(2));
+  });
+}
