@@ -13,6 +13,10 @@ void main() {
       final loader = FontLoader('PreviewSans')
         ..addFont(Future.value(font.buffer.asByteData()));
       await loader.load();
+      final icons = await File(Platform.environment['MATERIAL_ICON_FONT']!).readAsBytes();
+      final iconLoader = FontLoader('MaterialIcons')
+        ..addFont(Future.value(icons.buffer.asByteData()));
+      await iconLoader.load();
     });
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);

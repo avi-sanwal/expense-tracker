@@ -28,7 +28,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Capture preview
-        run: timeout 120s flutter test --update-goldens test/accounts_preview_test.dart
+        run: |
+          export MATERIAL_ICON_FONT="$(dirname "$(readlink -f "$(command -v flutter)")")/cache/artifacts/material_fonts/MaterialIcons-Regular.otf"
+          timeout 120s flutter test --update-goldens test/accounts_preview_test.dart
       - name: Upload preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
