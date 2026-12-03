@@ -1,32 +1,44 @@
-final _minimumPaise = BigInt.parse('-9223372036854775808');
-final _maximumPaise = BigInt.parse('9223372036854775807');
-final _rupeeAmountPattern = RegExp(r'^([+-]?)([0-9]*)(?:\.([0-9]*))?$');
+final _minimumMinorUnits = BigInt.parse('-9223372036854775808');
+final _maximumMinorUnits = BigInt.parse('9223372036854775807');
+final _decimalAmountPattern = RegExp(r'^([+-]?)([0-9]*)(?:\.([0-9]*))?$');
 
 /// Parses a decimal rupee amount into signed integer paise.
+int? parseRupeesToPaise(String input) =>
+    parseDecimalToMinorUnits(input, currencyPrecision: 2);
+
+/// Parses a decimal amount into signed integer minor units at precision 0 to 4.
 ///
-/// Extra fractional digits are accepted only when they are zero, so values
-/// with fractional paise are rejected without rounding.
-int? parseRupeesToPaise(String input) {
-  if (input.length > 256) return null;
+/// Extra fractional digits are accepted only when they are zero.
+int? parseDecimalToMinorUnits(
+  String input, {
+  required int currencyPrecision,
+}) {
+  if (input.length > 256 || currencyPrecision < 0 || currencyPrecision > 4) {
+    return null;
+  }
   final value = input.trim();
-  final match = _rupeeAmountPattern.firstMatch(value);
+  final match = _decimalAmountPattern.firstMatch(value);
   if (match == null) return null;
 
   final wholeDigits = match.group(2)!;
   final fractionDigits = match.group(3) ?? '';
   if (wholeDigits.isEmpty && fractionDigits.isEmpty) return null;
-  if (fractionDigits.length > 2 &&
-      fractionDigits.substring(2).contains(RegExp(r'[^0]'))) {
+  if (fractionDigits.length > currencyPrecision &&
+      fractionDigits.substring(currencyPrecision).contains(RegExp(r'[^0]'))) {
     return null;
   }
 
-  final paiseDigits = fractionDigits.padRight(2, '0').substring(0, 2);
-  final absolutePaise = BigInt.tryParse(
-    '${wholeDigits.isEmpty ? '0' : wholeDigits}$paiseDigits',
+  final minorFraction = fractionDigits
+      .padRight(currencyPrecision, '0')
+      .substring(0, currencyPrecision);
+  final absoluteUnits = BigInt.tryParse(
+    '${wholeDigits.isEmpty ? '0' : wholeDigits}$minorFraction',
   );
-  if (absolutePaise == null) return null;
+  if (absoluteUnits == null) return null;
 
-  final signedPaise = match.group(1) == '-' ? -absolutePaise : absolutePaise;
-  if (signedPaise < _minimumPaise || signedPaise > _maximumPaise) return null;
-  return signedPaise.toInt();
+  final signedUnits = match.group(1) == '-' ? -absoluteUnits : absoluteUnits;
+  if (signedUnits < _minimumMinorUnits || signedUnits > _maximumMinorUnits) {
+    return null;
+  }
+  return signedUnits.toInt();
 }

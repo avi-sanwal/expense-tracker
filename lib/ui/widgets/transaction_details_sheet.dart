@@ -8,8 +8,10 @@ import '../../core/logging/app_logger.dart';
 import '../../models/account_identity.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
+import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../format_ledger_money.dart';
+import 'payment_breakdown_dialog.dart';
 
 class TransactionDetailsResult {
   const TransactionDetailsResult({
@@ -25,6 +27,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   LedgerEntry transaction, {
   ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer,
+  LedgerPaymentSplit? paymentSplit,
 }) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
   isScrollControlled: true,
@@ -34,14 +37,20 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   builder: (_) => _TransactionDetailsSheet(
     transaction: transaction,
     matchedTransfer: matchedTransfer,
+    paymentSplit: paymentSplit,
   ),
 );
 
 class _TransactionDetailsSheet extends StatefulWidget {
-  const _TransactionDetailsSheet({required this.transaction, this.matchedTransfer});
+  const _TransactionDetailsSheet({
+    required this.transaction,
+    this.matchedTransfer,
+    this.paymentSplit,
+  });
   final LedgerEntry transaction;
   final ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer;
+  final LedgerPaymentSplit? paymentSplit;
 
   @override
   State<_TransactionDetailsSheet> createState() => _TransactionDetailsSheetState();
@@ -173,6 +182,37 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         (_reportDate ?? _observedReportDay) == null || direction != _direction;
   }
 
+  bool get _hasPendingChanges {
+    final entry = widget.transaction;
+    if (_accountId != entry.userSelectedAccountId ||
+        _categoryId != entry.userSelectedCategoryId ||
+        _treatment != entry.userSelectedTreatment ||
+        !_sameDay(_reportDate, entry.confirmedReportDate) ||
+        _amountError != null) {
+      return true;
+    }
+    final updated = _confirmedAmount ?? entry.observation.amount;
+    final original = _existingAmount;
+    return updated?.minorUnits != original?.minorUnits ||
+        updated?.currencyCode != original?.currencyCode ||
+        updated?.currencyPrecision != original?.currencyPrecision;
+  }
+
+  bool _sameDay(DateTime? first, DateTime? second) =>
+      first == null || second == null
+          ? first == second
+          : first.year == second.year && first.month == second.month &&
+              first.day == second.day;
+
+  bool get _amountConflictsWithSplit {
+    final split = widget.paymentSplit;
+    final amount = _confirmedAmount ?? widget.transaction.observation.amount;
+    return split != null && amount != null &&
+        (amount.minorUnits != split.observedAmount.minorUnits ||
+         amount.currencyCode != split.observedAmount.currencyCode ||
+         amount.currencyPrecision != split.observedAmount.currencyPrecision);
+  }
+
   Future<void> _pickReportDate() async {
     FocusScope.of(context).unfocus();
     final first = DateTime(1900);
@@ -193,6 +233,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   Future<void> _save() async {
     if (_busy || _loading || _loadFailed) return;
     if (_amountError != null) return;
+    if (_amountConflictsWithSplit) {
+      setState(() => _error = 'Clear the payment breakdown before changing the amount.');
+      return;
+    }
     setState(() { _busy = true; _error = null; });
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
@@ -219,6 +263,56 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       if (mounted) setState(() {
         _busy = false;
         _error = 'Could not update the transaction. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _editPaymentBreakdown() async {
+    final amount = _existingAmount;
+    if (_busy || amount == null) return;
+    if (_hasPendingChanges) {
+      setState(() => _error = _amountConflictsWithSplit
+          ? 'Restore the current amount before editing the breakdown.'
+          : 'Save transaction changes first, then reopen the payment breakdown.');
+      return;
+    }
+    final components = await showPaymentBreakdownDialog(
+      context,
+      amount: amount,
+      components: widget.paymentSplit?.components ?? const [],
+    );
+    if (!mounted || components == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      await repository.replacePaymentSplit(
+        entryId: widget.transaction.id,
+        expectedAmount: amount,
+        expectedComponents: widget.paymentSplit?.components ?? const [],
+        components: components,
+      );
+      if (mounted) Navigator.pop(context, const TransactionDetailsResult(
+        message: 'Payment breakdown saved.',
+      ));
+    } on StateError {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'This payment changed. Close and reopen its details.';
+      });
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not save payment breakdown');
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'Could not save the payment breakdown. Please try again.';
+      });
+    } on ArgumentError {
+      AppLogger.error('TransactionDetails', 'Invalid payment breakdown');
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'The payment breakdown is invalid. Please check the amounts.';
       });
     }
   }
@@ -307,6 +401,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
             ? otherObservation?.sourceDate?.toLocal() : otherObservation?.sourceDate);
     final reportDay = _reportDate ?? _observedReportDay;
     final existingAmount = _existingAmount;
+    final canEditBreakdown = existingAmount != null && existingAmount.minorUnits < 0 &&
+        (widget.paymentSplit != null ||
+         entry.userSelectedTreatment == LedgerEntryTreatment.transfer ||
+         matched?.link.outgoingEntryId == entry.id);
     final canEditAmount = existingAmount == null ||
         (existingAmount.currencyCode == 'INR' && existingAmount.currencyPrecision == 2);
     final initialAmount = existingAmount == null || !canEditAmount
@@ -439,6 +537,11 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                   onChanged: _busy || _loadFailed ? null : (value) => setState(() => _categoryId = value == '' ? null : value),
                 ),
               ],
+              if (canEditBreakdown)
+                OutlinedButton(
+                  onPressed: _busy ? null : _editPaymentBreakdown,
+                  child: const Text('Payment breakdown'),
+                ),
               if (_error case final error?) Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
               const SizedBox(height: 12),
               if (matched == null) FilledButton(
