@@ -454,6 +454,11 @@ class LedgerRepository {
     }
     await transaction.insert('ledger_entries', snapshot._entry);
     for (final row in snapshot._duplicates) {
+      if (row['decision'] != DuplicateReviewDecision.keepBoth.name) {
+        await _requireRefundUnlinkedForDuplicateReview(
+          transaction, row['candidate_entry_id'] as String,
+        );
+      }
       await transaction.insert('ledger_duplicate_reviews', row);
     }
     for (final row in snapshot._transfers) {
@@ -623,12 +628,13 @@ class LedgerRepository {
   Future<void> recordDuplicateCandidate({
     required String candidateEntryId,
     required String originalEntryId,
-  }) async {
-    await _db.insert('ledger_duplicate_reviews', {
+  }) => _atomic((transaction) async {
+    await _requireRefundUnlinkedForDuplicateReview(transaction, candidateEntryId);
+    await transaction.insert('ledger_duplicate_reviews', {
       'candidate_entry_id': candidateEntryId,
       'original_entry_id': originalEntryId,
     });
-  }
+  });
 
   Future<void> keepUnlinkedPossibleDuplicate(String entryId) async {
     final changed = await _db.update(
@@ -683,15 +689,16 @@ class LedgerRepository {
     required String candidateEntryId,
     required String originalEntryId,
     required DuplicateReviewDecision decision,
-  }) async {
-    final changed = await _db.update(
+  }) => _atomic((transaction) async {
+    await _requireRefundUnlinkedForDuplicateReview(transaction, candidateEntryId);
+    final changed = await transaction.update(
       'ledger_duplicate_reviews',
       {'decision': null},
       where: 'candidate_entry_id = ? AND original_entry_id = ? AND decision = ?',
       whereArgs: [candidateEntryId, originalEntryId, decision.name],
     );
     if (changed != 1) throw StateError('Duplicate review decision has changed.');
-  }
+  });
 
   /// Links two observed legs after the caller validates the transfer evidence.
   Future<void> linkTransfer({
@@ -770,6 +777,15 @@ Future<List<RefundLink>> _refundLinksForEntry(DatabaseExecutor db, String id) as
     whereArgs: [id, id],
   );
   return rows.map(_refundLink).toList();
+}
+
+Future<void> _requireRefundUnlinkedForDuplicateReview(
+  DatabaseExecutor db,
+  String candidateEntryId,
+) async {
+  if ((await _refundLinksForEntry(db, candidateEntryId)).isNotEmpty) {
+    throw StateError('Unlink the refund before changing duplicate review.');
+  }
 }
 
 Future<void> _addRefundLink(DatabaseExecutor db, RefundLink link) async {
