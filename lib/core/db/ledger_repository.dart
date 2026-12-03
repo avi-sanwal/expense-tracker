@@ -9,6 +9,10 @@ import '../privacy/metadata.dart';
 
 enum DuplicateReviewDecision { duplicate, keepBoth }
 
+class CustomCategoryInUse implements Exception {
+  const CustomCategoryInUse();
+}
+
 typedef DuplicateReview = ({
   String candidateEntryId,
   String originalEntryId,
@@ -529,12 +533,20 @@ class LedgerRepository {
     if (changed != 1) throw StateError('Custom category not found.');
   }
 
-  Future<void> deleteCustomCategory(String id) async {
-    final changed = await _db.delete(
+  Future<void> deleteCustomCategory(String id) => _atomic((transaction) async {
+    final changed = await transaction.delete(
+      'ledger_categories',
+      where: 'id = ? AND is_builtin = 0 AND NOT EXISTS '
+          '(SELECT 1 FROM ledger_entries WHERE selected_category_id = ledger_categories.id)',
+      whereArgs: [id],
+    );
+    if (changed == 1) return;
+    final rows = await transaction.query(
       'ledger_categories', where: 'id = ? AND is_builtin = 0', whereArgs: [id],
     );
-    if (changed != 1) throw StateError('Custom category not found.');
-  }
+    if (rows.isNotEmpty) throw const CustomCategoryInUse();
+    throw StateError('Custom category not found.');
+  });
 
   Future<void> setCategoryReportingLabelOverride({required String id, required String? label}) async {
     final changed = await _db.update('ledger_categories', {
@@ -1020,7 +1032,9 @@ List<LedgerPaymentComponent> _paymentComponents(
 String _categoryText(String value) {
   final trimmed = value.trim();
   if (trimmed.isEmpty) throw ArgumentError('Category text must not be blank.');
-  _validateMetadata(trimmed);
+  if (containsExternalNumberInCategoryText(trimmed)) {
+    throw ArgumentError('Category text must not contain an external number.');
+  }
   return trimmed;
 }
 
