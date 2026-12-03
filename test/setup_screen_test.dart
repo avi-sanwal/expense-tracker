@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:expense_log_app/models/app_preferences.dart';
 import 'package:expense_log_app/modules/ai_advisor/offline_model_service.dart';
 import 'package:expense_log_app/ui/screens/setup_screen.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,8 @@ Future<void> _tap(WidgetTester tester, String label) async {
 Widget _setup({
   String? recipient = 'telemetry.example.com',
   OfflineModelService? offlineModel,
+  SetupStep initialStep = SetupStep.welcome,
+  Future<void> Function({required SetupStep step, double? monthlyLimit, double? yearlyLimit})? onProgress,
   required SetupCompletion onFinish,
 }) =>
     MaterialApp(
@@ -25,12 +28,78 @@ Widget _setup({
         yearlyLimit: 300000,
         telemetryRecipient: recipient,
         offlineModel: offlineModel,
+        initialStep: initialStep,
+        onProgress: onProgress ?? ({required step, monthlyLimit, yearlyLimit}) async {},
         onFinish: onFinish,
       ),
     );
 
+Future<void> _reachTargets(WidgetTester tester) async {
+  await _tap(tester, 'Continue');
+  await _tap(tester, 'Continue without access');
+}
+
 void main() {
   const notificationChannel = MethodChannel('com.expenselog/notifications_control');
+
+  testWidgets('optional access and confirmed targets resume after remount', (tester) async {
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(notificationChannel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(notificationChannel, null));
+    var savedStep = SetupStep.welcome;
+    double monthly = 25000;
+    double yearly = 300000;
+    Future<void> progress({required SetupStep step, double? monthlyLimit, double? yearlyLimit}) async {
+      savedStep = step;
+      monthly = monthlyLimit ?? monthly;
+      yearly = yearlyLimit ?? yearly;
+    }
+    Future<void> finish({required double monthlyLimit, required double yearlyLimit,
+      required bool telemetryEnabled}) async {}
+    await tester.pumpWidget(_setup(onFinish: finish, onProgress: progress));
+    expect(find.text('Welcome to Expense Log'), findsOneWidget);
+    expect(calls, isEmpty);
+    await _reachTargets(tester);
+    expect(calls, isEmpty);
+    expect(find.text('Set spending targets'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Monthly limit (\u20b9)'), '22500');
+    await _tap(tester, 'Continue');
+    expect(monthly, 22500);
+    expect(yearly, 300000);
+    expect(savedStep, SetupStep.options);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(MaterialApp(home: SetupScreen(
+      monthlyLimit: monthly, yearlyLimit: yearly, telemetryRecipient: 'telemetry.example.com',
+      initialStep: savedStep, onProgress: progress, onFinish: finish,
+    )));
+    expect(find.text('Choose optional features'), findsOneWidget);
+    await _tap(tester, 'Back');
+    expect(tester.widget<TextFormField>(
+      find.widgetWithText(TextFormField, 'Monthly limit (\u20b9)'),
+    ).controller!.text, '22500');
+    expect(calls, isEmpty);
+  });
+
+  testWidgets('failed progress stays on the current step and global skip finishes', (tester) async {
+    var attempts = 0;
+    var finished = false;
+    await tester.pumpWidget(_setup(onProgress: ({required step, monthlyLimit, yearlyLimit}) async {
+      if (attempts++ == 0) throw Exception('sample failure');
+    }, onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {
+      finished = true;
+      expect(telemetryEnabled, isFalse);
+    }));
+    await _tap(tester, 'Continue');
+    expect(find.text('Welcome to Expense Log'), findsOneWidget);
+    expect(find.text('Could not save setup. Please try again.'), findsOneWidget);
+    await _tap(tester, 'Continue');
+    await _tap(tester, 'Skip setup');
+    expect(finished, isTrue);
+  });
 
   testWidgets('setup defaults keep offline AI and telemetry off', (tester) async {
     final offlineModel = _SetupOfflineModel();
@@ -50,6 +119,7 @@ void main() {
       saved = (monthly: monthlyLimit, yearly: yearlyLimit, telemetry: telemetryEnabled);
     }));
 
+    await _reachTargets(tester);
     await _tap(tester, 'Continue');
     expect(find.textContaining('telemetry.example.com'), findsOneWidget);
     expect(tester.widget<SwitchListTile>(
@@ -76,6 +146,7 @@ void main() {
       finished = true;
     }));
 
+    await _reachTargets(tester);
     await _tap(tester, 'Continue');
     await _tap(tester, 'Offline AI');
     expect(offlineModel.enableCalls, 1);
@@ -98,6 +169,7 @@ void main() {
       savedMonthly = monthlyLimit;
     }));
 
+    await _reachTargets(tester);
     final monthly = find.widgetWithText(TextFormField, 'Monthly limit (\u20b9)');
     await tester.enterText(monthly, 'Infinity');
     await _tap(tester, 'Continue');
@@ -123,6 +195,7 @@ void main() {
     }
 
     await tester.pumpWidget(_setup(recipient: null, onFinish: save));
+    await _reachTargets(tester);
     await _tap(tester, 'Continue');
     expect(find.text('Share category corrections'), findsNothing);
     await _tap(tester, 'Finish setup');
@@ -130,6 +203,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(_setup(onFinish: save));
+    await _reachTargets(tester);
     await _tap(tester, 'Continue');
     await _tap(tester, 'Share category corrections');
     await _tap(tester, 'Finish setup');
