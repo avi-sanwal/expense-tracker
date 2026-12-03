@@ -596,13 +596,19 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
             ),
           ),
         const SizedBox(height: 12),
+        const Text('Chart shows positive net totals.'),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: categories.map((entry) {
             final selected =
                 _selectedGroup == (entry.kind, entry.label) && selectedCurrency;
+            final chartIndex = chartCategories.indexOf(entry);
             return ChoiceChip(
+              avatar: chartIndex < 0 ? null : CircleAvatar(
+                key: ValueKey('report-chart-marker-${entry.kind.name}-${entry.label}'),
+                backgroundColor: _palette[chartIndex % _palette.length],
+              ),
               label: Text(
                 '${groupNames[(entry.kind, entry.label)]}: ${_formatAmount(entry.minorUnits, currency)}',
               ),
