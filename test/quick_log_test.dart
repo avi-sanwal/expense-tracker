@@ -122,16 +122,27 @@ void main() {
       reason: 'manual Quick Log has no legacy transaction fallback',
     );
     final manualWrite = manualWrites.single;
-    final columns = RegExp(r'\(([^)]+)\)')
-        .firstMatch(manualWrite.sql)!
-        .group(1)!
+    final insert = RegExp(r'\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)')
+        .firstMatch(manualWrite.sql)!;
+    final columns = insert.group(1)!
         .split(',')
         .map((column) => column.replaceAll('"', '').trim())
         .toList();
+    var argumentIndex = 0;
     final entry = Map<String, Object?>.fromIterables(
       columns,
-      manualWrite.arguments,
+      insert.group(2)!.split(',').map((token) {
+        switch (token.trim().toUpperCase()) {
+          case '?':
+            return manualWrite.arguments[argumentIndex++];
+          case 'NULL':
+            return null;
+          default:
+            throw StateError('Unexpected ledger insert value token.');
+        }
+      }),
     );
+    expect(argumentIndex, manualWrite.arguments.length);
     expect(entry['minor_units'], -2451);
     expect(entry['currency_code'], 'INR');
     expect(entry['currency_precision'], 2);
