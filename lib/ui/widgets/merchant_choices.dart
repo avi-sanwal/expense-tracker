@@ -92,7 +92,12 @@ final class _MerchantChoicesState extends State<MerchantChoices> {
       for (final choice in MerchantChoice.values)
         RadioListTile<MerchantChoice>(
           contentPadding: EdgeInsets.zero,
-          title: Text(choice == MerchantChoice.allow ? 'Allow' : 'Skip'),
+          title: Semantics(
+            label: '${choice == MerchantChoice.allow ? 'Allow' : 'Skip'} '
+                '${lookup ? 'live merchant lookup' : 'merchant correction sharing'}',
+            excludeSemantics: true,
+            child: Text(choice == MerchantChoice.allow ? 'Allow' : 'Skip'),
+          ),
           value: choice,
           groupValue: current,
           onChanged: _loading || _saving || _failed ? null : (value) {
@@ -110,12 +115,12 @@ final class _MerchantChoicesState extends State<MerchantChoices> {
       const Text('These choices are optional. You can change them in Settings.'),
       if (widget.availability.lookup) ...[
         Semantics(header: true, child: const Text('Live merchant lookup')),
-        Text('When an eligible merchant is unresolved, send its public catalog identifier to $recipient to look up a category. No transaction details or private names are sent. The service can see your network address.'),
+        Text('When an eligible merchant is unresolved, send a hash of its public catalog ID to $recipient to look up a category. No transaction details or private names are sent. The service can see your network address.'),
         _choices(_lookup, lookup: true),
       ],
       if (widget.availability.sharing) ...[
         Semantics(header: true, child: const Text('Share merchant corrections')),
-        Text('Preview and choose whether to share a public merchant identifier and built-in category with $recipient each time. Reports are recorded immediately. No private categories or transaction details are sent.'),
+        Text('Preview and choose whether to share a hash of a public catalog ID and a built-in category with $recipient each time. Reports are recorded immediately. No private categories or transaction details are sent.'),
         const Text('When enough reports agree, the category may appear in live lookups before a maintainer verifies it.'),
         _choices(_sharing, lookup: false),
       ],
