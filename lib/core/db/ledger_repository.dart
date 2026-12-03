@@ -89,30 +89,20 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
 
 /// Persistence for the new ledger. Callers provide the app's existing connection.
 class LedgerRepository {
-  LedgerRepository(Database db) : _db = db;
+  LedgerRepository(this._db);
 
-  /// Use only within the callback that owns [transaction].
-  LedgerRepository.inTransaction(Transaction transaction) : _db = transaction;
-
-  final DatabaseExecutor _db;
+  final Database _db;
 
   Future<void> seedCategories(BuiltInCategoryCatalog catalog) async {
-    Future<void> seed(DatabaseExecutor executor) async {
+    await _db.transaction((transaction) async {
       for (final category in catalog.categories) {
-        await executor.insert('ledger_categories', {
+        await transaction.insert('ledger_categories', {
           'id': category.uuid,
           'name': category.primaryName,
           'primary_label': category.primaryLabel,
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
-    }
-
-    final executor = _db;
-    if (executor is Database) {
-      await executor.transaction(seed);
-    } else {
-      await seed(executor);
-    }
+    });
   }
 
   Future<int> categoryCount() async =>
