@@ -81,6 +81,10 @@ void main() {
     expect(saved.name, 'Form 16 2025');
     expect(saved.primaryLabel, 'Class 10 2025');
     expect(saved.reportingLabelOverride, 'Form 16 2025');
+    await repository.updateCustomCategory(
+      id: ordinary, name: 'Card 1234', primaryLabel: 'Class 10 2025',
+    );
+    expect((await repository.categories()).singleWhere((row) => row.id == ordinary).name, 'Card 1234');
   });
 
   test('rejects full numbers in private category text without changing saved data', () async {
@@ -88,6 +92,8 @@ void main() {
     final id = await repository.createCustomCategory(name: 'Sample', primaryLabel: 'Personal');
     await repository.setCategoryReportingLabelOverride(id: id, label: 'Family');
     for (final invalid in [
+      'Card 1234 5678',
+      'Account 1234 5678',
       'Card 1234567890123456',
       'Card 1234 5678 9012 3456',
       'Card 1234-5678-9012-3456',
