@@ -297,6 +297,59 @@ void main() {
     expect(requestBody, isNot(contains('refund')));
     expect(requestBody, isNot(contains('savings')));
   });
+
+  testWidgets('advisors retain signed linked refunds without exposing private categories', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
+    final offline = _RecordingOfflineModel();
+    addTearDown(offline.dispose);
+    final now = DateTime.now();
+    final current = DateTime(now.year, now.month, 10);
+    final previous = DateTime(now.year, now.month - 1, 10);
+    const privateCategoryId = '2f49ea1c-3f8c-4b5b-bbc2-57d33cc58034';
+    String? requestBody;
+    final requestReceived = Completer<void>();
+    await http.runWithClient(() async {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: ReportsScreen(
+        entries: [
+          _entry(id: 'purchase', minorUnits: -10000, date: previous,
+              categoryId: privateCategoryId, merchant: 'Private purchase'),
+          _entry(id: 'refund', minorUnits: 8000, date: current, categoryId: null,
+              treatment: LedgerEntryTreatment.refund, merchant: 'Private refund'),
+          _entry(id: 'food', minorUnits: -3000, date: current, categoryId: foodId),
+        ],
+        duplicateReviews: const [], transferLinks: const [],
+        refundLinks: const [(refundEntryId: 'refund', expenseEntryId: 'purchase', componentKind: null)],
+        monthlyLimit: 1000, onRefresh: () {}, offlineModel: offline,
+      ))));
+      await tester.pumpAndSettle();
+      final tips = find.text('Get offline tips');
+      await tester.scrollUntilVisible(tips, 180);
+      await tester.ensureVisible(tips);
+      await tester.pumpAndSettle();
+      await tester.tap(tips);
+      await tester.pumpAndSettle();
+      final suggestions = find.text('Get AI Suggestions');
+      await tester.scrollUntilVisible(suggestions, 180);
+      await tester.ensureVisible(suggestions);
+      await tester.pumpAndSettle();
+      await tester.tap(suggestions);
+      await tester.runAsync(() => requestReceived.future.timeout(const Duration(seconds: 10)));
+      await tester.pumpAndSettle();
+    }, () => MockClient((request) async {
+      requestBody = request.body;
+      requestReceived.complete();
+      return http.Response(jsonEncode({'candidates': [
+        {'content': {'parts': [{'text': 'Sample advice'}]}}
+      ]}), 200);
+    }));
+    for (final prompt in [offline.prompt, requestBody]) {
+      expect(prompt, contains('INR: -₹50'));
+      expect(prompt, contains('INR / Other: -₹80'));
+      expect(prompt, contains('INR / Food & Dining: ₹30'));
+      expect(prompt, isNot(contains(privateCategoryId)));
+      expect(prompt, isNot(contains('Private')));
+    }
+  });
 }
 
 LedgerEntry _entry({

@@ -116,7 +116,6 @@ class AiAdvisorService {
         () => <String, BigInt>{},
       );
       for (final categoryEntry in currencyEntry.value.entries) {
-        if (categoryEntry.value <= BigInt.zero) continue;
         final label = publicCategoryLabels.contains(categoryEntry.key)
             ? categoryEntry.key
             : 'Other';
@@ -140,7 +139,9 @@ class AiAdvisorService {
     final categoryLines = <String>[];
     for (final currency in currencies) {
       final totals = sharedTotals[currency] ?? const <String, BigInt>{};
-      final categories = totals.entries.toList()
+      final categories = totals.entries
+          .where((entry) => entry.value != BigInt.zero)
+          .toList()
         ..sort((first, second) => first.key.compareTo(second.key));
       categoryLines.addAll(categories.map((entry) =>
           '- ${_currencyLabel(currency)} / ${entry.key}: '
