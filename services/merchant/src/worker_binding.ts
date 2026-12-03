@@ -9,6 +9,8 @@ type ConfigurationFields = Pick<ContributionDependencies,
   'enabled' | 'builtInCategoryIds' | 'policy' | 'nowMillis' | 'accessToken' | 'fetcher'>;
 export type MerchantWriteConfiguration = ConfigurationFields & {
   limits: Parameters<typeof reserveVerification>[2];
+  // Operator-verified exclusive capacity after reserving provider headroom.
+  providerDailyCapacity: number;
 };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,12 +35,17 @@ function validated(configuration: MerchantWriteConfiguration): MerchantWriteConf
   const signers = Object.entries(policy.allowedSignersByVersion);
   const validBudget = (value: number) =>
     Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000_000;
+  // A provider window of up to 25 hours can overlap three UTC budget days.
+  // Verify the actual reset and available capacity before activation.
   if (builtInCategoryIds.size === 0 || builtInCategoryIds.size > 1_000 ||
       [...builtInCategoryIds].some((id) => !uuidPattern.test(id)) ||
+      !validBudget(configuration.providerDailyCapacity) ||
       !validBudget(limits.global) || !validBudget(limits.merchant) ||
+      limits.global > 1_000 || limits.merchant > limits.global ||
+      limits.global * 3 > configuration.providerDailyCapacity ||
       !packagePattern.test(policy.packageName) || policy.packageName.length > 255 ||
-      !Number.isSafeInteger(policy.maxAgeMillis) || policy.maxAgeMillis < 0 ||
-      !Number.isSafeInteger(policy.maxFutureSkewMillis) || policy.maxFutureSkewMillis < 0 ||
+      !Number.isSafeInteger(policy.maxAgeMillis) || policy.maxAgeMillis < 1 || policy.maxAgeMillis > 300_000 ||
+      !Number.isSafeInteger(policy.maxFutureSkewMillis) || policy.maxFutureSkewMillis < 0 || policy.maxFutureSkewMillis > 30_000 ||
       signers.length === 0 || signers.some(([version, values]) =>
         !/^[1-9][0-9]{0,18}$/.test(version) || BigInt(version) > 9_223_372_036_854_775_807n ||
         !Array.isArray(values) || values.length === 0 || values.some((value) => !signerPattern.test(value))) ||

@@ -33,11 +33,24 @@ it('rejects invalid write policy, allowlist and budgets before verification', as
   for (const invalid of [
     { ...config, builtInCategoryIds: new Set(['synthetic-private-label']) },
     { ...config, limits: { global: 0, merchant: 1 } },
+    { ...config, providerDailyCapacity: 0 },
+    { ...config, providerDailyCapacity: Number.NaN },
+    { ...config, providerDailyCapacity: 20, limits: { global: 7, merchant: 1 } },
+    { ...config, providerDailyCapacity: 10000, limits: { global: 1001, merchant: 1 } },
+    { ...config, limits: { global: 10, merchant: 11 } },
+    { ...config, policy: { ...config.policy, maxAgeMillis: 300001 } },
+    { ...config, policy: { ...config.policy, maxAgeMillis: 0 } },
+    { ...config, policy: { ...config.policy, maxFutureSkewMillis: 30001 } },
     { ...config, policy: { ...config.policy, allowedSignersByVersion: {} } },
   ]) {
     expect(() => createMerchantWorker(invalid)).toThrow('Invalid merchant write configuration');
   }
+  const missingCapacity = { ...config };
+  Reflect.deleteProperty(missingCapacity, 'providerDailyCapacity');
+  expect(() => createMerchantWorker(missingCapacity)).toThrow('Invalid merchant write configuration');
   expect(tokens).toEqual([]);
+  expect(() => createMerchantWorker({ ...config, providerDailyCapacity: 20, limits: { global: 6, merchant: 6 },
+    policy: { ...config.policy, maxAgeMillis: 300000, maxFutureSkewMillis: 30000 } })).not.toThrow();
 });
 
 it('binds D1 admission, budget, and exact atomic contribution with fresh attestations', async () => {
@@ -94,6 +107,25 @@ it('rejects unregistered and multi merchants before verification and enforces bu
   expect(verification.tokens).toEqual([known.integrityToken]);
 });
 
+it('serves the newly accepted mapping immediately after five distinct attested reports', async () => {
+  const digest = '9'.repeat(64);
+  const reports = Array.from({ length: 5 }, (_, index) => ({
+    ...contribution(digest, `00000000-0000-4000-8000-00000000000${index + 1}`),
+    integrityToken: `fresh-report-${index + 1}`,
+  }));
+  const verification = await fakeVerification(reports);
+  await addMerchant('realtime-consensus', digest, 'single');
+  const worker = createMerchantWorker(verification.config);
+  for (const report of reports) expect((await worker.fetch(request(report), env)).status).toBe(200);
+  const response = await worker.fetch(new Request('https://example.invalid/v1/merchants/lookup', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: digest,
+  }), env);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ categoryId, status: 'accepted', revision: 1 });
+  expect(verification.tokens).toEqual(reports.map((report) => report.integrityToken));
+  expect(await env.DB.prepare('SELECT count FROM tallies WHERE merchant_id = ?').bind('realtime-consensus').first('count')).toBe(5);
+});
+
 function request(envelope: ContributionEnvelope) {
   return new Request(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -129,6 +161,7 @@ async function fakeVerification(envelopes: ContributionEnvelope[]) {
     enabled: true,
     builtInCategoryIds: new Set([categoryId, otherCategory]),
     limits: { global: 20, merchant: 8 },
+    providerDailyCapacity: 100,
     policy,
     nowMillis: () => now,
     accessToken: async () => 'synthetic-credential',
