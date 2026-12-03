@@ -88,12 +88,14 @@ final class LedgerSpendingReport {
           (entry.possibleDuplicate || duplicateDecisions.containsKey(entry.id));
       final linkedTransfer = linkedTransferIds.contains(entry.id);
       final amount = entry.confirmedAmount ?? observation.amount;
-      final unresolvedTreatment = !linkedTransfer &&
-          (treatment == null || treatment == LedgerEntryTreatment.transfer);
+      final requiresTransferMatch =
+          treatment == null || treatment == LedgerEntryTreatment.transfer;
+      final requiresTreatmentReview = requiresTransferMatch && !linkedTransfer;
+      final needsOtherReview = entry.needsReview && !requiresTransferMatch;
       final invalidExpenseDirection =
           treatment == LedgerEntryTreatment.expense &&
           amount != null && amount.minorUnits >= 0;
-      if (entry.needsReview || pendingDuplicate || unresolvedTreatment ||
+      if (needsOtherReview || pendingDuplicate || requiresTreatmentReview ||
           amount == null || invalidExpenseDirection) {
         reviewEntries.add(entry);
       }

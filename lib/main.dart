@@ -257,13 +257,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
 
   Future<void> _openQuickLogSheet() async {
-    final rules = await _db.getCategoryRules();
-    if (!mounted) return;
-    final result = await showQuickLogSheet(
-      context,
-      learnedRules: rules.userOwned,
-      modelGeneratedRules: rules.modelGenerated,
-    );
+    final result = await showQuickLogSheet(context);
     if (!mounted || result == null) return;
     await _reload();
     if (!mounted) return;
@@ -276,14 +270,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     messenger.showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
-  Future<void> _openTransaction(LedgerEntry transaction) async {
-    final result = await showTransactionDetailsSheet(context, transaction);
+  Future<void> _openTransaction(
+    LedgerEntry transaction,
+    ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
+        matchedTransfer,
+  ) async {
+    final result = await showTransactionDetailsSheet(
+      context,
+      transaction,
+      matchedTransfer: matchedTransfer,
+    );
     if (!mounted || result == null) return;
     await _reload();
     if (!mounted) return;
     final deletedEntry = result.deletedEntry;
     if (deletedEntry == null) {
-      _showMessage('Transaction saved.');
+      _showMessage(result.message);
       return;
     }
     _showMessage('Transaction deleted.', action: SnackBarAction(
@@ -470,8 +472,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     await _resolveDuplicate(candidate.id, decision, recorded: recorded, originalId: original?.id);
   }
 
-  Widget _duplicateSummary(String label, LedgerEntry entry) {
+  String _accountLabel(LedgerEntry entry) {
     final account = _accounts.where((account) => account.id == entry.userSelectedAccountId).firstOrNull;
+    return account?.alias ?? account?.institution ?? (account == null ? 'Unassigned' : 'Account');
+  }
+
+  Widget _duplicateSummary(String label, LedgerEntry entry) {
     final date = ledgerReportingDay(entry);
     final source = switch (entry.observation.provenance.source) {
       LedgerEntrySource.manual => 'Manual entry',
@@ -487,7 +493,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         Text(entry.observation.merchantLabel ?? 'Transaction'),
         Text(date == null ? 'Date unknown' : DateFormat.yMMMd().format(date)),
         Text(_entryAmount(entry)),
-        Text(account?.alias ?? account?.institution ?? (account == null ? 'Unassigned' : 'Account')),
+        Text(_accountLabel(entry)),
         Text(source),
       ],
     );
@@ -531,6 +537,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
     final reviews = {
       for (final review in _duplicateReviews) review.candidateEntryId: review,
+    };
+    final entriesById = {for (final entry in _items) entry.id: entry};
+    final transfersByEntryId = <String, TransferLink>{
+      for (final link in _transferLinks) ...{
+        link.outgoingEntryId: link,
+        link.incomingEntryId: link,
+      },
     };
     final monthlyLimit = parseRupeesToPaise(_monthlyLimit.toStringAsFixed(2));
     final yearlyLimit = parseRupeesToPaise(_yearlyLimit.toStringAsFixed(2));
@@ -586,7 +599,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           )
         else
           for (final entry in displayItems)
-            _buildEntry(entry, reviews[entry.id], reviewIds.contains(entry.id)),
+            _buildEntry(
+              entry,
+              reviews[entry.id],
+              reviewIds.contains(entry.id),
+              transfersByEntryId[entry.id],
+              entriesById,
+            ),
       ],
     );
   }
@@ -595,14 +614,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     LedgerEntry entry,
     DuplicateReview? review,
     bool needsReview,
+    TransferLink? transferLink,
+    Map<String, LedgerEntry> entriesById,
   ) {
     final observation = entry.observation;
     final date = ledgerReportingDay(entry);
     final decision = review?.decision;
     final pending = decision == null &&
         (entry.possibleDuplicate || review != null);
-    final isUnlinkedTransfer = entry.userSelectedTreatment == LedgerEntryTreatment.transfer &&
-        !_transferLinks.any((link) => link.outgoingEntryId == entry.id || link.incomingEntryId == entry.id);
+    final otherEntry = transferLink == null
+        ? null
+        : entriesById[entry.id == transferLink.outgoingEntryId
+            ? transferLink.incomingEntryId
+            : transferLink.outgoingEntryId];
+    final matchedTransfer = transferLink == null || otherEntry == null
+        ? null
+        : (
+            link: transferLink,
+            otherEntry: otherEntry,
+            otherAccountLabel: _accountLabel(otherEntry),
+          );
     return Card(
       child: Column(children: [
         ListTile(
@@ -610,13 +641,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text([
             date == null ? 'Date unknown' : DateFormat.yMMMd().format(date),
-            entry.userSelectedTreatment?.name.toUpperCase() ?? 'Treatment unconfirmed',
-            if (isUnlinkedTransfer) 'No matched leg',
+            if (transferLink != null)
+              'Matched transfer'
+            else
+              entry.userSelectedTreatment?.name.toUpperCase() ?? 'Treatment unconfirmed',
+            if (transferLink == null && entry.userSelectedTreatment == LedgerEntryTreatment.transfer)
+              'No matched leg',
             if (pending) 'Possible duplicate (excluded from totals)',
             if (decision == DuplicateReviewDecision.duplicate) 'Duplicate (excluded from totals)',
             if (needsReview && !pending) 'Needs review',
           ].join(' · ')),
-          onTap: () => _openTransaction(entry),
+          onTap: () => _openTransaction(entry, matchedTransfer),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

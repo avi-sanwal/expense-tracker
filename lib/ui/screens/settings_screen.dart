@@ -210,7 +210,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: ListTile(
             title: const Text('Category rules'),
-            subtitle: const Text('View prebuilt rules and manage your saved rules.'),
+            subtitle: const Text('Manage local rules. They are not applied to new ledger entries yet.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const CategoryRulesScreen()),

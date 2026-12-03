@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/db/ledger_repository.dart';
+import '../../core/logging/app_logger.dart';
 import '../../models/account_identity.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
@@ -10,25 +12,36 @@ import '../../modules/categories/built_in_category_catalog.dart';
 import '../format_ledger_money.dart';
 
 class TransactionDetailsResult {
-  const TransactionDetailsResult({this.deletedEntry});
+  const TransactionDetailsResult({
+    this.deletedEntry,
+    this.message = 'Transaction saved.',
+  });
   final DeletedLedgerEntry? deletedEntry;
+  final String message;
 }
 
 Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   BuildContext context,
-  LedgerEntry transaction,
-) => showModalBottomSheet<TransactionDetailsResult>(
+  LedgerEntry transaction, {
+  ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
+      matchedTransfer,
+}) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
   isDismissible: false,
   enableDrag: false,
-  builder: (_) => _TransactionDetailsSheet(transaction: transaction),
+  builder: (_) => _TransactionDetailsSheet(
+    transaction: transaction,
+    matchedTransfer: matchedTransfer,
+  ),
 );
 
 class _TransactionDetailsSheet extends StatefulWidget {
-  const _TransactionDetailsSheet({required this.transaction});
+  const _TransactionDetailsSheet({required this.transaction, this.matchedTransfer});
   final LedgerEntry transaction;
+  final ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
+      matchedTransfer;
 
   @override
   State<_TransactionDetailsSheet> createState() => _TransactionDetailsSheetState();
@@ -53,7 +66,11 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   @override
   void initState() {
     super.initState();
-    _loadChoices();
+    if (widget.matchedTransfer == null) {
+      _loadChoices();
+    } else {
+      _loading = false;
+    }
   }
 
   Future<void> _loadChoices() async {
@@ -230,6 +247,38 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     }
   }
 
+  Future<void> _unlinkTransfer() async {
+    final matched = widget.matchedTransfer;
+    if (_busy || matched == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      await repository.unlinkTransfer(
+        outgoingEntryId: matched.link.outgoingEntryId,
+        incomingEntryId: matched.link.incomingEntryId,
+      );
+      if (mounted) {
+        Navigator.pop(context, const TransactionDetailsResult(
+          message: 'Transfer unlinked. Review both entries.',
+        ));
+      }
+    } on StateError {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'This transfer changed. Close and reopen its details.';
+      });
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not unlink transfer');
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'Could not unlink the transfer. Please try again.';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final entry = widget.transaction;
@@ -244,6 +293,18 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
             ? observation.sourceDate?.toLocal() : observation.sourceDate);
     final date = sourceDate == null ? 'Unknown' : DateFormat.yMMMd().format(sourceDate);
     final capture = observation.capturedAt;
+    final matched = widget.matchedTransfer;
+    final otherObservation = matched?.otherEntry.observation;
+    final otherMoney = otherObservation?.amount;
+    final otherAmount = otherMoney == null
+        ? 'Unknown'
+        : formatLedgerMinorUnits(
+            BigInt.from(otherMoney.minorUnits),
+            (currencyCode: otherMoney.currencyCode, currencyPrecision: otherMoney.currencyPrecision),
+          );
+    final otherDate = otherObservation?.sourceCivilDate ??
+        (otherObservation?.sourceDatePrecision == LedgerEntryDatePrecision.instant
+            ? otherObservation?.sourceDate?.toLocal() : otherObservation?.sourceDate);
     final reportDay = _reportDate ?? _observedReportDay;
     final existingAmount = _existingAmount;
     final canEditAmount = existingAmount == null ||
@@ -282,7 +343,18 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
               if (capture != null)
                 Text('Captured: ${DateFormat.yMMMd().add_jm().format(capture.toLocal())}'),
               const SizedBox(height: 12),
-              if (_loading) const LinearProgressIndicator(semanticsLabel: 'Loading transaction choices')
+              if (matched != null) ...[
+                Text('Matched transfer', style: Theme.of(context).textTheme.titleMedium),
+                Text('Other transaction: ${otherObservation?.merchantLabel ?? 'Transaction'}'),
+                Text('Account: ${matched.otherAccountLabel}'),
+                Text('Observed amount: $otherAmount'),
+                Text('Source date: ${otherDate == null ? 'Unknown' : DateFormat.yMMMd().format(otherDate)}'),
+                const Text('Unlinking keeps both entries so you can review them.'),
+                OutlinedButton(
+                  onPressed: _busy ? null : _unlinkTransfer,
+                  child: const Text('Unlink transfer'),
+                ),
+              ] else if (_loading) const LinearProgressIndicator(semanticsLabel: 'Loading transaction choices')
               else ...[
                 DropdownButtonFormField<String>(
                   key: const Key('ledger-account'),
@@ -369,7 +441,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
               ],
               if (_error case final error?) Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
               const SizedBox(height: 12),
-              FilledButton(
+              if (matched == null) FilledButton(
                 onPressed: _busy || _loading || _loadFailed || _amountError != null ? null : _save,
                 child: Text(entry.needsReview && canMarkReviewed ? 'Save and mark reviewed' : 'Save changes'),
               ),

@@ -11,11 +11,7 @@ import '../../models/ledger_entry.dart';
 import '../../modules/ingestion/alert_parser.dart';
 import '../../modules/ingestion/ledger_intake.dart';
 
-Future<String?> showQuickLogSheet(
-  BuildContext context, {
-  required Map<String, String> learnedRules,
-  Map<String, String> modelGeneratedRules = const {},
-}) {
+Future<String?> showQuickLogSheet(BuildContext context) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,

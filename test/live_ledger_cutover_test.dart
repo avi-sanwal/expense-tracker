@@ -75,7 +75,7 @@ void main() {
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () async {
-                result = await showQuickLogSheet(context, learnedRules: {});
+                result = await showQuickLogSheet(context);
               },
               child: const Text('Open Quick Log'),
             ),
