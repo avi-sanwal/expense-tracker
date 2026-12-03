@@ -797,6 +797,9 @@ List<LedgerPaymentComponent> _paymentComponents(
 String _categoryText(String value) {
   final trimmed = value.trim();
   if (trimmed.isEmpty) throw ArgumentError('Category text must not be blank.');
+  if (containsExternalNumberInCategoryText(trimmed)) {
+    throw ArgumentError('Category text must not contain an external number.');
+  }
   return trimmed;
 }
 
