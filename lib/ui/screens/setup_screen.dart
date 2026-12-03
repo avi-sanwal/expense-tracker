@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
 
+import '../../core/logging/app_logger.dart';
+import '../../models/app_preferences.dart';
 import '../../modules/ai_advisor/offline_model_service.dart';
 import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
@@ -9,6 +12,9 @@ typedef SetupCompletion = Future<void> Function({
   required double yearlyLimit,
   required bool telemetryEnabled,
 });
+typedef SetupProgress = Future<void> Function({
+  required SetupStep step, double? monthlyLimit, double? yearlyLimit,
+});
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({
@@ -17,6 +23,8 @@ class SetupScreen extends StatefulWidget {
     required this.yearlyLimit,
     required this.telemetryRecipient,
     required this.onFinish,
+    required this.onProgress,
+    this.initialStep = SetupStep.welcome,
     this.offlineModel,
   });
 
@@ -24,6 +32,8 @@ class SetupScreen extends StatefulWidget {
   final double yearlyLimit;
   final String? telemetryRecipient;
   final SetupCompletion onFinish;
+  final SetupProgress onProgress;
+  final SetupStep initialStep;
   final OfflineModelService? offlineModel;
 
   @override
@@ -34,7 +44,9 @@ class _SetupScreenState extends State<SetupScreen> {
   final _budgetForm = GlobalKey<FormState>();
   late final _monthly = TextEditingController(text: _limitText(widget.monthlyLimit));
   late final _yearly = TextEditingController(text: _limitText(widget.yearlyLimit));
-  bool _showOptions = false;
+  late SetupStep _step = widget.initialStep;
+  late double _savedMonthly = widget.monthlyLimit;
+  late double _savedYearly = widget.yearlyLimit;
   bool _telemetryEnabled = false;
   bool _saving = false;
   bool _saveFailed = false;
@@ -55,13 +67,32 @@ class _SetupScreenState extends State<SetupScreen> {
         : null;
   }
 
-  void _continue() {
-    if (!_budgetForm.currentState!.validate()) return;
+  Future<void> _move(SetupStep next, {bool saveTargets = false}) async {
+    if (_saving) return;
+    if (saveTargets && !_budgetForm.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
-    setState(() {
-      _saveFailed = false;
-      _showOptions = true;
-    });
+    final monthly = saveTargets ? double.parse(_monthly.text.trim()) : null;
+    final yearly = saveTargets ? double.parse(_yearly.text.trim()) : null;
+    setState(() { _saving = true; _saveFailed = false; });
+    try {
+      await widget.onProgress(step: next, monthlyLimit: monthly, yearlyLimit: yearly);
+      if (!mounted) return;
+      setState(() {
+        _step = next;
+        if (monthly != null && yearly != null) {
+          _savedMonthly = monthly;
+          _savedYearly = yearly;
+        }
+      });
+    } on DatabaseException {
+      _showSaveFailure('Could not save setup progress');
+    } on StateError {
+      _showSaveFailure('Could not save setup progress');
+    } on ArgumentError {
+      _showSaveFailure('Could not save setup progress');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _finish({required bool useExistingLimits}) async {
@@ -72,16 +103,24 @@ class _SetupScreenState extends State<SetupScreen> {
     });
     try {
       await widget.onFinish(
-        monthlyLimit: useExistingLimits ? widget.monthlyLimit : double.parse(_monthly.text.trim()),
-        yearlyLimit: useExistingLimits ? widget.yearlyLimit : double.parse(_yearly.text.trim()),
+        monthlyLimit: _savedMonthly,
+        yearlyLimit: _savedYearly,
         telemetryEnabled: !useExistingLimits && widget.telemetryRecipient != null && _telemetryEnabled,
       );
-    } on Exception {
-      if (!mounted) return;
-      setState(() => _saveFailed = true);
+    } on DatabaseException {
+      _showSaveFailure('Could not finish setup');
+    } on StateError {
+      _showSaveFailure('Could not finish setup');
+    } on ArgumentError {
+      _showSaveFailure('Could not finish setup');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _showSaveFailure(String message) {
+    AppLogger.error('SetupScreen', message);
+    if (mounted) setState(() => _saveFailed = true);
   }
 
   Widget _limitField(TextEditingController controller, String label) => TextFormField(
@@ -107,31 +146,10 @@ class _SetupScreenState extends State<SetupScreen> {
   );
 
   Widget _options(BuildContext context) {
-    final theme = Theme.of(context);
     final recipient = widget.telemetryRecipient;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Automatic expense logging', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 4),
-        const Text(
-          'Optional. Choose the apps whose notifications to read, then grant '
-          'notification access in Android settings. You can always log expenses manually.',
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton(
-              onPressed: _saving ? null : () => selectNotificationApps(context),
-              child: const Text('Select notification apps'),
-            ),
-            TextButton(
-              onPressed: _saving ? null : () => openNotificationAccessSettings(context),
-              child: const Text('Open Android settings'),
-            ),
-          ],
-        ),
         if (recipient != null) ...[
           const SizedBox(height: 12),
           const Divider(),
@@ -153,6 +171,21 @@ class _SetupScreenState extends State<SetupScreen> {
     );
   }
 
+  Widget _notifications() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('Optional. Android notification access applies broadly. The app processes only notifications from apps you select. This does not read SMS history. You can enter expenses manually.'),
+      OutlinedButton(
+        onPressed: _saving ? null : () => selectNotificationApps(context),
+        child: const Text('Select notification apps'),
+      ),
+      TextButton(
+        onPressed: _saving ? null : () => openNotificationAccessSettings(context),
+        child: const Text('Open Android settings'),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -170,18 +203,28 @@ class _SetupScreenState extends State<SetupScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Step ${_showOptions ? 2 : 1} of 2', style: theme.textTheme.labelMedium),
+                    Text('Step ${_step.index + 1} of 4', style: theme.textTheme.labelMedium),
                     const SizedBox(height: 8),
                     Semantics(
                       header: true,
                       liveRegion: true,
                       child: Text(
-                        _showOptions ? 'Choose optional features' : 'Set spending targets',
+                        switch (_step) {
+                          SetupStep.welcome => 'Welcome to Expense Log',
+                          SetupStep.notifications => 'Notification access',
+                          SetupStep.targets => 'Set spending targets',
+                          SetupStep.options => 'Choose optional features',
+                        },
                         style: theme.textTheme.headlineSmall,
                       ),
                     ),
                     const SizedBox(height: 16),
-                    if (_showOptions) _options(context) else _budgetFields(),
+                    switch (_step) {
+                      SetupStep.welcome => const Text('Your transactions and account details stay on this device. You can record expenses manually without granting access.'),
+                      SetupStep.notifications => _notifications(),
+                      SetupStep.targets => _budgetFields(),
+                      SetupStep.options => _options(context),
+                    },
                     if (_saveFailed) ...[
                       const SizedBox(height: 12),
                       Semantics(
@@ -194,20 +237,26 @@ class _SetupScreenState extends State<SetupScreen> {
                     ],
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: _saving ? null : _showOptions
-                          ? () => _finish(useExistingLimits: false)
-                          : _continue,
-                      child: Text(_saving ? 'Saving...' : _showOptions ? 'Finish setup' : 'Continue'),
+                      onPressed: _saving ? null : switch (_step) {
+                        SetupStep.welcome => () => _move(SetupStep.notifications),
+                        SetupStep.notifications => () => _move(SetupStep.targets),
+                        SetupStep.targets => () => _move(SetupStep.options, saveTargets: true),
+                        SetupStep.options => () => _finish(useExistingLimits: false),
+                      },
+                      child: Text(_saving ? 'Saving...' : switch (_step) {
+                        SetupStep.options => 'Finish setup',
+                        _ => 'Continue',
+                      }),
                     ),
                     TextButton(
-                      onPressed: _saving ? null : _showOptions
-                          ? () => setState(() {
-                              _saveFailed = false;
-                              _showOptions = false;
-                            })
-                          : () => _finish(useExistingLimits: true),
-                      child: Text(_showOptions ? 'Back' : 'Skip setup'),
+                      onPressed: _saving ? null : () => _finish(useExistingLimits: true),
+                      child: const Text('Skip setup'),
                     ),
+                    if (_step != SetupStep.welcome)
+                      TextButton(
+                        onPressed: _saving ? null : () => _move(SetupStep.values[_step.index - 1]),
+                        child: const Text('Back'),
+                      ),
                   ],
                 ),
               ),
