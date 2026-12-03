@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:expense_log_app/main.dart';
 import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/ui/screens/import_screen.dart';
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
+
+import 'support/ledger_category_asset.dart';
 
 final class _SampleFile extends PlatformFile {
   _SampleFile(this.statementRow);
@@ -47,10 +50,13 @@ class _SamplePicker extends FilePickerPlatform {
 }
 
 void main() {
-  testWidgets('a second IMPS import links an earlier persisted leg', (
+  testWidgets('an imported IMPS pair stays out of spending until unlinked and corrected', (
     tester,
   ) async {
     await HeuristicCategoriser.loadFromAsset();
+    installLedgerCategoryAsset();
+    final now = DateTime.now();
+    final day = '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
     const reference = '812345670123';
     const accountA = 'bef23719-2d1d-41c0-a18b-e574285182a7';
     const accountB = '61fd340f-b983-4d70-a018-6b584864fef8';
@@ -60,6 +66,7 @@ void main() {
     addTearDown(() => FilePickerPlatform.instance = previousPicker);
 
     const channel = MethodChannel('com.tekartik.sqflite');
+    const notifications = MethodChannel('com.expenselog/notifications_stream');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final previousFactory = databaseFactoryOrNull;
@@ -70,6 +77,7 @@ void main() {
     var entryStart = 0;
     var linkStart = 0;
     var transactionId = 0;
+    messenger.setMockMethodCallHandler(notifications, (_) async => null);
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map<Object?, Object?>?;
       final sql = args?['sql'] as String? ?? '';
@@ -81,6 +89,9 @@ void main() {
           return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM targets')) {
+            return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
+          }
           if (sql.contains('FROM ledger_accounts')) {
             return [
               {'id': accountA, 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Sample A'},
@@ -123,12 +134,35 @@ void main() {
               break;
           }
           return 1;
+        case 'update':
+          if (sql.startsWith('DELETE FROM ledger_transfers')) {
+            final before = links.length;
+            links.removeWhere((row) => row['outgoing_entry_id'] == values[0] &&
+                row['incoming_entry_id'] == values[1]);
+            return before - links.length;
+          }
+          final update = RegExp(r'^UPDATE ledger_entries SET (.+?) WHERE ').firstMatch(sql);
+          if (update == null) throw StateError('Unexpected database update.');
+          var index = 0;
+          final changes = <String, Object?>{};
+          for (final assignment in update.group(1)!.split(',')) {
+            final parts = assignment.split('=');
+            final column = parts.first.replaceAll('"', '').trim();
+            switch (parts.last.trim().toUpperCase()) {
+              case '?': changes[column] = values[index++];
+              case 'NULL': changes[column] = null;
+              default: throw StateError('Unexpected update value expression.');
+            }
+          }
+          entries.singleWhere((row) => row['id'] == values[index]).addAll(changes);
+          return 1;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
       }
     });
     addTearDown(() {
       messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(notifications, null);
       databaseFactory = previousFactory;
     });
 
@@ -160,21 +194,21 @@ void main() {
     }
 
     await importStatement(
-      '2026-01-02,Sample debit,24.51,,IMPS,$reference',
+      '$day,Sample debit,24.51,,IMPS,$reference',
       'Sample A · bankSavings',
     );
     expect(entries, hasLength(1));
     final debit = entries.single;
     expect(debit['selected_account_id'], accountA);
     expect(debit['minor_units'], -2451);
-    expect(debit['source_date'], '2026-01-02');
+    expect(debit['source_date'], day);
     expect(debit['source_reference_kind'], 'impsRrn');
     expect(debit['source_reference'], reference);
     expect(links, isEmpty);
     entryIdsRead.clear();
 
     await importStatement(
-      '2026-01-02,Sample credit,,24.51,IMPS,$reference',
+      '$day,Sample credit,,24.51,IMPS,$reference',
       'Sample B · bankSavings',
     );
     expect(entries, hasLength(2));
@@ -188,6 +222,76 @@ void main() {
     expect(links, [
       {'outgoing_entry_id': debit['id'], 'incoming_entry_id': credit['id']},
     ]);
+
+    Map<String, Object?> sourceFields(Map<String, Object?> row) => {
+      for (final key in [
+        'id', 'minor_units', 'currency_code', 'currency_precision', 'source',
+        'source_date', 'source_date_precision', 'source_civil_date',
+        'source_reference', 'source_reference_kind', 'captured_at', 'merchant_label',
+      ]) key: row[key],
+    };
+    final originalEvidence = entries.map(sourceFields).toList();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const MaterialApp(home: AppShell()));
+    await tester.pumpAndSettle();
+
+    Future<void> expectMonthlySpending(String amount) async {
+      final title = find.text('Monthly Expense Target');
+      await tester.scrollUntilVisible(title, -150, scrollable: find.byType(Scrollable).first);
+      final card = find.ancestor(of: title, matching: find.byType(Card));
+      expect(find.descendant(of: card, matching: find.textContaining('$amount /')), findsOneWidget);
+    }
+
+    final debitTile = find.widgetWithText(ListTile, 'Sample debit');
+    Future<void> revealDebit() async {
+      await tester.scrollUntilVisible(debitTile, 150, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(debitTile);
+      await tester.pumpAndSettle();
+    }
+
+    await expectMonthlySpending('\u20b90');
+    await revealDebit();
+    expect(find.descendant(of: debitTile, matching: find.textContaining('Matched transfer')), findsOneWidget);
+    expect(find.text('Needs Review (0)'), findsOneWidget);
+    await tester.tap(debitTile.hitTestable());
+    await tester.pumpAndSettle();
+    final details = find.ancestor(
+      of: find.text('Transaction details'), matching: find.byType(SingleChildScrollView),
+    );
+    expect(find.descendant(of: details, matching: find.textContaining('Sample credit')), findsOneWidget);
+    expect(find.descendant(of: details, matching: find.textContaining('Sample B')), findsOneWidget);
+    final unlink = find.text('Unlink transfer');
+    await tester.ensureVisible(unlink);
+    await tester.pumpAndSettle();
+    await tester.tap(unlink.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Transaction details'), findsNothing);
+    expect(links, isEmpty);
+    expect(entries, hasLength(2));
+    await revealDebit();
+    expect(find.descendant(of: debitTile, matching: find.textContaining('Treatment unconfirmed')), findsOneWidget);
+    expect(find.text('Needs Review (2)'), findsOneWidget);
+
+    await tester.tap(debitTile.hitTestable());
+    await tester.pumpAndSettle();
+    final treatment = find.byKey(const Key('ledger-treatment'));
+    await tester.ensureVisible(treatment);
+    await tester.pumpAndSettle();
+    await tester.tap(treatment.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Expense').hitTestable().last);
+    await tester.pumpAndSettle();
+    final save = find.text('Save and mark reviewed');
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save.hitTestable());
+    await tester.pumpAndSettle();
+
+    await expectMonthlySpending('\u20b924.51');
+    expect(debit['selected_treatment'], 'expense');
+    expect(credit['selected_treatment'], isNull);
+    expect(links, isEmpty);
+    expect(entries.map(sourceFields).toList(), originalEvidence);
   });
 }
 
