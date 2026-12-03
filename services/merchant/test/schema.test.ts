@@ -183,6 +183,7 @@ describe('local merchant database', () => {
     await env.DB.prepare('UPDATE current_mappings SET revision = 2 WHERE merchant_id = ?').bind('merchant-promotion').run();
     await accepted(3, '{"category-a":6}');
     await env.DB.prepare('UPDATE current_mappings SET revision = 2 WHERE merchant_id = ?').bind('merchant-promotion').run();
+    await expect(env.DB.prepare('DELETE FROM current_mappings WHERE merchant_id = ?').bind('merchant-promotion').run()).rejects.toThrow();
     await expect(env.DB.prepare('UPDATE current_mappings SET scope = ? WHERE merchant_id = ?').bind('other', 'merchant-promotion').run()).rejects.toThrow();
     await expect(env.DB.prepare('UPDATE current_mappings SET revision = 3 WHERE merchant_id = ?').bind('merchant-promotion').run()).rejects.toThrow();
     await expect(env.DB.prepare('INSERT OR REPLACE INTO current_mappings VALUES (?, ?, ?)').bind('merchant-promotion', 'scope', 3).run()).rejects.toThrow();
@@ -193,5 +194,18 @@ describe('local merchant database', () => {
       .bind('merchant-promotion', 'scope', 4, 'category-a', 'verified', 3, 'evidence').run();
     await env.DB.prepare('UPDATE current_mappings SET revision = 4 WHERE merchant_id = ?').bind('merchant-promotion').run();
     expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('merchant-promotion').first<{revision: number}>())?.revision).toBe(4);
+  });
+
+  it('permits verification of current accepted evidence despite a newer pending revision', async () => {
+    await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind('merchant-pending', 'digest-pending').run();
+    await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind('merchant-pending', 'scope', 1, 'category-a', 'accepted', 'policy', '{"category-a":5}').run();
+    await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('merchant-pending', 'scope', 1).run();
+    await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state) VALUES (?, ?, ?, ?, ?)')
+      .bind('merchant-pending', 'scope', 2, 'category-a', 'pending').run();
+    await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, candidate_revision, evidence_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind('merchant-pending', 'scope', 3, 'category-a', 'verified', 1, 'evidence').run();
+    await env.DB.prepare('UPDATE current_mappings SET revision = ? WHERE merchant_id = ?').bind(3, 'merchant-pending').run();
+    expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('merchant-pending').first<{revision: number}>())?.revision).toBe(3);
   });
 });

@@ -113,6 +113,10 @@ WHEN NEW.merchant_id <> OLD.merchant_id OR NEW.scope <> OLD.scope OR (NEW.revisi
    WHERE previous.merchant_id = OLD.merchant_id AND previous.scope = OLD.scope AND previous.revision = OLD.revision
      AND previous.state = 'verified' AND target.state = 'accepted')))
 BEGIN SELECT RAISE(ABORT, 'Mapping revision is not eligible'); END;
+CREATE TRIGGER current_mappings_audited_delete BEFORE DELETE ON current_mappings
+WHEN NOT EXISTS (SELECT 1 FROM verification_decisions d WHERE d.merchant_id = OLD.merchant_id
+  AND d.scope = OLD.scope AND d.revision = OLD.revision AND d.decision IN ('rejected', 'revoked'))
+BEGIN SELECT RAISE(ABORT, 'Mapping removal requires a decision'); END;
 CREATE TRIGGER verification_decisions_invalidate AFTER INSERT ON verification_decisions
 WHEN NEW.decision IN ('rejected', 'revoked')
 BEGIN
