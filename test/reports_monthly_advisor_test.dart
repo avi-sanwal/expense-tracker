@@ -330,6 +330,10 @@ void main() {
   });
 
   testWidgets('changed report requires a new preview before sending', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 2000);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
     final now = DateTime.now();
     var entries = [_entry(id: 'first', minorUnits: -1000, date: now, categoryId: foodId)];
@@ -350,10 +354,6 @@ void main() {
       })));
       await tester.pumpAndSettle();
       final suggestions = find.text('Get AI Suggestions');
-      final reportScrollable = find.descendant(
-        of: find.byType(ReportsScreen), matching: find.byType(Scrollable),
-      ).first;
-      await tester.scrollUntilVisible(suggestions, 180, scrollable: reportScrollable);
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
       expect(find.textContaining('to Gemini?'), findsOneWidget);
@@ -365,7 +365,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(requestCount, 0);
       expect(find.text('The report changed. Please review a new preview.'), findsOneWidget);
-      await tester.scrollUntilVisible(suggestions, 180, scrollable: reportScrollable);
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
       expect(find.textContaining('to Gemini?'), findsOneWidget);
