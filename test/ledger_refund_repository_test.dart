@@ -8,6 +8,68 @@ import 'package:sqflite/sqflite.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('refund target lookup uses one snapshot and exact remaining balances', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('credit', 100, 'refund');
+    fixture.add('purchase', -1000, 'expense');
+    fixture.entries['purchase']!['merchant_label'] = 'Sample purchase';
+    fixture.add('prior', 400, 'refund');
+    fixture.add('payment', -500, 'transfer');
+    fixture.add('incoming', 500, 'transfer');
+    fixture.add('fee-refund', 10, 'refund');
+    fixture.add('pending', -1000, 'expense');
+    fixture.add('wrong-currency', -1000, 'expense', currency: 'USD');
+    fixture.add('wrong-scale', -1000, 'expense', precision: 3);
+    fixture.add('too-small', -99, 'expense');
+    fixture.add('undated', -1000, 'expense', dated: false);
+    fixture.components.addAll([
+      {'entry_id': 'payment', 'kind': 'principal', 'minor_units': -200},
+      {'entry_id': 'payment', 'kind': 'interest', 'minor_units': -100},
+      {'entry_id': 'payment', 'kind': 'fee', 'minor_units': -140},
+    ]);
+    await repository.linkRefund(refundEntryId: 'prior', expenseEntryId: 'purchase');
+    await repository.linkRefund(
+      refundEntryId: 'fee-refund', expenseEntryId: 'payment',
+      componentKind: LedgerPaymentComponentKind.fee,
+    );
+    await repository.linkTransfer(outgoingEntryId: 'payment', incomingEntryId: 'incoming');
+    await repository.recordDuplicateCandidate(candidateEntryId: 'pending', originalEntryId: 'purchase');
+    fixture.snapshotReadTransactions.clear();
+
+    final targets = await repository.refundTargetsForEntry('credit');
+    expect({
+      for (final target in targets)
+        (target.entry.id, target.componentKind): target.remainingMinorUnits,
+    }, {
+      ('purchase', null): BigInt.from(600),
+      ('payment', LedgerPaymentComponentKind.interest): BigInt.from(100),
+      ('payment', LedgerPaymentComponentKind.fee): BigInt.from(130),
+    });
+    final purchase = targets.singleWhere((target) => target.entry.id == 'purchase');
+    expect(purchase.entry.observation.merchantLabel, 'Sample purchase');
+    expect(purchase.entry.observation.sourceDate, DateTime(2026, 1, 1));
+    expect(fixture.snapshotReadTransactions, hasLength(5));
+    expect(fixture.snapshotReadTransactions.toSet(), hasLength(1));
+    expect(fixture.snapshotReadTransactions.first, isNotNull);
+    expect(await repository.refundLinks(), hasLength(2));
+  });
+
+  test('refund target lookup requires a valid saved unlinked credit', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('already-linked', 100, 'refund');
+    fixture.add('unreviewed', 100, 'refund', needsReview: true);
+    fixture.add('undated', 100, 'refund', dated: false);
+    fixture.add('negative', -100, 'refund');
+    await repository.linkRefund(refundEntryId: 'already-linked', expenseEntryId: 'expense');
+
+    for (final id in ['missing', 'expense', 'already-linked', 'unreviewed', 'undated', 'negative']) {
+      await expectLater(repository.refundTargetsForEntry(id), throwsStateError, reason: id);
+    }
+  });
+
   test('partial refunds survive a new repository and cannot exceed expense', () async {
     final fixture = _RefundDatabase();
     final db = await fixture.open();
@@ -294,6 +356,7 @@ class _RefundDatabase {
   final components = <Map<String, Object?>>[];
   final duplicates = <Map<String, Object?>>[];
   final transfers = <Map<String, Object?>>[];
+  final snapshotReadTransactions = <Object?>[];
   int? transaction;
   int nextTransaction = 0;
   String? lastUpdateSql;
@@ -358,6 +421,18 @@ class _RefundDatabase {
         return null;
       case 'query':
         if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+        snapshotReadTransactions.add(args['transactionId']);
+        if (sql.contains('FROM ledger_payment_components AS component')) {
+          return [
+            for (final row in components)
+              {
+                ...row,
+                'effective_minor_units': entries[row['entry_id']]!['minor_units'],
+                'effective_currency_code': entries[row['entry_id']]!['currency_code'],
+                'effective_currency_precision': entries[row['entry_id']]!['currency_precision'],
+              },
+          ];
+        }
         if (sql.contains('FROM ledger_entries')) {
           if (values.isEmpty) return entries.values.toList();
           return [for (final id in values) if (entries.containsKey(id)) entries[id]!];

@@ -158,6 +158,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   List<LedgerEntry> _items = [];
   List<DuplicateReview> _duplicateReviews = [];
   List<TransferLink> _transferLinks = [];
+  List<RefundLink> _refundLinks = [];
   Map<String, LedgerPaymentSplit> _paymentSplitsByEntryId = {};
   List<Account> _accounts = [];
   bool _hasSnapshot = false;
@@ -221,6 +222,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           entries: await repository.entries(),
           duplicateReviews: await repository.duplicateCandidates(),
           transferLinks: await repository.transferLinks(),
+          refundLinks: await repository.refundLinks(),
           paymentSplitsByEntryId: await repository.paymentSplitsByEntryId(),
           accounts: await repository.accounts(),
         );
@@ -231,6 +233,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _items = snapshot.entries;
         _duplicateReviews = snapshot.duplicateReviews;
         _transferLinks = snapshot.transferLinks;
+        _refundLinks = snapshot.refundLinks;
         _paymentSplitsByEntryId = snapshot.paymentSplitsByEntryId;
         _accounts = snapshot.accounts;
         _monthlyLimit = targets['monthly']!;
@@ -268,6 +271,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         endDateExclusive: end,
         duplicateReviews: _duplicateReviews,
         transferLinks: _transferLinks,
+        refundLinks: _refundLinks,
         paymentSplitsByEntryId: _paymentSplitsByEntryId,
       );
 
@@ -714,6 +718,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         entries: _items,
         duplicateReviews: _duplicateReviews,
         transferLinks: _transferLinks,
+        refundLinks: _refundLinks,
         paymentSplitsByEntryId: _paymentSplitsByEntryId,
         monthlyLimit: _monthlyLimit,
         onRefresh: _reload,
@@ -794,9 +799,10 @@ class _TargetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pct = value >= limit
+    final progressUnits = value.isNegative ? BigInt.zero : value;
+    final pct = progressUnits >= limit
         ? 1.0
-        : ((value * BigInt.from(10000)) ~/ limit).toInt() / 10000;
+        : ((progressUnits * BigInt.from(10000)) ~/ limit).toInt() / 10000;
     final theme = Theme.of(context);
     final color = value > limit ? theme.colorScheme.error : (pct >= 0.8 ? Colors.amber[800] : theme.colorScheme.primary);
     final remaining = limit - value;
