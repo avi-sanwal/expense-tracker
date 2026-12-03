@@ -4,6 +4,16 @@ import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 
+enum DuplicateReviewDecision { duplicate, keepBoth }
+
+typedef DuplicateReview = ({
+  String candidateEntryId,
+  String originalEntryId,
+  DuplicateReviewDecision? decision,
+});
+
+typedef TransferLink = ({String outgoingEntryId, String incomingEntryId});
+
 Future<void> createLedgerSchema(DatabaseExecutor db) async {
   await db.execute('''CREATE TABLE ledger_categories (
     id TEXT PRIMARY KEY NOT NULL,
@@ -39,6 +49,32 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     selected_treatment TEXT,
     selected_category_id TEXT REFERENCES ledger_categories(id)
   )''');
+  await db.execute('''CREATE TABLE ledger_duplicate_reviews (
+    candidate_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
+    original_entry_id TEXT NOT NULL REFERENCES ledger_entries(id),
+    decision TEXT CHECK(decision IN ('duplicate', 'keepBoth')),
+    CHECK(candidate_entry_id <> original_entry_id)
+  )''');
+  await db.execute('''CREATE TABLE ledger_transfers (
+    outgoing_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
+    incoming_entry_id TEXT UNIQUE NOT NULL REFERENCES ledger_entries(id),
+    CHECK(outgoing_entry_id <> incoming_entry_id)
+  )''');
+  await db.execute('''CREATE TRIGGER ledger_transfer_distinct_legs
+    BEFORE INSERT ON ledger_transfers
+    WHEN EXISTS (
+      SELECT 1 FROM ledger_transfers
+      WHERE outgoing_entry_id = NEW.incoming_entry_id
+         OR incoming_entry_id = NEW.outgoing_entry_id
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'Entry already belongs to a transfer');
+    END''');
+  await db.execute('''CREATE TRIGGER ledger_transfer_immutable_legs
+    BEFORE UPDATE ON ledger_transfers
+    BEGIN
+      SELECT RAISE(ABORT, 'Unlink the transfer before changing its entries');
+    END''');
 }
 
 /// Persistence for the new ledger. Callers provide the app's existing connection.
@@ -163,6 +199,87 @@ class LedgerRepository {
         userSelectedCategoryId: row['selected_category_id'] as String?,
       );
     }).toList();
+  }
+
+  Future<void> recordDuplicateCandidate({
+    required String candidateEntryId,
+    required String originalEntryId,
+  }) async {
+    await _db.insert('ledger_duplicate_reviews', {
+      'candidate_entry_id': candidateEntryId,
+      'original_entry_id': originalEntryId,
+    });
+  }
+
+  Future<List<DuplicateReview>> duplicateCandidates() async {
+    final rows = await _db.query('ledger_duplicate_reviews');
+    return rows.map((row) {
+      final decision = row['decision'] as String?;
+      return (
+        candidateEntryId: row['candidate_entry_id'] as String,
+        originalEntryId: row['original_entry_id'] as String,
+        decision: decision == null
+            ? null
+            : DuplicateReviewDecision.values.byName(decision),
+      );
+    }).toList();
+  }
+
+  Future<void> resolveDuplicateCandidate({
+    required String candidateEntryId,
+    required DuplicateReviewDecision decision,
+  }) async {
+    final changed = await _db.update(
+      'ledger_duplicate_reviews',
+      {'decision': decision.name},
+      where: 'candidate_entry_id = ? AND decision IS NULL',
+      whereArgs: [candidateEntryId],
+    );
+    if (changed != 1) throw StateError('Duplicate review is no longer pending.');
+  }
+
+  Future<void> reopenDuplicateCandidate({
+    required String candidateEntryId,
+    required DuplicateReviewDecision decision,
+  }) async {
+    final changed = await _db.update(
+      'ledger_duplicate_reviews',
+      {'decision': null},
+      where: 'candidate_entry_id = ? AND decision = ?',
+      whereArgs: [candidateEntryId, decision.name],
+    );
+    if (changed != 1) throw StateError('Duplicate review decision has changed.');
+  }
+
+  /// Links two observed legs after the caller validates the transfer evidence.
+  Future<void> linkTransfer({
+    required String outgoingEntryId,
+    required String incomingEntryId,
+  }) async {
+    await _db.insert('ledger_transfers', {
+      'outgoing_entry_id': outgoingEntryId,
+      'incoming_entry_id': incomingEntryId,
+    });
+  }
+
+  Future<List<TransferLink>> transferLinks() async {
+    final rows = await _db.query('ledger_transfers');
+    return rows.map((row) => (
+      outgoingEntryId: row['outgoing_entry_id'] as String,
+      incomingEntryId: row['incoming_entry_id'] as String,
+    )).toList();
+  }
+
+  Future<void> unlinkTransfer({
+    required String outgoingEntryId,
+    required String incomingEntryId,
+  }) async {
+    final changed = await _db.delete(
+      'ledger_transfers',
+      where: 'outgoing_entry_id = ? AND incoming_entry_id = ?',
+      whereArgs: [outgoingEntryId, incomingEntryId],
+    );
+    if (changed != 1) throw StateError('Transfer link has changed.');
   }
 }
 
