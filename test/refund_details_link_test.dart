@@ -74,7 +74,7 @@ void main() {
 
   testWidgets('same-merchant targets show account and category and link the chosen entry', (tester) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
+    try {
     installLedgerCategoryAsset();
     final fixture = _RefundDetailsDatabase();
     fixture.entries.singleWhere((row) => row['id'] == 'purchase').addAll({
@@ -122,6 +122,9 @@ void main() {
     expect(find.textContaining('Account: Bills · ending 0123'), findsOneWidget);
     expect(find.textContaining('Category: Travel'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('Bills.*0123.*Travel', dotAll: true)), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
   });
 }
 
