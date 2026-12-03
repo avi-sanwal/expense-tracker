@@ -1,0 +1,41 @@
+name: Backup native test preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/preview-v1-backup-native
+
+permissions:
+  contents: read
+
+jobs:
+  native-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Flutter
+        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
+        with:
+          version: '3.50.0'
+          channel: stable
+      - name: Verify Flutter revision
+        run: test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Configure Flutter SDK for Gradle
+        run: |
+          flutter_sdk="$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")"
+          printf 'flutter.sdk=%s\n' "$flutter_sdk" > android/local.properties
+      - name: Run native unit tests
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
