@@ -152,17 +152,87 @@ void main() {
     expect(fixture.entries['credit']!['confirmed_amount_minor_units'], isNull);
     expect(await repository.refundLinks(), hasLength(1));
   });
+
+  for (final candidateId in ['expense', 'credit']) {
+    test('linked $candidateId cannot become a new duplicate candidate', () async {
+      final fixture = _RefundDatabase();
+      final repository = LedgerRepository(await fixture.open());
+      fixture.add('expense', -1000, 'expense');
+      fixture.add('credit', 300, 'refund');
+      fixture.add('other', -1000, 'expense');
+      await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+      await expectLater(repository.recordDuplicateCandidate(
+        candidateEntryId: candidateId, originalEntryId: 'other',
+      ), throwsStateError);
+      expect(await repository.duplicateCandidates(), isEmpty);
+      expect(await repository.refundLinks(), [
+        (refundEntryId: 'credit', expenseEntryId: 'expense', componentKind: null),
+      ]);
+    });
+
+    test('linked $candidateId cannot reopen a keep-both review', () async {
+      final fixture = _RefundDatabase();
+      final repository = LedgerRepository(await fixture.open());
+      fixture.add('expense', -1000, 'expense');
+      fixture.add('credit', 300, 'refund');
+      fixture.add('other', -1000, 'expense');
+      fixture.duplicates.add({'candidate_entry_id': candidateId,
+        'original_entry_id': 'other', 'decision': 'keepBoth'});
+      await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+      await expectLater(repository.reopenDuplicateCandidate(
+        candidateEntryId: candidateId, originalEntryId: 'other',
+        decision: DuplicateReviewDecision.keepBoth,
+      ), throwsStateError);
+      expect((await repository.duplicateCandidates()).single.decision,
+          DuplicateReviewDecision.keepBoth);
+      expect(await repository.refundLinks(), hasLength(1));
+    });
+  }
+
+  test('a linked entry can be the original of another duplicate candidate', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('credit', 300, 'refund');
+    fixture.add('other', -1000, 'expense');
+    await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+    await repository.recordDuplicateCandidate(candidateEntryId: 'other', originalEntryId: 'expense');
+    expect((await repository.duplicateCandidates()).single.originalEntryId, 'expense');
+    expect(await repository.refundLinks(), hasLength(1));
+  });
+
+  test('undo rejects restoring a duplicate review after its candidate is linked', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('credit', 300, 'refund');
+    fixture.add('original', -1000, 'expense');
+    fixture.duplicates.add({'candidate_entry_id': 'expense',
+      'original_entry_id': 'original', 'decision': 'duplicate'});
+    final snapshot = await repository.deleteEntry(
+      id: 'original', expected: (accountId: null,
+        treatment: LedgerEntryTreatment.expense, categoryId: null,
+        needsReview: false, possibleDuplicate: false),
+    );
+    await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+    await expectLater(repository.restoreDeletedEntry(snapshot), throwsStateError);
+    expect(fixture.entries.containsKey('original'), isFalse);
+    expect(await repository.duplicateCandidates(), isEmpty);
+    expect(await repository.refundLinks(), hasLength(1));
+  });
 }
 
 class _RefundDatabase {
   final entries = <String, Map<String, Object?>>{};
   final links = <Map<String, Object?>>[];
   final components = <Map<String, Object?>>[];
+  final duplicates = <Map<String, Object?>>[];
   int? transaction;
   int nextTransaction = 0;
   String? lastUpdateSql;
   Map<String, Map<String, Object?>>? savedEntries;
   List<Map<String, Object?>>? savedLinks;
+  List<Map<String, Object?>>? savedDuplicates;
 
   void add(String id, int amount, String treatment, {
     bool needsReview = false, bool dated = true,
@@ -205,12 +275,14 @@ class _RefundDatabase {
           expect(transaction, isNull);
           savedEntries = entries.map((key, value) => MapEntry(key, Map.of(value)));
           savedLinks = links.map(Map<String, Object?>.of).toList();
+          savedDuplicates = duplicates.map(Map<String, Object?>.of).toList();
           return {'transactionId': transaction = ++nextTransaction};
         }
         expect(sql, anyOf('COMMIT', 'ROLLBACK'));
         if (sql == 'ROLLBACK') {
           entries..clear()..addAll(savedEntries!);
           links..clear()..addAll(savedLinks!);
+          duplicates..clear()..addAll(savedDuplicates!);
         }
         transaction = null;
         return null;
@@ -220,7 +292,14 @@ class _RefundDatabase {
           if (values.isEmpty) return entries.values.toList();
           return [for (final id in values) if (entries.containsKey(id)) entries[id]!];
         }
-        if (sql.contains('FROM ledger_duplicate_reviews') || sql.contains('FROM ledger_transfers')) return <Map<String, Object?>>[];
+        if (sql.contains('FROM ledger_duplicate_reviews')) {
+          return duplicates.where((row) {
+            if (values.isEmpty) return true;
+            if (sql.contains(' OR ')) return row['candidate_entry_id'] == values[0] || row['original_entry_id'] == values[1];
+            return row['candidate_entry_id'] == values[0];
+          }).map(Map<String, Object?>.of).toList();
+        }
+        if (sql.contains('FROM ledger_transfers')) return <Map<String, Object?>>[];
         if (sql.contains('FROM ledger_payment_components')) {
           return components.where((row) => row['entry_id'] == values.first).toList();
         }
@@ -240,6 +319,10 @@ class _RefundDatabase {
           }).map(Map<String, Object?>.of).toList();
         }
       case 'insert':
+        if (sql.contains('INTO ledger_duplicate_reviews')) {
+          duplicates.add(_insertedRow(sql, values));
+          return 1;
+        }
         if (sql.contains('INTO ledger_entries')) {
           final row = _insertedRow(sql, values);
           entries[row['id'] as String] = row;
@@ -251,13 +334,24 @@ class _RefundDatabase {
           return 1;
         }
       case 'update':
+        if (sql.startsWith('UPDATE ledger_duplicate_reviews')) {
+          final matches = duplicates.where((row) => row['candidate_entry_id'] == values[0] &&
+              row['original_entry_id'] == values[1] && row['decision'] == values[2]).toList();
+          for (final row in matches) { row['decision'] = null; }
+          return matches.length;
+        }
         if (sql.startsWith('UPDATE ledger_entries')) {
           lastUpdateSql = sql;
           if (sql.contains('FROM ledger_refund_links') && links.isNotEmpty) return 0;
           throw StateError('Unexpected entry update: $sql');
         }
-        if (sql.startsWith('DELETE FROM ledger_duplicate_reviews') ||
-            sql.startsWith('DELETE FROM ledger_transfers')) return 0;
+        if (sql.startsWith('DELETE FROM ledger_duplicate_reviews')) {
+          final before = duplicates.length;
+          duplicates.removeWhere((row) => row['candidate_entry_id'] == values[0] ||
+              row['original_entry_id'] == values[1]);
+          return before - duplicates.length;
+        }
+        if (sql.startsWith('DELETE FROM ledger_transfers')) return 0;
         if (sql.startsWith('DELETE FROM ledger_entries')) {
           final removed = entries.remove(values[0]);
           links.removeWhere((row) => row['refund_entry_id'] == values[0] ||
