@@ -8,6 +8,7 @@ import '../../modules/ai_advisor/offline_model_service.dart';
 import '../../modules/ingestion/alert_parser.dart';
 import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
+import 'accounts_screen.dart';
 
 typedef SetupCompletion = Future<void> Function({
   required double monthlyLimit,
@@ -104,11 +105,11 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     final yearly = saveTargets ? double.parse(_yearly.text.trim()) : null;
     setState(() { _saving = true; _saveFailed = false; });
     try {
-      if (_step == SetupStep.assistance && next == SetupStep.targets &&
+      if (_step == SetupStep.assistance && next == SetupStep.accounts &&
           _assistanceChoice != AssistanceChoice.onDevice) await _reconcileOptOut();
       await widget.onProgress(step: next, monthlyLimit: monthly, yearlyLimit: yearly,
           assistanceChoice: _step == SetupStep.assistance ? _assistanceChoice : null,
-          saveAssistanceChoice: _step == SetupStep.assistance && next == SetupStep.targets);
+          saveAssistanceChoice: _step == SetupStep.assistance && next == SetupStep.accounts);
       if (!mounted) return;
       setState(() {
         _step = next;
@@ -303,6 +304,19 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     ],
   );
 
+  Widget _accounts() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('Accounts are optional and stay on this device. You can add them now or later in Settings.'),
+      OutlinedButton(
+        onPressed: _saving ? null : () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const AccountsScreen()),
+        ),
+        child: const Text('Manage accounts'),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -320,7 +334,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Step ${_step.index + 1} of 5', style: theme.textTheme.labelMedium),
+                    Text('Step ${_step.index + 1} of 6', style: theme.textTheme.labelMedium),
                     const SizedBox(height: 8),
                     Semantics(
                       header: true,
@@ -330,6 +344,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                           SetupStep.welcome => 'Welcome to Expense Log',
                           SetupStep.notifications => 'Notification access',
                           SetupStep.assistance => 'Choose assistance',
+                          SetupStep.accounts => 'Set up accounts',
                           SetupStep.targets => 'Set spending targets',
                           SetupStep.options => 'Choose optional features',
                         },
@@ -341,6 +356,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       SetupStep.welcome => const Text('Your transactions and account details stay on this device. You can record expenses manually without granting access.'),
                       SetupStep.notifications => _notifications(),
                       SetupStep.assistance => _assistance(),
+                      SetupStep.accounts => _accounts(),
                       SetupStep.targets => _budgetFields(),
                       SetupStep.options => _options(context),
                     },
@@ -359,7 +375,8 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       onPressed: _saving ? null : switch (_step) {
                         SetupStep.welcome => () => _move(SetupStep.notifications),
                         SetupStep.notifications => () => _move(SetupStep.assistance),
-                        SetupStep.assistance => _assistanceChoice == null ? null : () => _move(SetupStep.targets),
+                        SetupStep.assistance => _assistanceChoice == null ? null : () => _move(SetupStep.accounts),
+                        SetupStep.accounts => () => _move(SetupStep.targets),
                         SetupStep.targets => () => _move(SetupStep.options, saveTargets: true),
                         SetupStep.options => () => _finish(useExistingLimits: false),
                       },
@@ -372,9 +389,14 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       TextButton(
                         onPressed: _saving ? null : () {
                           setState(() => _assistanceChoice = null);
-                          _move(SetupStep.targets);
+                          _move(SetupStep.accounts);
                         },
                         child: const Text('Skip assistance'),
+                      ),
+                    if (_step == SetupStep.accounts)
+                      TextButton(
+                        onPressed: _saving ? null : () => _move(SetupStep.targets),
+                        child: const Text('Skip accounts'),
                       ),
                     TextButton(
                       onPressed: _saving ? null : () => _finish(useExistingLimits: true),

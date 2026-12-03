@@ -114,7 +114,7 @@ class AppDatabase {
       CREATE TABLE app_preferences (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         setup_completed INTEGER NOT NULL CHECK (setup_completed IN (0, 1)),
-        setup_step TEXT NOT NULL DEFAULT 'welcome' CHECK (setup_step IN ('welcome', 'notifications', 'assistance', 'targets', 'options')),
+        setup_step TEXT NOT NULL DEFAULT 'welcome' CHECK (setup_step IN ('welcome', 'notifications', 'assistance', 'accounts', 'targets', 'options')),
         assistance_choice TEXT CHECK (assistance_choice IS NULL OR assistance_choice IN ('onDevice', 'cloud', 'none')),
         telemetry_endpoint TEXT
       )

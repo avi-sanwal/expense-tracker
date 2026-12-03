@@ -38,6 +38,7 @@ Future<void> _reachTargets(WidgetTester tester) async {
   await _tap(tester, 'Continue');
   await _tap(tester, 'Continue');
   await _tap(tester, 'Skip assistance');
+  await _tap(tester, 'Skip accounts');
 }
 
 void main() {
@@ -167,6 +168,7 @@ void main() {
     expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 0.25);
     await _tap(tester, 'Continue');
     await _tap(tester, 'Continue');
+    await _tap(tester, 'Continue');
     await _tap(tester, 'Finish setup');
 
     expect(finished, isTrue);
@@ -279,6 +281,8 @@ void main() {
     await _tap(tester, 'Continue');
     expect(find.text('Choose assistance'), findsOneWidget);
     await _tap(tester, 'Skip assistance');
+    expect(find.text('Set up accounts'), findsOneWidget);
+    await _tap(tester, 'Skip accounts');
     expect(find.text('Set spending targets'), findsOneWidget);
     expect(enumerations, 1);
   });
