@@ -1,4 +1,4 @@
-type Contribution = { digest: string; categoryId: string; requestId: string; requestHash: string; expiresAt: number };
+type Contribution = { digest: string; categoryId: string; requestId: string; requestHash: string };
 type ConsensusPolicy = { version: string; minimum: number; numerator: number; denominator: number };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -13,7 +13,7 @@ export async function contribute(db: D1Database, input: Contribution, allowlist:
   if (!digestPattern.test(input.digest) || !digestPattern.test(input.requestHash) ||
       !uuid.test(input.categoryId) || !allowlist.has(input.categoryId) ||
       !/^[a-zA-Z0-9_-]{1,128}$/.test(input.requestId) ||
-      !Number.isSafeInteger(input.expiresAt) || input.expiresAt <= 0 || allowlist.size > 1000 ||
+      allowlist.size > 1000 ||
       !/^[a-zA-Z0-9_.-]{1,64}$/.test(policy.version) ||
       !Number.isSafeInteger(policy.minimum) || policy.minimum < 1 || policy.minimum > 1000000000 ||
       !Number.isSafeInteger(policy.numerator) || !Number.isSafeInteger(policy.denominator) ||
@@ -28,9 +28,10 @@ export async function contribute(db: D1Database, input: Contribution, allowlist:
     (byte) => byte.toString(16).padStart(2, '0')).join('');
   const owned = 'EXISTS (SELECT 1 FROM receipts WHERE request_id = ? AND operation_id = ?)';
   const winnerArgs = [merchantId, scope, policy.minimum, policy.denominator, policy.numerator, merchantId, scope];
-  await db.batch([
-    db.prepare("INSERT INTO receipts (request_id, request_hash, response, expires_at, operation_id) VALUES (?, ?, '{}', ?, ?) ON CONFLICT(request_id) DO NOTHING")
-      .bind(input.requestId, requestHash, input.expiresAt, operation),
+  const results = await db.batch<{request_hash: string; response: string}>([
+    db.prepare('DELETE FROM receipts WHERE request_id = ? AND expires_at <= unixepoch()').bind(input.requestId),
+    db.prepare("INSERT INTO receipts (request_id, request_hash, response, expires_at, operation_id) VALUES (?, ?, '{}', unixepoch() + 86400, ?) ON CONFLICT(request_id) DO NOTHING")
+      .bind(input.requestId, requestHash, operation),
     db.prepare(`INSERT INTO tallies (merchant_id, scope, category_id, count)
       SELECT ?, ?, ?, 1 WHERE ${owned}
       ON CONFLICT(merchant_id, scope, category_id) DO UPDATE SET count = count + 1`)
@@ -41,12 +42,32 @@ export async function contribute(db: D1Database, input: Contribution, allowlist:
       WHERE c.merchant_id = ? AND c.scope = ? AND r.state = 'accepted' AND ${owned}
       AND NOT EXISTS (SELECT 1 FROM (${winner}) w WHERE w.category_id = r.category_id)`)
       .bind(operation, merchantId, scope, input.requestId, operation, ...winnerArgs),
+    db.prepare(`INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision, source)
+      SELECT ? || ':candidate', r.merchant_id, r.scope, r.revision, 'rejected', 'consensus'
+      FROM mapping_revisions r JOIN current_mappings c ON c.merchant_id = r.merchant_id AND c.scope = r.scope
+      JOIN mapping_revisions active ON active.merchant_id = c.merchant_id AND active.scope = c.scope AND active.revision = c.revision
+      WHERE r.merchant_id = ? AND r.scope = ? AND r.state = 'accepted' AND active.state = 'verified'
+      AND r.revision = (SELECT max(revision) FROM mapping_revisions WHERE merchant_id = ? AND scope = ?)
+      AND ${owned} AND NOT EXISTS (SELECT 1 FROM verification_decisions d WHERE d.merchant_id = r.merchant_id AND d.scope = r.scope AND d.revision = r.revision)
+      AND NOT EXISTS (SELECT 1 FROM (${winner}) w WHERE w.category_id = r.category_id)`)
+      .bind(operation, merchantId, scope, merchantId, scope, input.requestId, operation, ...winnerArgs),
+    // A conflicting accepted revision leaves the verified pointer unchanged.
+    // An operator can promote it after auditing removal of the current revision.
     db.prepare(`INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot)
       SELECT ?, ?, COALESCE((SELECT max(revision) FROM mapping_revisions WHERE merchant_id = ? AND scope = ?), 0) + 1,
         w.category_id, 'accepted', ?, (SELECT json_group_object(category_id, count) FROM tallies WHERE merchant_id = ? AND scope = ?)
-      FROM (${winner}) w WHERE ${owned} AND NOT EXISTS (
-        SELECT 1 FROM current_mappings c WHERE c.merchant_id = ? AND c.scope = ?)`)
-      .bind(merchantId, scope, merchantId, scope, policy.version, merchantId, scope, ...winnerArgs, input.requestId, operation, merchantId, scope),
+      FROM (${winner}) w WHERE ${owned} AND (NOT EXISTS (
+        SELECT 1 FROM current_mappings c WHERE c.merchant_id = ? AND c.scope = ?)
+        OR (EXISTS (SELECT 1 FROM current_mappings c JOIN mapping_revisions active ON active.merchant_id = c.merchant_id
+          AND active.scope = c.scope AND active.revision = c.revision WHERE c.merchant_id = ? AND c.scope = ?
+          AND active.state = 'verified' AND active.category_id <> w.category_id)
+        AND NOT EXISTS (SELECT 1 FROM mapping_revisions prior WHERE prior.merchant_id = ? AND prior.scope = ?
+          AND prior.revision = (SELECT max(revision) FROM mapping_revisions WHERE merchant_id = ? AND scope = ?)
+          AND prior.state = 'accepted' AND prior.category_id = w.category_id
+          AND NOT EXISTS (SELECT 1 FROM verification_decisions d WHERE d.merchant_id = prior.merchant_id
+            AND d.scope = prior.scope AND d.revision = prior.revision))))`)
+      .bind(merchantId, scope, merchantId, scope, policy.version, merchantId, scope, ...winnerArgs, input.requestId, operation,
+        merchantId, scope, merchantId, scope, merchantId, scope, merchantId, scope),
     db.prepare(`INSERT INTO current_mappings (merchant_id, scope, revision)
       SELECT r.merchant_id, r.scope, r.revision FROM mapping_revisions r
       WHERE r.merchant_id = ? AND r.scope = ? AND r.revision = (SELECT max(revision) FROM mapping_revisions WHERE merchant_id = ? AND scope = ?)
@@ -61,9 +82,12 @@ export async function contribute(db: D1Database, input: Contribution, allowlist:
       FROM current_mappings c JOIN mapping_revisions r ON r.merchant_id = c.merchant_id AND r.scope = c.scope AND r.revision = c.revision
       WHERE c.merchant_id = ? AND c.scope = ?), '{"status":"pending"}') WHERE request_id = ? AND operation_id = ?`)
       .bind(...winnerArgs, ...winnerArgs, merchantId, scope, input.requestId, operation),
+    db.prepare('SELECT request_hash, response FROM receipts WHERE request_id = ?').bind(input.requestId),
   ]);
-  const receipt = await db.prepare('SELECT request_hash, response FROM receipts WHERE request_id = ?').bind(input.requestId).first<{request_hash: string; response: string}>();
-  if (!receipt) throw new Error('Contribution receipt unavailable');
+  const receipt = results[results.length - 1].results[0];
+  if (!receipt || typeof receipt.request_hash !== 'string' || typeof receipt.response !== 'string') {
+    throw new Error('Contribution receipt unavailable');
+  }
   if (receipt.request_hash !== requestHash) throw new Error('Contribution request conflict');
   return receipt.response;
 }
