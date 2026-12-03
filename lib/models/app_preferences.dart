@@ -1,4 +1,4 @@
-enum SetupStep { welcome, notifications, assistance, targets, options }
+enum SetupStep { welcome, notifications, assistance, accounts, targets, options }
 enum AssistanceChoice { onDevice, cloud, none }
 
 class AppPreferences {
