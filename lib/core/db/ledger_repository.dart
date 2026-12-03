@@ -462,7 +462,10 @@ class LedgerRepository {
       await transaction.insert('ledger_duplicate_reviews', row);
     }
     for (final row in snapshot._transfers) {
-      await transaction.insert('ledger_transfers', row);
+      await _addTransferLink(transaction, (
+        outgoingEntryId: row['outgoing_entry_id'] as String,
+        incomingEntryId: row['incoming_entry_id'] as String,
+      ));
     }
     for (final row in snapshot._paymentComponents) {
       await transaction.insert('ledger_payment_components', row);
@@ -704,12 +707,10 @@ class LedgerRepository {
   Future<void> linkTransfer({
     required String outgoingEntryId,
     required String incomingEntryId,
-  }) async {
-    await _db.insert('ledger_transfers', {
-      'outgoing_entry_id': outgoingEntryId,
-      'incoming_entry_id': incomingEntryId,
-    });
-  }
+  }) => _atomic((transaction) => _addTransferLink(transaction, (
+    outgoingEntryId: outgoingEntryId,
+    incomingEntryId: incomingEntryId,
+  )));
 
   Future<List<TransferLink>> transferLinks() async {
     final rows = await _db.query('ledger_transfers');
@@ -777,6 +778,20 @@ Future<List<RefundLink>> _refundLinksForEntry(DatabaseExecutor db, String id) as
     whereArgs: [id, id],
   );
   return rows.map(_refundLink).toList();
+}
+
+Future<void> _addTransferLink(DatabaseExecutor db, TransferLink link) async {
+  for (final id in [link.outgoingEntryId, link.incomingEntryId]) {
+    final refunds = await _refundLinksForEntry(db, id);
+    if (refunds.any((refund) =>
+        refund.refundEntryId == id || refund.componentKind == null)) {
+      throw StateError('Unlink the refund before linking the transfer.');
+    }
+  }
+  await db.insert('ledger_transfers', {
+    'outgoing_entry_id': link.outgoingEntryId,
+    'incoming_entry_id': link.incomingEntryId,
+  });
 }
 
 Future<void> _requireRefundUnlinkedForDuplicateReview(
