@@ -74,6 +74,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
+          categories: [for (final category in catalog.categories) (id: category.uuid,
+            name: category.primaryName, primaryLabel: category.primaryLabel,
+            reportingLabelOverride: null, isBuiltIn: true)],
           entries: entries,
           duplicateReviews: const [],
           transferLinks: const [],
@@ -87,7 +90,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Confirmed expense categories · INR'), 120,
     );
-    expect(find.text('Food Delivery: ₹900', skipOffstage: false), findsOneWidget);
+    expect(find.text('Food & Dining: ₹900', skipOffstage: false), findsOneWidget);
     await tester.scrollUntilVisible(find.text('This month'), -180);
     await tester.tap(find.text('This month'));
     await tester.pumpAndSettle();
@@ -153,6 +156,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
+          categories: [for (final category in catalog.categories) (id: category.uuid,
+            name: category.primaryName, primaryLabel: category.primaryLabel,
+            reportingLabelOverride: null, isBuiltIn: true)],
           entries: entries,
           duplicateReviews: const [],
           transferLinks: const [],
@@ -183,7 +189,7 @@ void main() {
           '${DateFormat.yMMMM().format(previousMonth)}'),
       findsOneWidget,
     );
-    final categoryLabel = 'Food Delivery: ${formatter(BigInt.from(20000))}';
+    final categoryLabel = 'Food & Dining: ${formatter(BigInt.from(20000))}';
     await tester.scrollUntilVisible(
       find.text('Confirmed expense categories · INR'), 120,
     );
@@ -199,6 +205,11 @@ void main() {
     await tester.tap(category);
     await tester.pumpAndSettle();
     expect(tester.widget<ChoiceChip>(category).selected, isTrue);
+    final child = find.byKey(ValueKey('report-category-$foodId'));
+    await tester.ensureVisible(child);
+    await tester.pumpAndSettle();
+    await tester.tap(child);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Current expense'), 120, scrollable: reportScrollable,
     );
@@ -224,6 +235,9 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReportsScreen(
+            categories: [for (final category in catalog.categories) (id: category.uuid,
+              name: category.primaryName, primaryLabel: category.primaryLabel,
+              reportingLabelOverride: null, isBuiltIn: true)],
             entries: [
               _entry(
                 id: 'food',
@@ -265,7 +279,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Confirmed expense categories · INR'), 120,
       );
-      expect(find.text('Food Delivery: ₹101.23', skipOffstage: false), findsOneWidget);
+      expect(find.text('Food & Dining: ₹101.23', skipOffstage: false), findsOneWidget);
       await tester.scrollUntilVisible(find.text('This month'), -180);
       await tester.tap(find.text('This month'));
       await tester.pumpAndSettle();
@@ -310,6 +324,9 @@ void main() {
     final requestReceived = Completer<void>();
     await http.runWithClient(() async {
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: ReportsScreen(
+        categories: [for (final category in catalog.categories) (id: category.uuid,
+          name: category.primaryName, primaryLabel: category.primaryLabel,
+          reportingLabelOverride: null, isBuiltIn: true)],
         entries: [
           _entry(id: 'purchase', minorUnits: -10000, date: previous,
               categoryId: privateCategoryId, merchant: 'Private purchase'),

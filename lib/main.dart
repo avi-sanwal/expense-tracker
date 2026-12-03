@@ -161,6 +161,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   List<RefundLink> _refundLinks = [];
   Map<String, LedgerPaymentSplit> _paymentSplitsByEntryId = {};
   List<Account> _accounts = [];
+  List<LedgerCategory> _categories = [];
   bool _hasSnapshot = false;
   bool _loadFailed = false;
   int _loadGeneration = 0;
@@ -225,6 +226,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           refundLinks: await repository.refundLinks(),
           paymentSplitsByEntryId: await repository.paymentSplitsByEntryId(),
           accounts: await repository.accounts(),
+          categories: await repository.categories(),
         );
       });
       final targets = await _db.getTargets();
@@ -236,6 +238,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _refundLinks = snapshot.refundLinks;
         _paymentSplitsByEntryId = snapshot.paymentSplitsByEntryId;
         _accounts = snapshot.accounts;
+        _categories = snapshot.categories;
         _monthlyLimit = targets['monthly']!;
         _yearlyLimit = targets['yearly']!;
         _hasSnapshot = true;
@@ -716,6 +719,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _buildDashboard(),
       ReportsScreen(
         entries: _items,
+        categories: _categories,
         duplicateReviews: _duplicateReviews,
         transferLinks: _transferLinks,
         refundLinks: _refundLinks,

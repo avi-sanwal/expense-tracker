@@ -226,7 +226,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: const Text('Manage categories on this device.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(builder: (_) => const CategoriesScreen()),
+              MaterialPageRoute(builder: (_) => CategoriesScreen(onChanged: widget.onUpdated)),
             ),
           ),
         ),
