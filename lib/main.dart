@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'core/db/app_database.dart';
 import 'core/db/ledger_repository.dart';
 import 'core/telemetry_config.dart';
+import 'models/account_identity.dart';
 import 'models/app_preferences.dart';
 import 'models/inr_paise_parser.dart';
 import 'models/ledger_entry.dart';
@@ -14,6 +15,7 @@ import 'modules/ai_advisor/offline_model_service.dart';
 import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
 import 'modules/ingestion/alert_parser.dart';
+import 'modules/ingestion/statement_reconciliation.dart';
 import 'modules/reports/ledger_spending_report.dart';
 import 'ui/format_ledger_money.dart';
 import 'ui/screens/import_screen.dart';
@@ -153,6 +155,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   List<LedgerEntry> _items = [];
   List<DuplicateReview> _duplicateReviews = [];
   List<TransferLink> _transferLinks = [];
+  List<Account> _accounts = [];
   bool _hasSnapshot = false;
   bool _loadFailed = false;
   int _loadGeneration = 0;
@@ -214,6 +217,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           entries: await repository.entries(),
           duplicateReviews: await repository.duplicateCandidates(),
           transferLinks: await repository.transferLinks(),
+          accounts: await repository.accounts(),
         );
       });
       final targets = await _db.getTargets();
@@ -222,6 +226,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _items = snapshot.entries;
         _duplicateReviews = snapshot.duplicateReviews;
         _transferLinks = snapshot.transferLinks;
+        _accounts = snapshot.accounts;
         _monthlyLimit = targets['monthly']!;
         _yearlyLimit = targets['yearly']!;
         _hasSnapshot = true;
@@ -300,16 +305,44 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<void> _resolveDuplicate(
     String id,
-    DuplicateReviewDecision decision,
-  ) async {
+    DuplicateReviewDecision decision, {
+    required DuplicateReview? recorded,
+    String? originalId,
+  }) async {
     if (_resolvingDuplicates.contains(id)) return;
     setState(() => _resolvingDuplicates.add(id));
     try {
-      final repository = LedgerRepository(await _db.database);
-      await repository.resolveDuplicateCandidate(
-        candidateEntryId: id,
-        decision: decision,
-      );
+      final database = await _db.database;
+      if (recorded != null) {
+        await LedgerRepository(database).resolveDuplicateCandidate(
+          candidateEntryId: id,
+          decision: decision,
+        );
+      } else if (decision == DuplicateReviewDecision.keepBoth) {
+        await LedgerRepository(database).keepUnlinkedPossibleDuplicate(id);
+      } else {
+        await database.transaction((transaction) async {
+          final repository = LedgerRepository.inTransaction(transaction);
+          final entries = await repository.entries();
+          final reviews = await repository.duplicateCandidates();
+          final candidate = entries.where((entry) => entry.id == id).firstOrNull;
+          if (candidate == null || !candidate.possibleDuplicate ||
+              reviews.any((review) => review.candidateEntryId == id) ||
+              originalId == null ||
+              !_possibleOriginals(candidate, entries, reviews)
+                  .any((entry) => entry.id == originalId)) {
+            throw StateError('Possible duplicate or original has changed.');
+          }
+          await repository.recordDuplicateCandidate(
+            candidateEntryId: id,
+            originalEntryId: originalId,
+          );
+          await repository.resolveDuplicateCandidate(
+            candidateEntryId: id,
+            decision: decision,
+          );
+        });
+      }
       await _reload();
     } on StateError {
       _showDuplicateResolutionError();
@@ -327,12 +360,120 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  DateTime? _eventDate(LedgerEntry entry) {
-    final observation = entry.observation;
-    final date = observation.sourceDate;
-    return observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
-        ? date?.toLocal()
-        : date;
+  List<LedgerEntry> _possibleOriginals(
+    LedgerEntry candidate,
+    List<LedgerEntry> entries,
+    List<DuplicateReview> reviews,
+  ) {
+    final byId = {for (final review in reviews) review.candidateEntryId: review};
+    final originals = entries.where((entry) {
+      if (entry.id == candidate.id) return false;
+      final review = byId[entry.id];
+      return review == null
+          ? !entry.possibleDuplicate
+          : review.decision == DuplicateReviewDecision.keepBoth;
+    }).toList();
+    final matchedIds = findPossibleStatementDuplicates(
+      [candidate], originals, candidate.userSelectedAccountId,
+    )[candidate.id];
+    return originals.where((entry) => matchedIds?.contains(entry.id) ?? false).toList();
+  }
+
+  Future<void> _reviewDuplicate(LedgerEntry candidate, DuplicateReview? recorded) async {
+    final originals = recorded == null
+        ? _possibleOriginals(candidate, _items, _duplicateReviews)
+        : _items.where((entry) => entry.id == recorded.originalEntryId).toList();
+    if (recorded != null && originals.isEmpty) {
+      _showDuplicateResolutionError();
+      await _reload();
+      return;
+    }
+    LedgerEntry? original = recorded == null ? null : originals.single;
+    final decision = await showDialog<DuplicateReviewDecision>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialogState) {
+        return AlertDialog(
+          title: const Text('Review possible duplicate'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (recorded == null && originals.isNotEmpty)
+                DropdownButtonFormField<LedgerEntry>(
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Choose possible original'),
+                  items: [
+                    for (final (index, entry) in originals.indexed)
+                      DropdownMenuItem(
+                        value: entry,
+                        child: Text('${index + 1}. ${entry.observation.merchantLabel ?? 'Transaction'}',
+                          overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (value) => setDialogState(() => original = value),
+                ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _duplicateSummary('New entry', candidate)),
+                  const SizedBox(width: 12),
+                  Expanded(child: original == null
+                      ? Text(originals.isEmpty ? 'No matching original' : 'Select an original to compare')
+                      : _duplicateSummary('Possible original', original!)),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, DuplicateReviewDecision.keepBoth),
+              child: const Text('Keep separate'),
+            ),
+            FilledButton(
+              onPressed: original == null ? null :
+                  () => Navigator.pop(context, DuplicateReviewDecision.duplicate),
+              child: const Text('Mark duplicate'),
+            ),
+          ],
+        );
+      }),
+    );
+    if (!mounted || decision == null) return;
+    await _resolveDuplicate(candidate.id, decision, recorded: recorded, originalId: original?.id);
+  }
+
+  Widget _duplicateSummary(String label, LedgerEntry entry) {
+    final account = _accounts.where((account) => account.id == entry.userSelectedAccountId).firstOrNull;
+    final date = ledgerReportingDay(entry);
+    final source = switch (entry.observation.provenance.source) {
+      LedgerEntrySource.manual => 'Manual entry',
+      LedgerEntrySource.notification => 'Notification',
+      LedgerEntrySource.pastedAlert => 'Pasted alert',
+      LedgerEntrySource.statement => 'Statement',
+      LedgerEntrySource.restore => 'Restore',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+        Text(entry.observation.merchantLabel ?? 'Transaction'),
+        Text(date == null ? 'Date unknown' : DateFormat.yMMMd().format(date)),
+        Text(_entryAmount(entry)),
+        Text(account?.alias ?? account?.institution ?? (account == null ? 'Unassigned' : 'Account')),
+        Text(source),
+      ],
+    );
+  }
+
+  String _entryAmount(LedgerEntry entry) {
+    final amount = entry.confirmedAmount ?? entry.observation.amount;
+    return amount == null ? 'Amount unknown' : formatLedgerMinorUnits(
+      BigInt.from(amount.minorUnits),
+      (currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision),
+    );
   }
 
   Widget _buildDashboard() {
@@ -342,30 +483,29 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       DateTime(now.year, now.month + 1),
     );
     final yearly = _report(DateTime(now.year), DateTime(now.year + 1));
-    var earliest = DateTime(now.year);
-    var latest = now;
+    var earliest = DateTime.utc(now.year);
+    var latest = DateTime.utc(now.year, now.month, now.day);
     for (final entry in _items) {
-      final date = _eventDate(entry);
-      if (date == null) continue;
-      final day = DateTime(date.year, date.month, date.day);
+      final day = ledgerReportingDay(entry);
+      if (day == null) continue;
       if (day.isBefore(earliest)) earliest = day;
       if (day.isAfter(latest)) latest = day;
     }
     final activity = _report(
       earliest,
-      DateTime(latest.year, latest.month, latest.day + 1),
+      DateTime.utc(latest.year, latest.month, latest.day + 1),
     );
     final reviewItems = [...activity.reviewEntries, ...activity.undatedReviewEntries];
     final reviewIds = reviewItems.map((entry) => entry.id).toSet();
     final displayItems = [...(_reviewOnly ? reviewItems : _items)];
     displayItems.sort((first, second) {
-      final a = _eventDate(first);
-      final b = _eventDate(second);
+      final a = ledgerReportingDay(first);
+      final b = ledgerReportingDay(second);
       if (a == null) return b == null ? 0 : 1;
       return b == null ? -1 : b.compareTo(a);
     });
-    final decisions = {
-      for (final review in _duplicateReviews) review.candidateEntryId: review.decision,
+    final reviews = {
+      for (final review in _duplicateReviews) review.candidateEntryId: review,
     };
     final monthlyLimit = parseRupeesToPaise(_monthlyLimit.toStringAsFixed(2));
     final yearlyLimit = parseRupeesToPaise(_yearlyLimit.toStringAsFixed(2));
@@ -421,22 +561,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           )
         else
           for (final entry in displayItems)
-            _buildEntry(entry, decisions, reviewIds.contains(entry.id)),
+            _buildEntry(entry, reviews[entry.id], reviewIds.contains(entry.id)),
       ],
     );
   }
 
   Widget _buildEntry(
     LedgerEntry entry,
-    Map<String, DuplicateReviewDecision?> decisions,
+    DuplicateReview? review,
     bool needsReview,
   ) {
     final observation = entry.observation;
-    final date = _eventDate(entry);
-    final amount = observation.amount;
-    final decision = decisions[entry.id];
+    final date = ledgerReportingDay(entry);
+    final decision = review?.decision;
     final pending = decision == null &&
-        (entry.possibleDuplicate || decisions.containsKey(entry.id));
+        (entry.possibleDuplicate || review != null);
     final isUnlinkedTransfer = entry.userSelectedTreatment == LedgerEntryTreatment.transfer &&
         !_transferLinks.any((link) => link.outgoingEntryId == entry.id || link.incomingEntryId == entry.id);
     return Card(
@@ -457,29 +596,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                amount == null ? 'Amount unknown' : formatLedgerMinorUnits(
-                  BigInt.from(amount.minorUnits),
-                  (currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision),
-                ),
+                _entryAmount(entry),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               const Icon(Icons.chevron_right),
             ],
           ),
         ),
-        if (pending && decisions.containsKey(entry.id))
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            TextButton(
-              onPressed: _resolvingDuplicates.contains(entry.id) ? null : () =>
-                  _resolveDuplicate(entry.id, DuplicateReviewDecision.keepBoth),
-              child: const Text('Keep both'),
+        if (pending)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _resolvingDuplicates.contains(entry.id) ? null :
+                  () => _reviewDuplicate(entry, review),
+              child: const Text('Review duplicate'),
             ),
-            TextButton(
-              onPressed: _resolvingDuplicates.contains(entry.id) ? null : () =>
-                  _resolveDuplicate(entry.id, DuplicateReviewDecision.duplicate),
-              child: const Text('Mark duplicate'),
-            ),
-          ]),
+          ),
       ]),
     );
   }
@@ -495,7 +627,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         monthlyLimit: _monthlyLimit,
         onRefresh: _reload,
       ),
-      ImportScreen(onImported: _reload),
+      ImportScreen(
+        onImported: _reload,
+        onReviewRequested: () => setState(() {
+          _tabIndex = 0;
+          _reviewOnly = true;
+        }),
+      ),
       SettingsScreen(
         monthlyLimit: _monthlyLimit,
         yearlyLimit: _yearlyLimit,

@@ -1,43 +1,32 @@
 import 'package:expense_log_app/main.dart';
-import 'package:expense_log_app/models/transaction_item.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
-
-Map<String, Object?> sampleRow(int id, String merchant, double amount,
-    TransactionType type, {bool duplicate = false, bool categoryReview = false}) {
-  return {
-    ...TransactionItem(
-      id: id,
-      amount: amount,
-      type: type,
-      merchant: merchant,
-      source: 'notification',
-      timestamp: DateTime.now(),
-      autoCategory: 'Other',
-      finalCategory: 'Other',
-      needsReview: categoryReview,
-    ).toMap(),
-    'possible_duplicate': duplicate ? 1 : 0,
-  };
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('duplicate status survives the transaction map round trip', () {
-    final row = sampleRow(1, 'Sample', 10, TransactionType.expense, duplicate: true);
-    expect(TransactionItem.fromMap(row).toMap(), containsPair('possible_duplicate', 1));
-  });
-
-  testWidgets('review excludes candidates from totals until kept, and permits deletion', (tester) async {
+  testWidgets('ambiguous duplicates require a chosen original and preserve both entries', (tester) async {
+    final now = DateTime.now();
+    final date = DateTime.utc(now.year, now.month, now.day).toIso8601String();
     final rows = [
-      sampleRow(1, 'Existing', 100, TransactionType.expense),
-      sampleRow(2, 'Candidate', 120, TransactionType.expense, duplicate: true, categoryReview: true),
-      sampleRow(3, 'Candidate Saving', 15, TransactionType.savings, duplicate: true),
+      for (final (id, name) in [
+        ('original-a', 'Shop A'),
+        ('original-b', 'Shop B'),
+        ('candidate', 'Imported row'),
+        ('separate', 'Another imported row'),
+      ])
+        <String, Object?>{
+          'id': id, 'merchant_label': name, 'source': 'statement',
+          'minor_units': -2451, 'currency_code': 'INR', 'currency_precision': 2,
+          'source_date': date, 'source_date_precision': 'calendarDate',
+          'selected_account_id': 'bank', 'selected_treatment': 'expense',
+          'needs_review': 0,
+          'possible_duplicate': id == 'candidate' || id == 'separate' ? 1 : 0,
+        },
     ];
+    final reviews = <Map<String, Object?>>[];
     final oldFactory = databaseFactoryOrNull;
     const dbChannel = MethodChannel('com.tekartik.sqflite');
     const notificationChannel = MethodChannel('com.expenselog/notifications_stream');
@@ -45,35 +34,37 @@ void main() {
     databaseFactory = databaseFactorySqflitePlugin;
     messenger.setMockMethodCallHandler(notificationChannel, (_) async => null);
     messenger.setMockMethodCallHandler(dbChannel, (call) async {
-      final arguments = call.arguments as Map<Object?, Object?>?;
-      final sql = arguments?['sql'] as String? ?? '';
-      final values = List<Object?>.from(arguments?['arguments'] as List? ?? []);
+      final args = call.arguments as Map<Object?, Object?>?;
+      final sql = args?['sql'] as String? ?? '';
+      final values = args?['arguments'] as List? ?? [];
       switch (call.method) {
-        case 'getDatabasesPath':
-          return '/sample';
-        case 'openDatabase':
-          return {'id': 1};
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
-          if (sql.contains('FROM transactions')) return rows;
-          if (sql.contains('FROM targets')) {
-            return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
+          if (sql.contains('FROM ledger_entries')) return rows;
+          if (sql.contains('FROM ledger_duplicate_reviews')) return reviews;
+          if (sql.contains('FROM ledger_accounts')) {
+            return [{'id': 'bank', 'type': 'bankSavings', 'alias': 'My Bank', 'currency': 'INR'}];
           }
           return <Map<String, Object?>>[];
         case 'execute':
-          return null;
+          return sql.startsWith('BEGIN') ? {'transactionId': 1} : null;
+        case 'insert':
+          expect(sql, startsWith('INSERT INTO ledger_duplicate_reviews'));
+          expect(args?['transactionId'], 1);
+          reviews.add({'candidate_entry_id': values[0], 'original_entry_id': values[1]});
+          return 1;
         case 'update':
-          if (sql.startsWith('DELETE FROM analytics_queue')) return 0;
-          if (sql.startsWith('DELETE FROM transactions')) {
-            rows.removeWhere((r) => r['id'] == values.last);
+          if (sql.startsWith('UPDATE ledger_duplicate_reviews')) {
+            expect(args?['transactionId'], 1);
+            expect(reviews.single['candidate_entry_id'], values[1]);
+            reviews.single['decision'] = values.first;
             return 1;
           }
-          final row = rows.singleWhere((r) => r['id'] == values.last);
-          if (sql.contains('possible_duplicate')) row['possible_duplicate'] = values.first;
-          return 1;
-        case 'delete':
-          if (sql.contains('analytics_queue')) return 0;
-          rows.removeWhere((r) => r['id'] == values.last);
+          expect(sql, startsWith('UPDATE ledger_entries'));
+          expect(values, [0, 'separate', 'separate', 'separate']);
+          rows.singleWhere((row) => row['id'] == 'separate')['possible_duplicate'] = 0;
           return 1;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
@@ -87,35 +78,42 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: AppShell()));
     await tester.pumpAndSettle();
-    final inr = NumberFormat.currency(locale: 'en_IN', symbol: '\u20b9', decimalDigits: 0);
-    expect(find.text('${inr.format(100)} / ${inr.format(25000)}'), findsOneWidget);
-    expect(find.text('${inr.format(100)} / ${inr.format(300000)}'), findsOneWidget);
-    final savings = find.ancestor(of: find.text('Monthly Savings & SIPs'), matching: find.byType(Card));
-    expect(find.descendant(of: savings, matching: find.text(inr.format(0))), findsOneWidget);
+    expect(find.textContaining('49.02 /'), findsNWidgets(2));
 
-    await tester.scrollUntilVisible(find.text('Candidate'), 200, scrollable: find.byType(Scrollable).first);
-    final card = find.ancestor(of: find.text('Candidate'), matching: find.byType(Card));
-    final keep = find.descendant(of: card, matching: find.text('Keep'));
-    await tester.ensureVisible(keep);
-    await tester.pumpAndSettle();
-    await tester.tap(keep);
-    await tester.pumpAndSettle();
-    expect(rows.singleWhere((r) => r['id'] == 2)['possible_duplicate'], 0);
-    expect(rows.singleWhere((r) => r['id'] == 2)['needs_review'], 1);
-    await tester.scrollUntilVisible(find.text('Monthly Expense Target'), -200,
-        scrollable: find.byType(Scrollable).first);
-    expect(find.text('${inr.format(220)} / ${inr.format(25000)}'), findsOneWidget);
-    expect(find.text('${inr.format(220)} / ${inr.format(300000)}'), findsOneWidget);
+    Future<void> openReview(String name) async {
+      final merchant = find.text(name);
+      await tester.scrollUntilVisible(merchant, 100, scrollable: find.byType(Scrollable).first);
+      final card = find.ancestor(of: merchant, matching: find.byType(Card));
+      final review = find.descendant(of: card, matching: find.text('Review duplicate'));
+      await tester.ensureVisible(review);
+      await tester.pumpAndSettle();
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+    }
 
-    await tester.scrollUntilVisible(find.text('Candidate Saving'), 200, scrollable: find.byType(Scrollable).first);
-    final savingsCard = find.ancestor(of: find.text('Candidate Saving'), matching: find.byType(Card));
-    final delete = find.descendant(of: savingsCard, matching: find.text('Delete'));
-    await tester.ensureVisible(delete);
+    await openReview('Imported row');
+    final mark = find.widgetWithText(FilledButton, 'Mark duplicate');
+    expect(tester.widget<FilledButton>(mark).onPressed, isNull);
+    await tester.tap(find.text('Choose possible original'));
     await tester.pumpAndSettle();
-    await tester.tap(delete);
+    await tester.tap(find.text('2. Shop B').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.text('My Bank')), findsNWidgets(2));
+    expect(find.descendant(of: dialog, matching: find.text('Statement')), findsNWidgets(2));
+    expect(find.descendant(of: dialog, matching: find.text('-\u20b924.51')), findsNWidgets(2));
+    await tester.tap(mark);
     await tester.pumpAndSettle();
-    expect(rows.any((r) => r['id'] == 3), isFalse);
+    expect(reviews.single, {
+      'candidate_entry_id': 'candidate', 'original_entry_id': 'original-b', 'decision': 'duplicate',
+    });
+    expect(rows, hasLength(4));
+
+    await openReview('Another imported row');
+    await tester.tap(find.text('Keep separate'));
+    await tester.pumpAndSettle();
+    expect(reviews, hasLength(1));
+    expect(rows.last['possible_duplicate'], 0);
+    expect(rows, hasLength(4));
   });
 }

@@ -221,15 +221,19 @@ class LedgerRepository {
     if (changed != 1) throw StateError('Ledger selections or links have changed.');
   }
 
-  Future<DeletedLedgerEntry> deleteEntry({required String id, required LedgerSelections expected}) => _atomic((transaction) async {
+  Future<DeletedLedgerEntry> deleteEntry({required String id, required LedgerSelections expected,
+    LedgerCorrections? expectedCorrections}) => _atomic((transaction) async {
     final entries = await transaction.query('ledger_entries', where: 'id = ?', whereArgs: [id]);
     if (entries.length != 1) throw StateError('Ledger entry is no longer available.');
     final entry = entries.single;
+    final corrections = expectedCorrections == null
+        ? <String, Object?>{} : _correctionValues(expectedCorrections);
     if (entry['selected_account_id'] != expected.accountId ||
         entry['selected_treatment'] != expected.treatment?.name ||
         entry['selected_category_id'] != expected.categoryId ||
         entry['needs_review'] != (expected.needsReview ? 1 : 0) ||
-        entry['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0)) {
+        entry['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0) ||
+        corrections.entries.any((value) => entry[value.key] != value.value)) {
       throw StateError('Ledger entry has changed.');
     }
     const duplicateWhere = 'candidate_entry_id = ? OR original_entry_id = ?';
@@ -440,6 +444,18 @@ class LedgerRepository {
       'candidate_entry_id': candidateEntryId,
       'original_entry_id': originalEntryId,
     });
+  }
+
+  Future<void> keepUnlinkedPossibleDuplicate(String entryId) async {
+    final changed = await _db.update(
+      'ledger_entries',
+      {'possible_duplicate': 0},
+      where: 'id = ? AND possible_duplicate = 1 AND NOT EXISTS '
+          '(SELECT 1 FROM ledger_duplicate_reviews '
+          'WHERE candidate_entry_id = ? OR original_entry_id = ?)',
+      whereArgs: [entryId, entryId, entryId],
+    );
+    if (changed != 1) throw StateError('Duplicate review is no longer available.');
   }
 
   Future<List<DuplicateReview>> duplicateCandidates() async {

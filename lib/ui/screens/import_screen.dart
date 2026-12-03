@@ -32,8 +32,9 @@ const _safePreviewErrorMessages = <String>{
 
 class ImportScreen extends StatefulWidget {
   final VoidCallback onImported;
+  final VoidCallback? onReviewRequested;
 
-  const ImportScreen({super.key, required this.onImported});
+  const ImportScreen({super.key, required this.onImported, this.onReviewRequested});
 
   @override
   State<ImportScreen> createState() => _ImportScreenState();
@@ -143,7 +144,7 @@ class _ImportScreenState extends State<ImportScreen> {
         statementLedgerEntry(id: newLocalId(), evidence: res.rows[i],
           capturedAt: DateTime.now(), merchantLabel: res.merchantLabels[i]).entry];
       final matches = _selectedAccountId == null ? <String, Set<String>>{} :
-          _findCandidates(entries, await LedgerRepository(await AppDatabase.instance.database).entries(), _selectedAccountId);
+          findPossibleStatementDuplicates(entries, await LedgerRepository(await AppDatabase.instance.database).entries(), _selectedAccountId);
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
         _preview = entries;
@@ -166,34 +167,6 @@ class _ImportScreenState extends State<ImportScreen> {
     }
   }
 
-  DateTime? _sourceDay(LedgerEntry entry) {
-    final observation = entry.observation;
-    if (observation.sourceCivilDate != null) return observation.sourceCivilDate;
-    return observation.sourceDatePrecision == LedgerEntryDatePrecision.calendarDate
-        ? observation.sourceDate : null;
-  }
-
-  Map<String, Set<String>> _findCandidates(List<LedgerEntry> items, List<LedgerEntry> existing, String? accountId) {
-    if (accountId == null) return {};
-    final result = <String, Set<String>>{};
-    for (final item in items) {
-      final amount = item.observation.amount;
-      final day = _sourceDay(item);
-      if (amount == null || day == null) continue;
-      for (final previous in existing) {
-        final other = previous.observation.amount;
-        final otherDay = _sourceDay(previous);
-        if (previous.userSelectedAccountId == accountId && other != null && otherDay != null &&
-            amount.minorUnits == other.minorUnits && amount.currencyCode == other.currencyCode &&
-            amount.currencyPrecision == other.currencyPrecision &&
-            day.year == otherDay.year && day.month == otherDay.month && day.day == otherDay.day) {
-          (result[item.id] ??= <String>{}).add(previous.id);
-        }
-      }
-    }
-    return result;
-  }
-
   bool _sameMatches(Map<String, Set<String>> a, Map<String, Set<String>> b) =>
       a.length == b.length && a.entries.every((entry) {
         final other = b[entry.key];
@@ -205,7 +178,7 @@ class _ImportScreenState extends State<ImportScreen> {
     setState(() { _selectedAccountId = accountId; _buildingPreview = true; });
     try {
       final matches = accountId == null ? <String, Set<String>>{} :
-          _findCandidates(_preview, await LedgerRepository(await AppDatabase.instance.database).entries(), accountId);
+          findPossibleStatementDuplicates(_preview, await LedgerRepository(await AppDatabase.instance.database).entries(), accountId);
       if (mounted && generation == _previewGeneration) {
         setState(() { _previewMatches = matches; _buildingPreview = false; });
       }
@@ -234,7 +207,7 @@ class _ImportScreenState extends State<ImportScreen> {
       await db.transaction((transaction) async {
         final repository = LedgerRepository.inTransaction(transaction);
         final matches = _selectedAccountId == null ? <String, Set<String>>{} :
-            _findCandidates(items, await repository.entries(), _selectedAccountId);
+            findPossibleStatementDuplicates(items, await repository.entries(), _selectedAccountId);
         if (!_sameMatches(_previewMatches, matches)) throw _StatementPreviewChanged(matches);
         for (final item in items) {
           await repository.insertEntry(item);
@@ -265,7 +238,12 @@ class _ImportScreenState extends State<ImportScreen> {
     AppLogger.info('ImportScreen', 'Committed ${items.length} imported transactions');
     widget.onImported();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Imported ${items.length} transactions locally.')));
+    final review = widget.onReviewRequested;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Imported ${items.length} transactions locally.'),
+      action: review != null && items.any((item) => item.needsReview || item.possibleDuplicate)
+          ? SnackBarAction(label: 'Review', onPressed: review) : null,
+    ));
     setState(() {
       _table = null;
       _preview = [];

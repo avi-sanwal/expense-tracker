@@ -142,8 +142,12 @@ void main() {
     });
 
     var completed = false;
+    var reviewRequested = false;
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: ImportScreen(onImported: () => completed = true)),
+      home: Scaffold(body: ImportScreen(
+        onImported: () => completed = true,
+        onReviewRequested: () => reviewRequested = true,
+      )),
     ));
     await tester.tap(find.text('Choose CSV or Excel File'));
     await tester.pumpAndSettle();
@@ -178,5 +182,8 @@ void main() {
     expect(row['source'], 'statement');
     expect(row['source_date'], '2026-01-02');
     expect(row['source_date_precision'], 'calendarDate');
+    await tester.tap(find.text('Review').last);
+    await tester.pumpAndSettle();
+    expect(reviewRequested, isTrue);
   });
 }

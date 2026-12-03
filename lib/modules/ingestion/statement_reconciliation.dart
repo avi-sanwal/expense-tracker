@@ -4,6 +4,40 @@ import '../../core/db/ledger_repository.dart';
 import '../../models/ledger_entry.dart';
 import '../reconciliation/reconciliation_matcher.dart';
 
+/// Returns possible duplicates for review, not confirmed duplicate decisions.
+Map<String, Set<String>> findPossibleStatementDuplicates(
+  List<LedgerEntry> items,
+  List<LedgerEntry> existing,
+  String? accountId,
+) {
+  if (accountId == null) return {};
+  final result = <String, Set<String>>{};
+  for (final item in items) {
+    final amount = item.observation.amount;
+    final day = _sourceDay(item);
+    if (amount == null || day == null) continue;
+    for (final previous in existing) {
+      final other = previous.observation.amount;
+      final otherDay = _sourceDay(previous);
+      if (previous.id != item.id && previous.userSelectedAccountId == accountId &&
+          other != null && otherDay != null &&
+          amount.minorUnits == other.minorUnits && amount.currencyCode == other.currencyCode &&
+          amount.currencyPrecision == other.currencyPrecision &&
+          day.year == otherDay.year && day.month == otherDay.month && day.day == otherDay.day) {
+        (result[item.id] ??= <String>{}).add(previous.id);
+      }
+    }
+  }
+  return result;
+}
+
+DateTime? _sourceDay(LedgerEntry entry) {
+  final observation = entry.observation;
+  if (observation.sourceCivilDate != null) return observation.sourceCivilDate;
+  return observation.sourceDatePrecision == LedgerEntryDatePrecision.calendarDate
+      ? observation.sourceDate : null;
+}
+
 /// Reconciles newly imported structured IMPS legs inside the import transaction.
 Future<void> reconcileStatementTransfers(
   Transaction transaction, {

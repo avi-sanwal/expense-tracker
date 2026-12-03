@@ -211,7 +211,11 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     setState(() { _busy = true; _error = null; });
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
-      final deleted = await repository.deleteEntry(id: widget.transaction.id, expected: _expected);
+      final deleted = await repository.deleteEntry(
+        id: widget.transaction.id,
+        expected: _expected,
+        expectedCorrections: _expectedCorrections,
+      );
       if (mounted) Navigator.pop(context, TransactionDetailsResult(deletedEntry: deleted));
     } on StateError {
       if (mounted) setState(() {

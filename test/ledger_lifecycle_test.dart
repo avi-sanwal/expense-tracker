@@ -123,6 +123,17 @@ void main() {
     changed = 0;
     await expectLater(repository.updateSelections(id: 'entry', expected: before,
         updated: after), throwsStateError);
+    await expectLater(repository.keepUnlinkedPossibleDuplicate('entry'), throwsStateError);
+    expect(updateSql, contains('possible_duplicate = 1'));
+    expect(updateSql, contains('NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews'));
+    expect(arguments, ['entry', 'entry', 'entry']);
+    changed = 1;
+    await repository.keepUnlinkedPossibleDuplicate('entry');
+
+    await expectLater(repository.deleteEntry(
+      id: 'entry', expected: before,
+      expectedCorrections: (amount: null, reportDate: DateTime.utc(2026, 1, 2)),
+    ), throwsStateError);
 
     await expectLater(repository.deleteEntry(id: 'entry', expected: after), throwsStateError);
     expect(operations.where((sql) => sql.startsWith('DELETE')), isEmpty);
