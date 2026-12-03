@@ -77,28 +77,25 @@ final class LedgerSpendingReport {
         continue;
       }
       final observation = entry.observation;
-      final sourceDate = observation.sourceDate;
-      if (sourceDate == null) {
+      final day = ledgerReportingDay(entry, projectInstant);
+      if (day == null) {
         undatedReviewEntries.add(entry);
         continue;
       }
-      final day = _civilDate(
-        observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
-          ? (projectInstant?.call(sourceDate) ?? sourceDate.toLocal())
-          : sourceDate,
-      );
       if (day.isBefore(start) || !day.isBefore(end)) continue;
 
       final pendingDuplicate = duplicateDecision == null &&
           (entry.possibleDuplicate || duplicateDecisions.containsKey(entry.id));
       final linkedTransfer = linkedTransferIds.contains(entry.id);
-      final amount = observation.amount;
-      final unresolvedTreatment = !linkedTransfer &&
-          (treatment == null || treatment == LedgerEntryTreatment.transfer);
+      final amount = entry.confirmedAmount ?? observation.amount;
+      final requiresTransferMatch =
+          treatment == null || treatment == LedgerEntryTreatment.transfer;
+      final requiresTreatmentReview = requiresTransferMatch && !linkedTransfer;
+      final needsOtherReview = entry.needsReview && !requiresTransferMatch;
       final invalidExpenseDirection =
           treatment == LedgerEntryTreatment.expense &&
           amount != null && amount.minorUnits >= 0;
-      if (entry.needsReview || pendingDuplicate || unresolvedTreatment ||
+      if (needsOtherReview || pendingDuplicate || requiresTreatmentReview ||
           amount == null || invalidExpenseDirection) {
         reviewEntries.add(entry);
       }
@@ -133,6 +130,23 @@ final class LedgerSpendingReport {
   final Map<LedgerReportCurrency, LedgerExpenseTotals> expensesByCurrency;
   final List<LedgerEntry> reviewEntries;
   final List<LedgerEntry> undatedReviewEntries;
+}
+
+DateTime? ledgerReportingDay(
+  LedgerEntry entry, [
+  DateTime Function(DateTime instant)? instantToLocal,
+]) {
+  final confirmedDate = entry.confirmedReportDate;
+  if (confirmedDate != null) return _civilDate(confirmedDate);
+
+  final observation = entry.observation;
+  final sourceDate = observation.sourceDate;
+  if (sourceDate == null) return null;
+  final projected = observation.sourceDatePrecision ==
+          LedgerEntryDatePrecision.instant
+      ? (instantToLocal?.call(sourceDate) ?? sourceDate.toLocal())
+      : sourceDate;
+  return _civilDate(projected);
 }
 
 DateTime _civilDate(DateTime date) => DateTime.utc(date.year, date.month, date.day);

@@ -102,7 +102,7 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Delete category rule?'),
         content: Text(
-          'Future transactions will no longer use the rule for "$keyword".',
+          'Delete the saved rule for "$keyword" from this device?',
         ),
         actions: [
           TextButton(
@@ -173,6 +173,11 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const Text(
+              'Saved, model-generated, and prebuilt rules are not applied to new ledger entries yet. '
+              'Saved rules remain on this device.',
+            ),
+            const SizedBox(height: 16),
             Text('User-owned', style: Theme.of(context).textTheme.titleMedium),
             if (rules.userOwned.isEmpty)
               const ListTile(title: Text('No user-owned rules.')),
@@ -193,7 +198,7 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
             ),
             if (rules.modelGenerated.isEmpty)
               const ListTile(
-                title: Text('Generate a rule when reviewing a transaction.'),
+                title: Text('No model-generated rules.'),
               ),
             for (final rule in rules.modelGenerated.entries)
               _ruleTile(rule, modelGenerated: true),

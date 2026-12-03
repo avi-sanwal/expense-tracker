@@ -1,5 +1,5 @@
 /// The source from which an observed entry was captured.
-enum LedgerEntrySource { manual, notification, statement, restore }
+enum LedgerEntrySource { manual, notification, pastedAlert, statement, restore }
 
 /// A user's treatment of an observed movement for reporting.
 enum LedgerEntryTreatment {
@@ -13,6 +13,8 @@ enum LedgerEntryTreatment {
 
 /// Whether a source date represents a calendar date or a specific instant.
 enum LedgerEntryDatePrecision { calendarDate, instant }
+
+enum LedgerReferenceKind { impsRrn }
 
 /// A signed amount stored as integer minor units with explicit currency scale.
 final class MinorUnitMoney {
@@ -60,10 +62,12 @@ final class LedgerEntryProvenance {
   const LedgerEntryProvenance({
     required this.source,
     this.sourceReference,
+    this.sourceReferenceKind,
   });
 
   final LedgerEntrySource source;
   final String? sourceReference;
+  final LedgerReferenceKind? sourceReferenceKind;
 }
 
 /// The captured facts about a movement, before user classification choices.
@@ -104,6 +108,8 @@ final class LedgerEntry {
     this.userSelectedCategoryId,
     this.needsReview = false,
     this.possibleDuplicate = false,
+    this.confirmedAmount,
+    this.confirmedReportDate,
   });
 
   final String id;
@@ -113,4 +119,6 @@ final class LedgerEntry {
   final String? userSelectedCategoryId;
   final bool needsReview;
   final bool possibleDuplicate;
+  final MinorUnitMoney? confirmedAmount;
+  final DateTime? confirmedReportDate;
 }

@@ -1,317 +1,466 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../core/db/app_database.dart';
-import '../../models/transaction_item.dart';
-import '../../modules/ai_advisor/offline_model_service.dart';
-import '../../modules/categorisation/heuristic_categoriser.dart';
-import '../../modules/categorisation/model_rule_proposal.dart';
+import '../../core/db/ledger_repository.dart';
+import '../../core/logging/app_logger.dart';
+import '../../models/account_identity.dart';
+import '../../models/inr_paise_parser.dart';
+import '../../models/ledger_entry.dart';
+import '../../modules/categories/built_in_category_catalog.dart';
+import '../format_ledger_money.dart';
 
-enum TransactionDetailsResult { saved, deleted }
+class TransactionDetailsResult {
+  const TransactionDetailsResult({
+    this.deletedEntry,
+    this.message = 'Transaction saved.',
+  });
+  final DeletedLedgerEntry? deletedEntry;
+  final String message;
+}
 
 Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   BuildContext context,
-  TransactionItem transaction,
-) => showModalBottomSheet<TransactionDetailsResult>(
+  LedgerEntry transaction, {
+  ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
+      matchedTransfer,
+}) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
   isDismissible: false,
   enableDrag: false,
-  builder: (_) => _TransactionDetailsSheet(transaction: transaction),
+  builder: (_) => _TransactionDetailsSheet(
+    transaction: transaction,
+    matchedTransfer: matchedTransfer,
+  ),
 );
 
 class _TransactionDetailsSheet extends StatefulWidget {
-  const _TransactionDetailsSheet({required this.transaction});
-
-  final TransactionItem transaction;
+  const _TransactionDetailsSheet({required this.transaction, this.matchedTransfer});
+  final LedgerEntry transaction;
+  final ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
+      matchedTransfer;
 
   @override
   State<_TransactionDetailsSheet> createState() => _TransactionDetailsSheetState();
 }
 
+enum _AmountDirection { outgoing, incoming }
+
 class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
-  final _form = GlobalKey<FormState>();
-  late final _amount = TextEditingController(text: widget.transaction.amount.toString());
-  late DateTime _date = widget.transaction.timestamp.toLocal();
-  late TransactionType _type = widget.transaction.type;
-  late String _category = widget.transaction.finalCategory;
-  late final String _keyword = HeuristicCategoriser.extractLocalKeyword(widget.transaction.merchant);
-  bool _learn = false;
+  late String? _accountId = widget.transaction.userSelectedAccountId;
+  late String? _categoryId = widget.transaction.userSelectedCategoryId;
+  late LedgerEntryTreatment? _treatment = widget.transaction.userSelectedTreatment;
+  late DateTime? _reportDate = widget.transaction.confirmedReportDate;
+  String? _enteredAmount;
+  _AmountDirection? _selectedTransferDirection;
+  List<Account> _accounts = [];
+  List<BuiltInCategory> _categories = [];
+  bool _loading = true;
+  bool _loadFailed = false;
   bool _busy = false;
   String? _error;
-  final _offlineModel = OfflineModelService.instance;
-  ModelRuleProposal? _proposedRule;
-  String? _ruleStatus;
-  bool _generatingRule = false;
-
-  Future<void> _proposeRule() async {
-    setState(() {
-      _generatingRule = true;
-      _ruleStatus = null;
-    });
-    final merchant = widget.transaction.merchant;
-    final categories = HeuristicCategoriser.modelRuleCategories;
-    try {
-      final output = await _offlineModel.generate(
-        ModelRuleProposal.prompt(merchant),
-        schema: ModelRuleProposal.schema(categories),
-        maxTokens: 100,
-      );
-      final proposal = ModelRuleProposal.parse(
-        output, merchant: merchant, allowedCategories: categories,
-      );
-      if (mounted) {
-        setState(() {
-          _proposedRule = proposal;
-          if (proposal == null) _ruleStatus = 'No reusable merchant rule found.';
-        });
-      }
-    } on FormatException {
-      if (mounted) setState(() => _ruleStatus = 'No valid merchant rule was generated.');
-    } on Exception {
-      if (mounted) setState(() => _ruleStatus = 'Could not generate a rule. Try again.');
-    } finally {
-      if (mounted) setState(() => _generatingRule = false);
-    }
-  }
-
-  Future<void> _saveProposedRule(ModelRuleProposal rule) async {
-    setState(() => _busy = true);
-    try {
-      await AppDatabase.instance.saveModelGeneratedRule(rule.keyword, rule.category);
-      if (mounted) {
-        setState(() {
-          _proposedRule = null;
-          _ruleStatus = 'Rule saved for future matches. Verify it in Settings.';
-        });
-      }
-    } on CategoryRuleConflictException {
-      if (mounted) setState(() => _ruleStatus = 'A rule for this phrase already exists. Check Category rules in Settings.');
-    } on Exception {
-      if (mounted) setState(() => _ruleStatus = 'Could not save this rule. Try again.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Widget _modelRuleControls() => ListenableBuilder(
-    listenable: _offlineModel,
-    builder: (context, _) {
-      final rule = _proposedRule;
-      if (!_offlineModel.ready && rule == null && _ruleStatus == null) {
-        return const SizedBox.shrink();
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (rule == null && _offlineModel.ready)
-            OutlinedButton.icon(
-              onPressed: _busy || _offlineModel.busy || _generatingRule ? null : _proposeRule,
-              icon: const Icon(Icons.rule),
-              label: Text(_generatingRule ? 'Generating rule...' : 'Generate rule for future matches'),
-            ),
-          if (rule != null) ...[
-            Text('Merchant phrase: ${rule.keyword}\nCategory: ${rule.category}'),
-            Wrap(
-              children: [
-                TextButton(
-                  onPressed: _busy ? null : () => _saveProposedRule(rule),
-                  child: const Text('Save model-generated rule'),
-                ),
-                TextButton(
-                  onPressed: _busy ? null : () => setState(() {
-                    _proposedRule = null;
-                    _ruleStatus = null;
-                  }),
-                  child: const Text('Discard'),
-                ),
-              ],
-            ),
-          ],
-          if (_ruleStatus case final status?)
-            Semantics(liveRegion: true, child: Text(status)),
-        ],
-      );
-    },
-  );
 
   @override
-  void dispose() {
-    _amount.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    if (widget.matchedTransfer == null) {
+      _loadChoices();
+    } else {
+      _loading = false;
+    }
   }
 
-  Future<void> _selectDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime(_date.year < 1900 ? _date.year : 1900),
-      lastDate: DateTime(_date.year > 2100 ? _date.year : 2100, 12, 31),
+  Future<void> _loadChoices() async {
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      final accounts = await repository.accounts();
+      final catalog = await BuiltInCategoryCatalog.loadFromAsset();
+      if (!mounted) return;
+      setState(() {
+        _accounts = accounts;
+        _categories = catalog.categories;
+        _loading = false;
+      });
+    } on Exception {
+      if (mounted) setState(() {
+        _loading = false;
+        _loadFailed = true;
+        _error = 'Could not load transaction choices. Please try again.';
+      });
+    }
+  }
+
+  LedgerSelections get _expected => (
+    accountId: widget.transaction.userSelectedAccountId,
+    treatment: widget.transaction.userSelectedTreatment,
+    categoryId: widget.transaction.userSelectedCategoryId,
+    needsReview: widget.transaction.needsReview,
+    possibleDuplicate: widget.transaction.possibleDuplicate,
+  );
+
+  LedgerCorrections get _expectedCorrections => (
+    reportDate: widget.transaction.confirmedReportDate,
+    amount: widget.transaction.confirmedAmount,
+  );
+
+  MinorUnitMoney? get _existingAmount =>
+      widget.transaction.confirmedAmount ?? widget.transaction.observation.amount;
+
+  _AmountDirection? _directionOf(MinorUnitMoney? amount) {
+    final units = amount?.minorUnits;
+    if (units == null || units == 0) return null;
+    return units < 0 ? _AmountDirection.outgoing : _AmountDirection.incoming;
+  }
+
+  _AmountDirection? get _observedDirection =>
+      _directionOf(widget.transaction.observation.amount);
+
+  _AmountDirection? get _direction => switch (_treatment) {
+    LedgerEntryTreatment.expense => _AmountDirection.outgoing,
+    LedgerEntryTreatment.income ||
+    LedgerEntryTreatment.refund ||
+    LedgerEntryTreatment.cashback => _AmountDirection.incoming,
+    LedgerEntryTreatment.transfer => _observedDirection ??
+        _selectedTransferDirection ?? _directionOf(widget.transaction.confirmedAmount),
+    LedgerEntryTreatment.ignored => _directionOf(_existingAmount),
+    null => null,
+  };
+
+  int? get _enteredPaise {
+    final input = _enteredAmount;
+    return input == null ? null : parseRupeesToPaise(input);
+  }
+
+  String? get _amountError {
+    if (_enteredAmount == null) return null;
+    final units = _enteredPaise;
+    if (units == null || units <= 0) return 'Enter a positive amount in rupees.';
+    if (_direction == null) {
+      return _treatment == LedgerEntryTreatment.transfer
+          ? 'Choose the transfer direction.'
+          : 'Choose a type with a known direction.';
+    }
+    return null;
+  }
+
+  MinorUnitMoney? get _confirmedAmount {
+    if (_enteredAmount == null) return widget.transaction.confirmedAmount;
+    final amount = _enteredPaise;
+    final direction = _direction;
+    if (amount == null || amount <= 0 || direction == null) return null;
+    return MinorUnitMoney(
+      minorUnits: direction == _AmountDirection.outgoing ? -amount : amount,
+      currencyCode: 'INR',
+      currencyPrecision: 2,
     );
-    if (!mounted || picked == null) return;
-    setState(() => _date = picked);
+  }
+
+  DateTime? get _observedReportDay {
+    final observation = widget.transaction.observation;
+    final date = observation.sourceDate;
+    return observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+        ? date?.toLocal()
+        : date;
+  }
+
+  bool get _needsReview {
+    final amount = _confirmedAmount ?? widget.transaction.observation.amount;
+    final direction = _directionOf(amount);
+    return _amountError != null || _treatment == null || direction == null ||
+        (_reportDate ?? _observedReportDay) == null || direction != _direction;
+  }
+
+  Future<void> _pickReportDate() async {
+    FocusScope.of(context).unfocus();
+    final first = DateTime(1900);
+    final last = DateTime(2200, 12, 31);
+    final suggested = _reportDate ?? _observedReportDay;
+    final day = await showDatePicker(
+      context: context,
+      firstDate: first,
+      lastDate: last,
+      initialDate: suggested != null &&
+              !suggested.isBefore(first) && !suggested.isAfter(last)
+          ? suggested
+          : null,
+    );
+    if (mounted && day != null) setState(() => _reportDate = day);
   }
 
   Future<void> _save() async {
-    if (_busy || !_form.currentState!.validate()) return;
-    final original = widget.transaction;
-    final local = original.timestamp.toLocal();
-    final dateChanged = !DateUtils.isSameDay(local, _date);
-    final editedDate = DateTime(_date.year, _date.month, _date.day, local.hour,
-        local.minute, local.second, local.millisecond, local.microsecond);
-    final edited = original.copyWith(
-      amount: double.parse(_amount.text.trim()),
-      timestamp: dateChanged ? editedDate : original.timestamp,
-      type: _type,
-      finalCategory: _category,
-      isCorrected: _category != original.autoCategory,
-      needsReview: false,
-    );
-    await _perform(TransactionDetailsResult.saved, () => AppDatabase.instance.updateTransaction(
-      original: original,
-      edited: edited,
-      learnedKeyword: _learn ? _keyword : null,
-    ));
+    if (_busy || _loading || _loadFailed) return;
+    if (_amountError != null) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      await repository.updateSelections(
+        id: widget.transaction.id,
+        expected: _expected,
+        expectedCorrections: _expectedCorrections,
+        updatedCorrections: (reportDate: _reportDate, amount: _confirmedAmount),
+        updated: (
+          accountId: _accountId,
+          treatment: _treatment,
+          categoryId: _categoryId,
+          needsReview: _needsReview,
+          possibleDuplicate: widget.transaction.possibleDuplicate,
+        ),
+      );
+      if (mounted) Navigator.pop(context, const TransactionDetailsResult());
+    } on StateError {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'This transaction changed. Close and reopen its details.';
+      });
+    } on Exception {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'Could not update the transaction. Please try again.';
+      });
+    }
   }
 
-  Future<void> _perform(TransactionDetailsResult result, Future<void> Function() operation) async {
-    if (_busy) return;
+  Future<void> _delete() async {
+    if (_busy || _loading) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      final deleted = await repository.deleteEntry(
+        id: widget.transaction.id,
+        expected: _expected,
+        expectedCorrections: _expectedCorrections,
+      );
+      if (mounted) Navigator.pop(context, TransactionDetailsResult(deletedEntry: deleted));
+    } on StateError {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'This transaction changed. Close and reopen its details.';
+      });
+    } on Exception {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'Could not update the transaction. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _unlinkTransfer() async {
+    final matched = widget.matchedTransfer;
+    if (_busy || matched == null) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await operation();
-    } on TransactionChangedException {
-      if (!mounted) return;
-      setState(() {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      await repository.unlinkTransfer(
+        outgoingEntryId: matched.link.outgoingEntryId,
+        incomingEntryId: matched.link.incomingEntryId,
+      );
+      if (mounted) {
+        Navigator.pop(context, const TransactionDetailsResult(
+          message: 'Transfer unlinked. Review both entries.',
+        ));
+      }
+    } on StateError {
+      if (mounted) setState(() {
         _busy = false;
-        _error = 'This transaction changed. Close and reopen its details.';
+        _error = 'This transfer changed. Close and reopen its details.';
       });
-      return;
-    } on Exception {
-      if (!mounted) return;
-      setState(() {
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not unlink transfer');
+      if (mounted) setState(() {
         _busy = false;
-        _error = 'Could not update the transaction. Please try again.';
+        _error = 'Could not unlink the transfer. Please try again.';
       });
-      return;
     }
-    if (mounted) Navigator.pop(context, result);
   }
-
-  String get _sourceLabel => switch (widget.transaction.source) {
-    'manual' => 'Manual entry',
-    'notification' => 'Notification',
-    'alert' => 'Pasted alert',
-    'csv' => 'CSV statement',
-    'excel' => 'Excel statement',
-    final source => source,
-  };
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final categories = { ...HeuristicCategoriser.categories, _category };
-    final original = widget.transaction;
+    final entry = widget.transaction;
+    final observation = entry.observation;
+    final money = observation.amount;
+    final amount = money == null ? 'Unknown' : formatLedgerMinorUnits(
+      BigInt.from(money.minorUnits),
+      (currencyCode: money.currencyCode, currencyPrecision: money.currencyPrecision),
+    );
+    final sourceDate = observation.sourceCivilDate ??
+        (observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+            ? observation.sourceDate?.toLocal() : observation.sourceDate);
+    final date = sourceDate == null ? 'Unknown' : DateFormat.yMMMd().format(sourceDate);
+    final capture = observation.capturedAt;
+    final matched = widget.matchedTransfer;
+    final otherObservation = matched?.otherEntry.observation;
+    final otherMoney = otherObservation?.amount;
+    final otherAmount = otherMoney == null
+        ? 'Unknown'
+        : formatLedgerMinorUnits(
+            BigInt.from(otherMoney.minorUnits),
+            (currencyCode: otherMoney.currencyCode, currencyPrecision: otherMoney.currencyPrecision),
+          );
+    final otherDate = otherObservation?.sourceCivilDate ??
+        (otherObservation?.sourceDatePrecision == LedgerEntryDatePrecision.instant
+            ? otherObservation?.sourceDate?.toLocal() : otherObservation?.sourceDate);
+    final reportDay = _reportDate ?? _observedReportDay;
+    final existingAmount = _existingAmount;
+    final canEditAmount = existingAmount == null ||
+        (existingAmount.currencyCode == 'INR' && existingAmount.currencyPrecision == 2);
+    final initialAmount = existingAmount == null || !canEditAmount
+        ? null
+        : _rupeeInput(existingAmount.minorUnits);
+    final canMarkReviewed = !_needsReview && !entry.possibleDuplicate;
+    final source = switch (observation.provenance.source) {
+      LedgerEntrySource.manual => 'Manual entry',
+      LedgerEntrySource.notification => 'Notification',
+      LedgerEntrySource.pastedAlert => 'Pasted alert',
+      LedgerEntrySource.statement => 'Statement',
+      LedgerEntrySource.restore => 'Restore',
+    };
     return PopScope(
       canPop: !_busy,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: Form(
-              key: _form,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('Transaction details', style: theme.textTheme.titleLarge),
-                    trailing: IconButton(
-                      tooltip: 'Close',
-                      onPressed: _busy ? null : () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Transaction details', style: Theme.of(context).textTheme.titleLarge),
+                trailing: IconButton(tooltip: 'Close', onPressed: _busy ? null : () => Navigator.pop(context), icon: const Icon(Icons.close)),
+              ),
+              Text(observation.merchantLabel ?? 'Transaction', style: Theme.of(context).textTheme.titleMedium),
+              Text('Source: $source'),
+              const SizedBox(height: 12),
+              Text('Observed amount: $amount'),
+              Text('Source date: $date'),
+              if (capture != null)
+                Text('Captured: ${DateFormat.yMMMd().add_jm().format(capture.toLocal())}'),
+              const SizedBox(height: 12),
+              if (matched != null) ...[
+                Text('Matched transfer', style: Theme.of(context).textTheme.titleMedium),
+                Text('Other transaction: ${otherObservation?.merchantLabel ?? 'Transaction'}'),
+                Text('Account: ${matched.otherAccountLabel}'),
+                Text('Observed amount: $otherAmount'),
+                Text('Source date: ${otherDate == null ? 'Unknown' : DateFormat.yMMMd().format(otherDate)}'),
+                const Text('Unlinking keeps both entries so you can review them.'),
+                OutlinedButton(
+                  onPressed: _busy ? null : _unlinkTransfer,
+                  child: const Text('Unlink transfer'),
+                ),
+              ] else if (_loading) const LinearProgressIndicator(semanticsLabel: 'Loading transaction choices')
+              else ...[
+                DropdownButtonFormField<String>(
+                  key: const Key('ledger-account'),
+                  initialValue: _accountId ?? '',
+                  decoration: const InputDecoration(labelText: 'Account', border: OutlineInputBorder()),
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('Unassigned')),
+                    if (_accountId != null && !_accounts.any((account) => account.id == _accountId))
+                      DropdownMenuItem(value: _accountId, child: const Text('Unknown account')),
+                    for (final account in _accounts)
+                      DropdownMenuItem(value: account.id, child: Text('${account.alias ?? account.institution ?? 'Account'} · ${account.type.name}')),
+                  ],
+                  onChanged: _busy || _loadFailed ? null : (value) => setState(() => _accountId = value == '' ? null : value),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: const Key('ledger-treatment'),
+                  initialValue: _treatment?.name ?? '',
+                  decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder()),
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('Unresolved')),
+                    for (final type in LedgerEntryTreatment.values)
+                      DropdownMenuItem(value: type.name, child: Text('${type.name[0].toUpperCase()}${type.name.substring(1)}')),
+                  ],
+                  onChanged: _busy || _loadFailed ? null : (value) => setState(() => _treatment = value == null || value.isEmpty ? null : LedgerEntryTreatment.values.byName(value)),
+                ),
+                if (_treatment == LedgerEntryTreatment.transfer && _observedDirection == null) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<_AmountDirection>(
+                    initialValue: _direction,
+                    decoration: const InputDecoration(
+                      labelText: 'Transfer direction',
+                      border: OutlineInputBorder(),
                     ),
+                    items: const [
+                      DropdownMenuItem(value: _AmountDirection.outgoing, child: Text('Outgoing')),
+                      DropdownMenuItem(value: _AmountDirection.incoming, child: Text('Incoming')),
+                    ],
+                    onChanged: _busy || _loadFailed ? null : (direction) =>
+                        setState(() => _selectedTransferDirection = direction),
                   ),
-                  Text(original.merchant, style: theme.textTheme.titleMedium),
-                  Text('Source: $_sourceLabel'),
-                  const SizedBox(height: 16),
+                ] else if (_direction case final direction?)
+                  Text('Direction: ${direction.name}'),
+                if (canEditAmount) ...[
+                  const SizedBox(height: 12),
                   TextFormField(
-                    controller: _amount,
-                    enabled: !_busy,
-                    decoration: const InputDecoration(labelText: 'Amount (\u20b9)', border: OutlineInputBorder()),
+                    key: const Key('ledger-confirmed-amount'),
+                    initialValue: initialAmount,
+                    enabled: !_busy && !_loadFailed,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    validator: (value) {
-                      final amount = double.tryParse(value?.trim() ?? '');
-                      return amount == null || !amount.isFinite || amount <= 0
-                          ? 'Enter an amount greater than zero.' : null;
-                    },
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _selectDate,
-                    icon: const Icon(Icons.calendar_today_outlined),
-                    label: Text('Date: ${DateFormat.yMMMd().format(_date)}'),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<TransactionType>(
-                    initialValue: _type,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder()),
-                    items: [for (final type in TransactionType.values)
-                      DropdownMenuItem(value: type, child: Text('${type.name[0].toUpperCase()}${type.name.substring(1)}'))],
-                    onChanged: _busy ? null : (type) => setState(() => _type = type!),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _category,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
-                    items: [for (final category in categories) DropdownMenuItem(value: category, child: Text(category))],
-                    onChanged: _busy ? null : (category) => setState(() => _category = category!),
-                  ),
-                  if (_keyword.isNotEmpty)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Use this category for future matches'),
-                      subtitle: Text('Matches entries containing "$_keyword".'),
-                      controlAffinity: ListTileControlAffinity.leading,
-                      value: _learn,
-                      onChanged: _busy ? null : (value) => setState(() => _learn = value ?? false),
+                    decoration: InputDecoration(
+                      labelText: 'Amount (INR)',
+                      border: const OutlineInputBorder(),
+                      errorText: _amountError,
                     ),
-                  if (original.needsReview && !original.possibleDuplicate &&
-                      (original.type == TransactionType.expense || original.type == TransactionType.refund))
-                    _modelRuleControls(),
-                  if (_error case final error?)
-                    Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: theme.colorScheme.error))),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: _busy ? null : _save,
-                    child: Text(
-                      original.needsReview
-                          ? (original.possibleDuplicate ? 'Save and review category' : 'Save and mark reviewed')
-                          : 'Save changes',
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: _busy ? null : () => _perform(
-                      TransactionDetailsResult.deleted,
-                      () => AppDatabase.instance.deleteTransaction(original),
-                    ),
-                    icon: const Icon(Icons.delete_outline),
-                    label: const Text('Delete transaction'),
-                    style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                    onChanged: (text) => setState(() => _enteredAmount = text),
                   ),
                 ],
+                const SizedBox(height: 12),
+                Text(reportDay == null
+                    ? 'Report date: Unknown'
+                    : 'Report date: ${DateFormat.yMMMd().format(reportDay)}'),
+                OutlinedButton(
+                  onPressed: _busy || _loadFailed ? null : _pickReportDate,
+                  child: const Text('Set report date'),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: const Key('ledger-category'),
+                  initialValue: _categoryId ?? '',
+                  decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
+                  isExpanded: true,
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('Uncategorized')),
+                    if (_categoryId != null && !_categories.any((category) => category.uuid == _categoryId))
+                      DropdownMenuItem(value: _categoryId, child: const Text('Unknown category')),
+                    for (final category in _categories)
+                      DropdownMenuItem(value: category.uuid, child: Text(category.primaryName)),
+                  ],
+                  onChanged: _busy || _loadFailed ? null : (value) => setState(() => _categoryId = value == '' ? null : value),
+                ),
+              ],
+              if (_error case final error?) Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+              const SizedBox(height: 12),
+              if (matched == null) FilledButton(
+                onPressed: _busy || _loading || _loadFailed || _amountError != null ? null : _save,
+                child: Text(entry.needsReview && canMarkReviewed ? 'Save and mark reviewed' : 'Save changes'),
               ),
-            ),
+              TextButton.icon(
+                onPressed: _busy || _loading ? null : _delete,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Delete transaction'),
+                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+String _rupeeInput(int signedPaise) {
+  final digits = BigInt.from(signedPaise).abs().toString().padLeft(3, '0');
+  final decimal = digits.length - 2;
+  return '${digits.substring(0, decimal)}.${digits.substring(decimal)}';
 }

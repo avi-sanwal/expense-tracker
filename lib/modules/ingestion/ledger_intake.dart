@@ -94,7 +94,11 @@ LedgerIntakeResult statementLedgerEntry({
             ? evidence.sourceDate : null,
         capturedAt: capturedAt,
         merchantLabel: _safeLabel(merchantLabel),
-        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement),
+        provenance: LedgerEntryProvenance(
+          source: LedgerEntrySource.statement,
+          sourceReference: evidence.impsRrn,
+          sourceReferenceKind: evidence.impsRrn == null ? null : LedgerReferenceKind.impsRrn,
+        ),
       ),
       needsReview: true,
     ),
@@ -104,11 +108,16 @@ LedgerIntakeResult statementLedgerEntry({
 LedgerIntakeResult alertLedgerEntry({
   required String id,
   required ParsedAlert alert,
+  LedgerEntrySource source = LedgerEntrySource.notification,
   String? identifiedAccountSuffix,
   Iterable<Account> accounts = const [],
   Iterable<PaymentInstrument> instruments = const [],
 }) {
   _validateId(id);
+  if (source != LedgerEntrySource.notification &&
+      source != LedgerEntrySource.pastedAlert) {
+    throw ArgumentError.value(source, 'source', 'Unsupported alert source.');
+  }
   final sourceAmount = alert.evidence?.exactInrAmount;
   final direction = alert.evidence?.direction;
   MinorUnitMoney? amount;
@@ -126,7 +135,7 @@ LedgerIntakeResult alertLedgerEntry({
         amount: amount,
         capturedAt: alert.timestamp,
         merchantLabel: _safeLabel(alert.merchant),
-        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+        provenance: LedgerEntryProvenance(source: source),
       ),
       needsReview: true,
     ),
