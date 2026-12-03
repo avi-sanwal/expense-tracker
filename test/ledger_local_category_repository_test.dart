@@ -85,6 +85,12 @@ void main() {
       id: ordinary, name: 'Card 1234', primaryLabel: 'Class 10 2025',
     );
     expect((await repository.categories()).singleWhere((row) => row.id == ordinary).name, 'Card 1234');
+    await repository.updateCustomCategory(
+      id: ordinary, name: 'Card ending in 1234', primaryLabel: 'Credit card FY 2025-26',
+    );
+    final ending = (await repository.categories()).singleWhere((row) => row.id == ordinary);
+    expect(ending.name, 'Card ending in 1234');
+    expect(ending.primaryLabel, 'Credit card FY 2025-26');
   });
 
   test('rejects full numbers in private category text without changing saved data', () async {
@@ -94,6 +100,9 @@ void main() {
     for (final invalid in [
       'Card 1234 5678',
       'Account 1234 5678',
+      'Card ending in 1234 5678',
+      'Account ending with 1234 5678',
+      'Credit card 2025-26',
       'Card 1234567890123456',
       'Card 1234 5678 9012 3456',
       'Card 1234-5678-9012-3456',
