@@ -1,0 +1,2349 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Mobile expense tracker taxonomy: 10 outer-layer UI labels mapped to 100 UUID-keyed granular categories with searchable synonyms and customizable primary_label for reporting.",
+  "outer_labels": [
+    {
+      "id": "food_dining",
+      "name": "Food & Dining",
+      "description": "Restaurants, cafes, food delivery, snacks, and dining out"
+    },
+    {
+      "id": "groceries_essentials",
+      "name": "Groceries & Essentials",
+      "description": "Supermarket runs, daily milk/produce, pantry staples, and household consumables"
+    },
+    {
+      "id": "travel_commute",
+      "name": "Travel & Commute",
+      "description": "Daily commute, fuel, vehicle upkeep, flights, trains, hotels, and vacations"
+    },
+    {
+      "id": "home_utilities",
+      "name": "Home & Utilities",
+      "description": "Rent, society maintenance, electricity, water, gas, internet, and home upkeep"
+    },
+    {
+      "id": "health_wellness",
+      "name": "Health & Wellness",
+      "description": "Doctors, hospitals, medicines, diagnostics, dental, optical, fitness, and grooming"
+    },
+    {
+      "id": "shopping_lifestyle",
+      "name": "Shopping & Lifestyle",
+      "description": "Apparel, footwear, electronics, hobbies, gifts, and general retail"
+    },
+    {
+      "id": "bills_subscriptions",
+      "name": "Bills, Subscriptions & Tech",
+      "description": "Digital subscriptions, streaming, apps, cloud storage, and memberships"
+    },
+    {
+      "id": "insurance_protection",
+      "name": "Insurance & Protection",
+      "description": "Health, life, motor, home, travel, and device insurance premiums"
+    },
+    {
+      "id": "loans_taxes_finance",
+      "name": "Loans, Taxes & Finance",
+      "description": "Loan EMIs, bank fees, credit card interest, taxes, legal fees, and donations"
+    },
+    {
+      "id": "family_kids_education",
+      "name": "Family, Kids & Education",
+      "description": "Schooling, tuition, childcare, elder care, pet care, and family support"
+    }
+  ],
+  "categories": [
+    {
+      "uuid": "b6dae96c-ead9-5340-8357-4a2d5aa04275",
+      "primary_name": "Restaurants & Dining Out",
+      "synonyms": [
+        "restaurant",
+        "dinner",
+        "lunch",
+        "breakfast",
+        "brunch",
+        "dineout",
+        "swiggy dineout",
+        "eazydiner",
+        "zomato gold",
+        "buffet",
+        "fine dining",
+        "dhaba",
+        "udupi",
+        "darshini",
+        "thali",
+        "hotel food",
+        "eating out",
+        "bistro",
+        "steakhouse",
+        "pizzeria",
+        "agarwal bhavan"
+      ],
+      "labels": [
+        "Food & Dining"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "7063c2da-1377-5f03-953a-489904b67878",
+      "primary_name": "Food Delivery",
+      "synonyms": [
+        "swiggy",
+        "wwwswig",
+        "zomato",
+        "eatsure",
+        "magicpin",
+        "ondc food",
+        "domino's",
+        "dominos",
+        "pizza hut",
+        "mcdonald's",
+        "kfc",
+        "burger king",
+        "subway",
+        "box8",
+        "faasos",
+        "behrouz",
+        "online food order",
+        "takeaway",
+        "takeout",
+        "food parcel"
+      ],
+      "labels": [
+        "Food & Dining"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "de1b3acf-d8b9-5d4f-b387-5371200533f8",
+      "primary_name": "Cafes & Coffee",
+      "synonyms": [
+        "cafe",
+        "coffee",
+        "chai",
+        "tea",
+        "chaayos",
+        "chai point",
+        "starbucks",
+        "third wave coffee",
+        "blue tokai",
+        "ccd",
+        "cafe coffee day",
+        "costa coffee",
+        "barista",
+        "filter coffee",
+        "espresso",
+        "latte",
+        "cappuccino",
+        "bakery cafe",
+        "matcha",
+        "idea cafe"
+      ],
+      "labels": [
+        "Food & Dining"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "cefb7b00-d6ba-5fd9-a2aa-e2acec17c267",
+      "primary_name": "Street Food & Snacks",
+      "synonyms": [
+        "street food",
+        "chaat",
+        "pani puri",
+        "samosa",
+        "momos",
+        "vada pav",
+        "dosa",
+        "idli",
+        "kulfi",
+        "ice cream",
+        "juice",
+        "tender coconut",
+        "sugarcane juice",
+        "quick bite",
+        "evening snack",
+        "tapri"
+      ],
+      "labels": [
+        "Food & Dining",
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "2ada90bd-18ec-5720-b952-085b741f33a4",
+      "primary_name": "Bakery, Sweets & Desserts",
+      "synonyms": [
+        "bakery",
+        "chef bakers",
+        "cake",
+        "pastry",
+        "mithai",
+        "sweets",
+        "haldiram",
+        "bikanervala",
+        "anand sweets",
+        "kanti sweets",
+        "chocolate",
+        "brownie",
+        "donut",
+        "gelato",
+        "baskin robbins",
+        "naturals",
+        "birthday cake",
+        "cookies",
+        "croissant"
+      ],
+      "labels": [
+        "Food & Dining",
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "933ed0f8-a394-51f0-9dc2-c4c8b230db80",
+      "primary_name": "Alcohol, Bars & Pubs",
+      "synonyms": [
+        "bar",
+        "pub",
+        "brewery",
+        "microbrewery",
+        "drinks",
+        "alcohol",
+        "liquor",
+        "wine",
+        "beer",
+        "whisky",
+        "spirits",
+        "wine shop",
+        "mrp outlet",
+        "tonique",
+        "cocktail",
+        "nightlife",
+        "lounge",
+        "toit",
+        "arbor"
+      ],
+      "labels": [
+        "Food & Dining",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "a621b82e-7f44-5185-bde1-57d6b91ce657",
+      "primary_name": "Office Canteen & Tiffin",
+      "synonyms": [
+        "hungerbox",
+        "canteen",
+        "cafeteria",
+        "office lunch",
+        "tiffin",
+        "mess",
+        "dabba",
+        "meal subscription",
+        "home cooked meal",
+        "sodexo",
+        "pluxee",
+        "corporate dining",
+        "cisco bgl"
+      ],
+      "labels": [
+        "Food & Dining"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "5c95686d-88a5-5ded-a449-04e6028daccb",
+      "primary_name": "Catering & Party Food",
+      "synonyms": [
+        "catering",
+        "party order",
+        "bulk food",
+        "event food",
+        "house party",
+        "banquet"
+      ],
+      "labels": [
+        "Food & Dining",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Food & Dining"
+    },
+    {
+      "uuid": "1f20ac9a-55b0-5f79-8b0f-bf7deeb36784",
+      "primary_name": "Supermarket & General Groceries",
+      "synonyms": [
+        "grocery",
+        "supermarket",
+        "bigbasket",
+        "innovative retail concept",
+        "blinkit",
+        "grofers",
+        "zepto",
+        "swiggy instamart",
+        "instamart",
+        "instama",
+        "amazon fresh",
+        "amazon now",
+        "dmart",
+        "avenue supermarts",
+        "reliance smart",
+        "smart point",
+        "royal mart",
+        "more",
+        "spar",
+        "star bazaar",
+        "nature's basket",
+        "kirana",
+        "provision store",
+        "ration",
+        "rashan",
+        "monthly groceries"
+      ],
+      "labels": [
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "f5b7b6b0-7153-5f3e-922c-7a10185657d4",
+      "primary_name": "Fruits & Vegetables",
+      "synonyms": [
+        "fruits",
+        "vegetables",
+        "produce",
+        "sabzi",
+        "sabji",
+        "mandi",
+        "fresh produce",
+        "greens",
+        "organic vegetables",
+        "banana",
+        "apple",
+        "tomato",
+        "onion",
+        "potato",
+        "coconut",
+        "salad"
+      ],
+      "labels": [
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "1e3ae998-003a-5442-85b8-1527d4dade5f",
+      "primary_name": "Dairy, Milk & Eggs",
+      "synonyms": [
+        "milk",
+        "bbdaily",
+        "bb daily",
+        "country delight",
+        "akshayakalpa",
+        "nandini",
+        "amul",
+        "milkbasket",
+        "curd",
+        "dahi",
+        "yogurt",
+        "paneer",
+        "cheese",
+        "butter",
+        "ghee",
+        "eggs",
+        "bread",
+        "daily milk",
+        "morning delivery"
+      ],
+      "labels": [
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "b68d6892-19a1-5c92-98f4-a0cf298d4f85",
+      "primary_name": "Meat, Fish & Poultry",
+      "synonyms": [
+        "meat",
+        "chicken",
+        "mutton",
+        "fish",
+        "seafood",
+        "prawns",
+        "licious",
+        "freshtohome",
+        "tendercuts",
+        "butcher",
+        "cold cuts",
+        "sausages",
+        "bacon"
+      ],
+      "labels": [
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "10689031-cd3d-51e5-af89-a15c7a460449",
+      "primary_name": "Pantry Staples & Packaged Food",
+      "synonyms": [
+        "atta",
+        "rice",
+        "dal",
+        "pulses",
+        "oil",
+        "cooking oil",
+        "spices",
+        "masala",
+        "salt",
+        "sugar",
+        "tea leaves",
+        "coffee powder",
+        "noodles",
+        "maggi",
+        "biscuits",
+        "cereals",
+        "dry fruits",
+        "nuts",
+        "frozen food",
+        "ready to eat",
+        "sauces",
+        "condiments"
+      ],
+      "labels": [
+        "Groceries & Essentials"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "29b42627-b666-51c9-82eb-cf018ad36149",
+      "primary_name": "Beverages & Drinking Water",
+      "synonyms": [
+        "drinking water",
+        "water can",
+        "bisleri",
+        "20l water",
+        "mineral water",
+        "soft drinks",
+        "cola",
+        "soda",
+        "packaged juice",
+        "energy drink",
+        "sparkling water"
+      ],
+      "labels": [
+        "Groceries & Essentials",
+        "Home & Utilities"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "c7c6ed55-ba12-592a-a591-e1350936cecc",
+      "primary_name": "Household & Cleaning Supplies",
+      "synonyms": [
+        "detergent",
+        "surf",
+        "ariel",
+        "dishwash",
+        "vim",
+        "harpic",
+        "lizol",
+        "floor cleaner",
+        "garbage bags",
+        "foil",
+        "tissue",
+        "paper towel",
+        "sponge",
+        "broom",
+        "mop",
+        "mosquito repellent",
+        "good knight",
+        "all out",
+        "toiletries",
+        "air freshener"
+      ],
+      "labels": [
+        "Groceries & Essentials",
+        "Home & Utilities"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "990f10ce-9abf-5aff-97ea-6faea549d249",
+      "primary_name": "Baby Supplies & Diapers",
+      "synonyms": [
+        "diapers",
+        "pampers",
+        "huggies",
+        "mamy poko",
+        "baby wipes",
+        "baby formula",
+        "cerelac",
+        "baby food",
+        "baby lotion",
+        "rash cream",
+        "feeding bottle"
+      ],
+      "labels": [
+        "Groceries & Essentials",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "4108d4b8-86b8-5e6a-a561-2a85c6bb499d",
+      "primary_name": "Pet Food & Supplies",
+      "synonyms": [
+        "pet food",
+        "dog food",
+        "cat food",
+        "pedigree",
+        "royal canin",
+        "whiskas",
+        "cat litter",
+        "pet treats",
+        "leash",
+        "collar",
+        "supertails",
+        "heads up for tails"
+      ],
+      "labels": [
+        "Groceries & Essentials",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Groceries & Essentials"
+    },
+    {
+      "uuid": "b950e1b9-c103-5e4c-88e4-ace1882c18b6",
+      "primary_name": "Fuel & EV Charging",
+      "synonyms": [
+        "petrol",
+        "diesel",
+        "fuel",
+        "gas station",
+        "service station",
+        "sangam fuels",
+        "anjanadri fuels",
+        "hpcl",
+        "bpcl",
+        "indian oil",
+        "indianoil",
+        "iocl",
+        "shell",
+        "nayara",
+        "jio bp",
+        "cng",
+        "ev charging",
+        "ather grid",
+        "tata power ez charge",
+        "zeon"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "84f2bf93-3126-5602-b1e0-f00c01dc9e80",
+      "primary_name": "Cab, Auto & Bike Taxi",
+      "synonyms": [
+        "uber",
+        "ola",
+        "rapido",
+        "namma yatri",
+        "blusmart",
+        "indrive",
+        "auto",
+        "rickshaw",
+        "cab",
+        "taxi",
+        "airport cab",
+        "airport transfer",
+        "meru",
+        "ride hail"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "e94ea2e5-1828-525c-822e-e897885c2465",
+      "primary_name": "Public Transit & Metro",
+      "synonyms": [
+        "metro",
+        "namma metro",
+        "delhi metro",
+        "bmtc",
+        "best bus",
+        "city bus",
+        "local train",
+        "suburban rail",
+        "metro card recharge",
+        "ncmc",
+        "commuter pass",
+        "ferry"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "bace653e-b7a5-54b1-aa0d-b806d3ece0f8",
+      "primary_name": "Tolls & FASTag",
+      "synonyms": [
+        "fastag",
+        "toll",
+        "toll plaza",
+        "devanahallitollplaza",
+        "highway toll",
+        "nhai",
+        "expressway toll",
+        "netc",
+        "for ka50"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "14cd3fb8-fa09-5b4f-9f57-22aab0628a95",
+      "primary_name": "Parking Fees",
+      "synonyms": [
+        "parking",
+        "valet",
+        "mall parking",
+        "galleriabangalore",
+        "airport parking",
+        "hospital parking",
+        "pay and park"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "b023f439-9386-5500-a447-f4937d9e4d8d",
+      "primary_name": "Vehicle Service, Repair & Tyres",
+      "synonyms": [
+        "car service",
+        "bike service",
+        "servicing",
+        "mechanic",
+        "garage",
+        "gomechanic",
+        "puncture",
+        "tyre",
+        "tire",
+        "wheel alignment",
+        "battery replacement",
+        "amaron",
+        "exide",
+        "spare parts",
+        "oil change",
+        "brake pads",
+        "denting painting",
+        "puc",
+        "emission test"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "5a3da6cd-a8d7-5910-9803-a776b2a78860",
+      "primary_name": "Car Wash & Vehicle Accessories",
+      "synonyms": [
+        "car wash",
+        "bike wash",
+        "detailing",
+        "3m car care",
+        "dashcam",
+        "car cover",
+        "seat cover",
+        "car perfume",
+        "helmet",
+        "riding gear",
+        "microfiber"
+      ],
+      "labels": [
+        "Travel & Commute",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "fac25fa3-a9a4-5717-bda1-ea5f72585eb0",
+      "primary_name": "Car & Bike Rentals",
+      "synonyms": [
+        "zoomcar",
+        "revv",
+        "royal brothers",
+        "bounce",
+        "yulu",
+        "self drive",
+        "car rental",
+        "scooter rental",
+        "bike rental",
+        "driver hire",
+        "driveu"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "bb1a6e59-b161-5439-8731-2570b744cd8c",
+      "primary_name": "Flights & Airfare",
+      "synonyms": [
+        "flight",
+        "airfare",
+        "indigo",
+        "goindigo",
+        "air india",
+        "akasa",
+        "spicejet",
+        "vistara",
+        "makemytrip",
+        "cleartrip",
+        "easemytrip",
+        "ixigo",
+        "skyscanner",
+        "seat selection",
+        "baggage fee",
+        "airport lounge",
+        "airline"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "7605b59b-80a2-5241-9928-265e87fe9e83",
+      "primary_name": "Intercity Trains & Buses",
+      "synonyms": [
+        "irctc",
+        "train",
+        "railway",
+        "vande bharat",
+        "redbus",
+        "abhibus",
+        "ksrtc",
+        "msrtc",
+        "uttarakhand transport",
+        "uttarkhand transport",
+        "zingbus",
+        "intrcity",
+        "volvo bus",
+        "sleeper bus"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "60bd9123-9d0e-56ca-aae5-c07ba3819e42",
+      "primary_name": "Hotels, Resorts & Homestays",
+      "synonyms": [
+        "hotel",
+        "resort",
+        "homestay",
+        "airbnb",
+        "oyo",
+        "zostel",
+        "booking.com",
+        "agoda",
+        "goibibo",
+        "treebo",
+        "fabhotels",
+        "taj",
+        "marriott",
+        "lodge",
+        "boarding and lodging",
+        "ardmore hills",
+        "vacation stay",
+        "villa"
+      ],
+      "labels": [
+        "Travel & Commute"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "e400034b-37a0-56f4-a14a-6e6f8a661b8e",
+      "primary_name": "Sightseeing, Tours & Activities",
+      "synonyms": [
+        "sightseeing",
+        "tour",
+        "safari",
+        "national park",
+        "museum ticket",
+        "entry ticket",
+        "boating",
+        "trekking",
+        "guide fee",
+        "theme park",
+        "wonderla",
+        "klook",
+        "viator",
+        "experience"
+      ],
+      "labels": [
+        "Travel & Commute",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "a65ae808-7a46-5d09-85bc-244375951421",
+      "primary_name": "Visa, Passport & Forex Fees",
+      "synonyms": [
+        "visa",
+        "vfs global",
+        "passport",
+        "passport seva",
+        "forex",
+        "currency exchange",
+        "niyo global",
+        "scapia",
+        "international roaming pack",
+        "esim",
+        "airalo"
+      ],
+      "labels": [
+        "Travel & Commute",
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "98976fd9-2a47-5b56-8afe-5294058e99e6",
+      "primary_name": "Luggage & Travel Gear",
+      "synonyms": [
+        "luggage",
+        "suitcase",
+        "trolley bag",
+        "backpack",
+        "samsonite",
+        "american tourister",
+        "mokobara",
+        "duffel bag",
+        "neck pillow",
+        "packing cubes"
+      ],
+      "labels": [
+        "Travel & Commute",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Travel & Commute"
+    },
+    {
+      "uuid": "92abdd84-1cf1-5bea-89bc-8a8e6fad980f",
+      "primary_name": "Rent",
+      "synonyms": [
+        "rent",
+        "house rent",
+        "apartment rent",
+        "flat rent",
+        "pg rent",
+        "hostel rent",
+        "nobroker",
+        "cred rent",
+        "landlord",
+        "lease",
+        "security deposit"
+      ],
+      "labels": [
+        "Home & Utilities"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "7832cbb1-1c6e-5442-94e2-6e8b253143d7",
+      "primary_name": "Society & Apartment Maintenance",
+      "synonyms": [
+        "society maintenance",
+        "rwa",
+        "mygate",
+        "nobrokerhood",
+        "adda",
+        "apna complex",
+        "association fee",
+        "clubhouse fee",
+        "corpus fund",
+        "water tanker",
+        "dsr rr avenues",
+        "dsr infra"
+      ],
+      "labels": [
+        "Home & Utilities"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "595669f4-99aa-513f-a03f-715dac853d1d",
+      "primary_name": "Electricity Bill",
+      "synonyms": [
+        "electricity",
+        "bescom",
+        "tata power",
+        "adani electricity",
+        "msedcl",
+        "uppcl",
+        "prepaid meter",
+        "vivish technologies",
+        "power bill",
+        "bijli",
+        "eb bill"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "c6fb804d-285c-5145-b7b9-cf42f279f2be",
+      "primary_name": "Water & Sewage Bill",
+      "synonyms": [
+        "water bill",
+        "bwssb",
+        "bmc water",
+        "jal board",
+        "municipal water"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "69677385-0e34-5faa-a1a6-047e1778b316",
+      "primary_name": "Cooking Gas & Piped PNG",
+      "synonyms": [
+        "lpg",
+        "gas cylinder",
+        "indane",
+        "hp gas",
+        "bharatgas",
+        "png",
+        "piped gas",
+        "mahanagar gas",
+        "igl",
+        "adani total gas",
+        "gail gas"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "c6593cb4-90a9-5aca-9109-9d8ab69a0716",
+      "primary_name": "Internet & Broadband",
+      "synonyms": [
+        "wifi",
+        "broadband",
+        "fiber",
+        "airtel xstream",
+        "jiofiber",
+        "act fibernet",
+        "one broadband",
+        "hathway",
+        "excitel",
+        "router",
+        "nxtdigital"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "d0374c2d-7aef-544a-a383-da94e0641dc3",
+      "primary_name": "Mobile & DTH Recharge",
+      "synonyms": [
+        "mobile bill",
+        "postpaid",
+        "prepaid recharge",
+        "data recharge",
+        "airtel",
+        "www airtel in",
+        "jio",
+        "reliance jio",
+        "vi",
+        "vodafone",
+        "bsnl",
+        "dth",
+        "tata play",
+        "airtel digital tv",
+        "dish tv",
+        "d2h"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "804faf5d-2ae0-5cdd-a13f-c155540500c4",
+      "primary_name": "Domestic Help, Cook & Driver",
+      "synonyms": [
+        "maid",
+        "cook",
+        "househelp",
+        "domestic help",
+        "bai",
+        "nanny",
+        "driver salary",
+        "gardener",
+        "car cleaner",
+        "watchman"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "67ec6e5d-ff0f-557a-9ef9-d3a90f1e0fd8",
+      "primary_name": "Laundry, Dry Cleaning & Ironing",
+      "synonyms": [
+        "laundry",
+        "dry clean",
+        "ironing",
+        "press",
+        "dhobi",
+        "uclean",
+        "tumbledry",
+        "shoe cleaning"
+      ],
+      "labels": [
+        "Home & Utilities"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "4979a770-21f2-5574-9309-865b05edfb1b",
+      "primary_name": "Home Repairs & Maintenance",
+      "synonyms": [
+        "plumber",
+        "electrician",
+        "carpenter",
+        "ac service",
+        "ac repair",
+        "urban company",
+        "painter",
+        "water purifier service",
+        "ro filter",
+        "chimney cleaning",
+        "deep cleaning",
+        "appliance repair",
+        "locksmith",
+        "hardware store",
+        "mahaveer hardware"
+      ],
+      "labels": [
+        "Home & Utilities"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "bc06895b-03dd-57da-9957-cfea30298f62",
+      "primary_name": "Pest Control",
+      "synonyms": [
+        "pest control",
+        "termite",
+        "cockroach",
+        "bed bugs",
+        "hicare",
+        "urban company pest"
+      ],
+      "labels": [
+        "Home & Utilities"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "b4aa4876-7bde-5c20-9adc-fdbbe769d870",
+      "primary_name": "Furniture & Home Decor",
+      "synonyms": [
+        "furniture",
+        "sofa",
+        "bed",
+        "mattress",
+        "wakefit",
+        "ikea",
+        "pepperfry",
+        "urban ladder",
+        "curtains",
+        "bedsheet",
+        "pillow",
+        "lamp",
+        "wallpaper",
+        "indoor plants",
+        "showpiece",
+        "clock"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "c1c5bd64-bac3-5157-b04c-4ae8f76dbad1",
+      "primary_name": "Home Appliances",
+      "synonyms": [
+        "washing machine",
+        "fridge",
+        "refrigerator",
+        "microwave",
+        "otg",
+        "air conditioner",
+        "geyser",
+        "water purifier",
+        "vacuum cleaner",
+        "air purifier",
+        "mixer grinder",
+        "fan"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "671cdf78-771a-552a-9b49-67dbe2a3e50c",
+      "primary_name": "Packers, Movers & Property Tax",
+      "synonyms": [
+        "packers and movers",
+        "agarwal packers",
+        "porter",
+        "house shifting",
+        "property tax",
+        "bbmp tax",
+        "khata",
+        "municipal tax"
+      ],
+      "labels": [
+        "Home & Utilities",
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Home & Utilities"
+    },
+    {
+      "uuid": "b9bee984-3f26-59a6-998b-e4287f462edb",
+      "primary_name": "Doctor Consultation",
+      "synonyms": [
+        "doctor",
+        "consultation",
+        "opd",
+        "clinic",
+        "physician",
+        "specialist",
+        "ent",
+        "pediatrician",
+        "dermatologist",
+        "cardiologist",
+        "orthopedic",
+        "practo",
+        "apollo clinic"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "d2a44fb0-e2fd-546e-81cb-3655a502c35b",
+      "primary_name": "Hospitalisation & Surgery",
+      "synonyms": [
+        "hospital",
+        "rainbow hospitals",
+        "sakra world",
+        "navachethna hospitals",
+        "admission",
+        "ipd",
+        "surgery",
+        "operation",
+        "ward charge",
+        "icu",
+        "emergency",
+        "ambulance",
+        "discharge bill",
+        "manipal",
+        "apollo hospital",
+        "fortis",
+        "max hospital"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "a620f1d5-3a82-5bc9-96ff-152fad906b0e",
+      "primary_name": "Medicine & Pharmacy",
+      "synonyms": [
+        "medicine",
+        "pharmacy",
+        "pharma",
+        "medical store",
+        "medical hall",
+        "bhagavathi medical",
+        "chemist",
+        "apollo pharmacy",
+        "apple pharma",
+        "navachethna pharma",
+        "ramdev medical",
+        "medplus",
+        "pharmeasy",
+        "tata 1mg",
+        "1mg",
+        "netmeds",
+        "jan aushadhi",
+        "janaushadhi",
+        "pradhan mantri bhartiya",
+        "tablets",
+        "syrup",
+        "injection",
+        "vitamins",
+        "supplements"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "4553149b-4468-5fbd-81c1-d631ad7ce166",
+      "primary_name": "Diagnostics & Lab Tests",
+      "synonyms": [
+        "blood test",
+        "lab test",
+        "pathology",
+        "diagnostic",
+        "x-ray",
+        "mri",
+        "ct scan",
+        "ultrasound",
+        "ecg",
+        "echo",
+        "thyrocare",
+        "lal pathlabs",
+        "dr lal",
+        "metropolis",
+        "health checkup",
+        "full body checkup"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "985c522b-244d-50fc-9b4d-e03f84284955",
+      "primary_name": "Dental Care",
+      "synonyms": [
+        "dental",
+        "dentist",
+        "rct",
+        "root canal",
+        "teeth cleaning",
+        "scaling",
+        "tooth ache",
+        "braces",
+        "aligners",
+        "toothsi",
+        "crown",
+        "filling",
+        "extraction",
+        "clove dental"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "d3bc54d2-a861-50c2-ad78-253b4fc7d653",
+      "primary_name": "Optical & Eyewear",
+      "synonyms": [
+        "optical",
+        "optician",
+        "eyeglasses",
+        "spectacles",
+        "specs",
+        "sunglasses",
+        "contact lens",
+        "lenskart",
+        "titan eyeplus",
+        "eye checkup",
+        "eye test",
+        "frame"
+      ],
+      "labels": [
+        "Health & Wellness",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "47121394-3591-52ba-9db7-1ef110a59ae8",
+      "primary_name": "Physiotherapy & Rehabilitation",
+      "synonyms": [
+        "physiotherapy",
+        "physio",
+        "rehab",
+        "chiropractor",
+        "massage therapy",
+        "sports injury"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "1cf269c9-185a-5a69-9fe1-4c11b805b347",
+      "primary_name": "Mental Health & Therapy",
+      "synonyms": [
+        "therapy",
+        "therapist",
+        "counseling",
+        "counselling",
+        "psychologist",
+        "psychiatrist",
+        "mindpeers",
+        "amaha",
+        "betterhelp",
+        "headspace"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "4c38a620-d6b0-5144-9a27-63636696909d",
+      "primary_name": "Alternative Medicine & Ayurveda",
+      "synonyms": [
+        "ayurveda",
+        "homeopathy",
+        "patanjali",
+        "kottakkal",
+        "naturopathy",
+        "acupuncture",
+        "unani"
+      ],
+      "labels": [
+        "Health & Wellness"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "08cf8764-d034-59f9-9f6d-525c41c052b7",
+      "primary_name": "Fitness, Gym & Sports",
+      "synonyms": [
+        "gym",
+        "cult.fit",
+        "cultfit",
+        "gold's gym",
+        "fitness",
+        "yoga",
+        "pilates",
+        "swimming",
+        "badminton",
+        "playo",
+        "personal trainer",
+        "marathon",
+        "crossfit"
+      ],
+      "labels": [
+        "Health & Wellness",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "049ada3c-0275-56a8-b620-5582457b2d52",
+      "primary_name": "Salon, Barber & Personal Care",
+      "synonyms": [
+        "salon",
+        "haircut",
+        "barber",
+        "my barber",
+        "shave",
+        "facial",
+        "waxing",
+        "manicure",
+        "pedicure",
+        "spa",
+        "urban company salon",
+        "skincare",
+        "sunscreen",
+        "shampoo",
+        "face wash",
+        "toothpaste",
+        "cosmetics",
+        "nykaa",
+        "sephora"
+      ],
+      "labels": [
+        "Health & Wellness",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "ce9cbf9b-4b36-53ad-9253-4296eba3e743",
+      "primary_name": "Medical Devices & Home Care",
+      "synonyms": [
+        "bp monitor",
+        "glucometer",
+        "oximeter",
+        "thermometer",
+        "wheelchair",
+        "commode chair",
+        "walker",
+        "nebulizer",
+        "orthopedic belt",
+        "hearing aid",
+        "nursing care"
+      ],
+      "labels": [
+        "Health & Wellness",
+        "Home & Utilities"
+      ],
+      "primary_label": "Health & Wellness"
+    },
+    {
+      "uuid": "a6d7e797-b79b-57e0-921c-c4ba111db67e",
+      "primary_name": "Clothing & Apparel",
+      "synonyms": [
+        "clothes",
+        "apparel",
+        "shirt",
+        "t-shirt",
+        "jeans",
+        "trousers",
+        "dress",
+        "saree",
+        "kurta",
+        "manyavar",
+        "fabindia",
+        "myntra",
+        "ajio",
+        "zara",
+        "h&m",
+        "uniqlo",
+        "westside",
+        "lifestyle",
+        "pantaloons",
+        "max fashion",
+        "tailor",
+        "alteration"
+      ],
+      "labels": [
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "f0e6aa85-7583-5c07-8685-9f10e8b84bf2",
+      "primary_name": "Footwear",
+      "synonyms": [
+        "shoes",
+        "sneakers",
+        "sandals",
+        "slippers",
+        "chappal",
+        "heels",
+        "boots",
+        "liberty",
+        "bata",
+        "metro shoes",
+        "nike",
+        "adidas",
+        "puma",
+        "skechers",
+        "crocs",
+        "birkenstock"
+      ],
+      "labels": [
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "c65017a8-0bb7-53b4-95a2-d9ad1719d6f7",
+      "primary_name": "Electronics & Gadgets",
+      "synonyms": [
+        "electronics",
+        "phone",
+        "smartphone",
+        "laptop",
+        "tablet",
+        "ipad",
+        "headphones",
+        "earbuds",
+        "smartwatch",
+        "charger",
+        "cable",
+        "power bank",
+        "croma",
+        "reliance digital",
+        "vijay sales",
+        "apple",
+        "samsung",
+        "amazon electronics",
+        "flipkart"
+      ],
+      "labels": [
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "42b402bc-ea5f-59b2-ab38-f97cd4bd5366",
+      "primary_name": "Accessories, Bags & Watches",
+      "synonyms": [
+        "watch",
+        "handbag",
+        "wallet",
+        "belt",
+        "sunglasses",
+        "titan",
+        "fastrack",
+        "fossil",
+        "zouk",
+        "lavie",
+        "cap",
+        "tie"
+      ],
+      "labels": [
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "d2b01953-6754-5384-ad5e-03afbb175fe5",
+      "primary_name": "Jewellery & Precious Metals",
+      "synonyms": [
+        "jewellery",
+        "jewelry",
+        "gold",
+        "silver",
+        "diamond",
+        "tanishq",
+        "caratlane",
+        "kalyan",
+        "malabar gold",
+        "bluestone",
+        "ring",
+        "earrings",
+        "bangles",
+        "mangalsutra",
+        "imitation jewellery"
+      ],
+      "labels": [
+        "Shopping & Lifestyle",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "5579a606-d61c-5e40-b4fc-dd22f5b7157b",
+      "primary_name": "Books, Magazines & Stationery",
+      "synonyms": [
+        "books",
+        "bookstore",
+        "crossword",
+        "sapna book house",
+        "kindle",
+        "ebook",
+        "notebook",
+        "pen",
+        "stationery",
+        "printing",
+        "photocopy",
+        "xerox",
+        "office supplies"
+      ],
+      "labels": [
+        "Shopping & Lifestyle",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "e8553d14-0809-5df8-aadd-7841a13783de",
+      "primary_name": "Hobbies, Crafts & Music Gear",
+      "synonyms": [
+        "hobby",
+        "painting",
+        "art supplies",
+        "guitar",
+        "piano",
+        "camera",
+        "lens",
+        "board game",
+        "lego",
+        "gardening",
+        "seeds",
+        "craft"
+      ],
+      "labels": [
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "cc95afb7-e9f0-5c84-a56e-925cc15a8d09",
+      "primary_name": "Sports Gear & Outdoor Equipment",
+      "synonyms": [
+        "decathlon",
+        "badminton racket",
+        "cricket bat",
+        "football",
+        "bicycle",
+        "cycle",
+        "yoga mat",
+        "dumbbells",
+        "running shoes",
+        "trekking shoes",
+        "tent"
+      ],
+      "labels": [
+        "Shopping & Lifestyle",
+        "Health & Wellness"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "4f8f1074-b2d7-5bf0-b868-d9f8485a4217",
+      "primary_name": "Toys & Kids Games",
+      "synonyms": [
+        "toys",
+        "toy",
+        "hamleys",
+        "firstcry",
+        "funskool",
+        "doll",
+        "action figure",
+        "puzzle",
+        "toy shop"
+      ],
+      "labels": [
+        "Shopping & Lifestyle",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "8c700a18-a0f7-56f5-83ed-b57963e25a88",
+      "primary_name": "Gifts, Flowers & Celebrations",
+      "synonyms": [
+        "gift",
+        "present",
+        "flowers",
+        "bouquet",
+        "fnp",
+        "ferns n petals",
+        "igp",
+        "archies",
+        "greeting card",
+        "diwali",
+        "rakhi",
+        "birthday gift",
+        "wedding gift",
+        "shagun",
+        "envelope"
+      ],
+      "labels": [
+        "Shopping & Lifestyle",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "49234d6f-f312-5464-a34c-bc08ce984da3",
+      "primary_name": "Entertainment, Movies & Events",
+      "synonyms": [
+        "movie",
+        "cinema",
+        "pvr",
+        "inox",
+        "cinepolis",
+        "bookmyshow",
+        "district",
+        "concert",
+        "standup comedy",
+        "theatre",
+        "bowling",
+        "arcade",
+        "timezone",
+        "gaming"
+      ],
+      "labels": [
+        "Shopping & Lifestyle",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "81e162d5-6ebb-5274-96e8-428631f90f22",
+      "primary_name": "General Online Marketplace",
+      "synonyms": [
+        "amazon",
+        "amazon.in",
+        "amazon india",
+        "flipkart",
+        "meesho",
+        "tatacliq",
+        "nykaa fashion",
+        "fancy store",
+        "general store",
+        "miscellaneous shopping"
+      ],
+      "labels": [
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Shopping & Lifestyle"
+    },
+    {
+      "uuid": "98938c1b-c5d8-5377-901f-7844605a0dc4",
+      "primary_name": "Streaming & Video Subscriptions",
+      "synonyms": [
+        "netflix",
+        "amazon prime",
+        "prime video",
+        "hotstar",
+        "jiohotstar",
+        "sony liv",
+        "zee5",
+        "youtube premium",
+        "youtubegoogle",
+        "apple tv",
+        "mubi",
+        "ott"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "98e33550-48e7-5972-8b51-5101f0d08416",
+      "primary_name": "Apps & Digital Store Purchases",
+      "synonyms": [
+        "google play",
+        "goog-payments",
+        "google india digital",
+        "apple app store",
+        "in-app purchase",
+        "play store",
+        "steam"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "00eee062-0821-5cdb-ab05-24312042e359",
+      "primary_name": "Music, Podcasts & Reading Apps",
+      "synonyms": [
+        "spotify",
+        "apple music",
+        "youtube music",
+        "audible",
+        "kindle unlimited",
+        "medium",
+        "substack",
+        "newspaper",
+        "the hindu",
+        "mint",
+        "economist",
+        "magzter"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "0f5c47d6-780e-5574-9eb8-48e7ddcfac55",
+      "primary_name": "Cloud Storage, Domains & Hosting",
+      "synonyms": [
+        "google one",
+        "icloud",
+        "dropbox",
+        "onedrive",
+        "aws",
+        "cloudflare",
+        "domain",
+        "godaddy",
+        "namecheap",
+        "github",
+        "vercel"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "b528450f-0d75-59f9-afa1-0e968bac969a",
+      "primary_name": "Productivity & AI Software",
+      "synonyms": [
+        "chatgpt",
+        "openai",
+        "claude",
+        "gemini advanced",
+        "microsoft 365",
+        "office 365",
+        "notion",
+        "adobe",
+        "canva",
+        "1password",
+        "bitwarden",
+        "vpn"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "b586a0af-9c93-5b75-829a-b232f109347f",
+      "primary_name": "Professional & Career Memberships",
+      "synonyms": [
+        "linkedin",
+        "linkedin premium",
+        "ieee",
+        "acm",
+        "club membership",
+        "alumni association",
+        "co-working",
+        "wework",
+        "awfis"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "7d85ab2b-0ce0-5c0d-9ef0-9b35f459f7b9",
+      "primary_name": "Courier, Shipping & Postal",
+      "synonyms": [
+        "courier",
+        "delhivery",
+        "bluedart",
+        "dtdc",
+        "india post",
+        "speed post",
+        "dhl",
+        "fedex",
+        "porter parcel",
+        "dunzo",
+        "shiprocket"
+      ],
+      "labels": [
+        "Bills, Subscriptions & Tech",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Bills, Subscriptions & Tech"
+    },
+    {
+      "uuid": "d2ed5390-8198-58b7-a097-537ac2322da8",
+      "primary_name": "Motor Insurance",
+      "synonyms": [
+        "car insurance",
+        "bike insurance",
+        "two wheeler insurance",
+        "motor insurance",
+        "vehicle insurance",
+        "third party",
+        "own damage",
+        "acko",
+        "digit",
+        "bajaj allianz",
+        "hdfc ergo motor",
+        "icici lombard",
+        "tata aig",
+        "new india assurance",
+        "policybazaar",
+        "ncb"
+      ],
+      "labels": [
+        "Insurance & Protection",
+        "Travel & Commute"
+      ],
+      "primary_label": "Insurance & Protection"
+    },
+    {
+      "uuid": "6ba22494-9436-5003-9b42-e7d92a79eaba",
+      "primary_name": "Health Insurance",
+      "synonyms": [
+        "health insurance",
+        "mediclaim",
+        "medical insurance",
+        "family floater",
+        "super top up",
+        "star health",
+        "niva bupa",
+        "care health",
+        "hdfc ergo health",
+        "icici lombard health"
+      ],
+      "labels": [
+        "Insurance & Protection",
+        "Health & Wellness"
+      ],
+      "primary_label": "Insurance & Protection"
+    },
+    {
+      "uuid": "4e8ff995-a777-5987-8e18-f8df052b0515",
+      "primary_name": "Life & Term Insurance",
+      "synonyms": [
+        "life insurance",
+        "term insurance",
+        "term plan",
+        "lic",
+        "hdfc life",
+        "sanchay",
+        "icici prudential",
+        "max life",
+        "axis max life",
+        "sbi life",
+        "tata aia"
+      ],
+      "labels": [
+        "Insurance & Protection",
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Insurance & Protection"
+    },
+    {
+      "uuid": "ada1d8ef-9178-5adc-9068-3ccdeae41eb8",
+      "primary_name": "Home & Property Insurance",
+      "synonyms": [
+        "home insurance",
+        "griha raksha",
+        "sbi general",
+        "house insurance",
+        "fire insurance",
+        "tenant insurance",
+        "contents insurance"
+      ],
+      "labels": [
+        "Insurance & Protection",
+        "Home & Utilities"
+      ],
+      "primary_label": "Insurance & Protection"
+    },
+    {
+      "uuid": "d7ac2fa5-5dfd-566f-9c18-78ca0aec9c01",
+      "primary_name": "Travel Insurance",
+      "synonyms": [
+        "travel insurance",
+        "trip insurance",
+        "flight insurance",
+        "schengen insurance",
+        "baggage insurance"
+      ],
+      "labels": [
+        "Insurance & Protection",
+        "Travel & Commute"
+      ],
+      "primary_label": "Insurance & Protection"
+    },
+    {
+      "uuid": "cdee06dc-2faf-5fd5-9b0f-6e8a95de2ca5",
+      "primary_name": "Gadget & Extended Warranty",
+      "synonyms": [
+        "applecare",
+        "extended warranty",
+        "screen protection",
+        "mobile insurance",
+        "onsitego",
+        "servify"
+      ],
+      "labels": [
+        "Insurance & Protection",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Insurance & Protection"
+    },
+    {
+      "uuid": "47e202c9-ef92-5a74-855e-e080aeaba33c",
+      "primary_name": "Home Loan EMI",
+      "synonyms": [
+        "home loan",
+        "housing loan",
+        "mortgage",
+        "emi",
+        "sbi home loan",
+        "hdfc home loan",
+        "icici home loan",
+        "lic housing",
+        "pre-emi",
+        "1155"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance",
+        "Home & Utilities"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "9369afc0-03ca-5d03-aad4-5a0bf360759e",
+      "primary_name": "Vehicle Loan EMI",
+      "synonyms": [
+        "car loan",
+        "auto loan",
+        "bike loan",
+        "two wheeler loan",
+        "vehicle emi"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance",
+        "Travel & Commute"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "1c757808-91d4-5371-b258-75f117d25bd0",
+      "primary_name": "Personal & Education Loan EMI",
+      "synonyms": [
+        "personal loan",
+        "education loan",
+        "student loan",
+        "consumer durable emi",
+        "bajaj finserv",
+        "no cost emi",
+        "bnpl",
+        "simpl",
+        "lazypay"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "8a66871b-1062-53ba-a378-38d1a06941e2",
+      "primary_name": "Credit Card Fees & Interest",
+      "synonyms": [
+        "annual fee",
+        "joining fee",
+        "late payment fee",
+        "finance charge",
+        "interest charge",
+        "forex markup",
+        "overlimit fee",
+        "cash advance fee"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "c22bde15-62ba-5395-aee4-179393145990",
+      "primary_name": "Bank Charges & Locker Fees",
+      "synonyms": [
+        "sms alert charge",
+        "debit card fee",
+        "atm charge",
+        "bank locker",
+        "dd charge",
+        "cheque bounce",
+        "imps fee",
+        "account maintenance"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "735a2863-9f47-5789-a89c-fd202a41c742",
+      "primary_name": "ATM & Cash Withdrawal",
+      "synonyms": [
+        "atm",
+        "oatm",
+        "cash withdrawal",
+        "atm transaction",
+        "atm cash"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance",
+        "Shopping & Lifestyle"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "dc05e069-7274-5a62-99b0-c9f262cb3531",
+      "primary_name": "Income Tax, TDS & Stamp Duty",
+      "synonyms": [
+        "income tax",
+        "advance tax",
+        "self assessment tax",
+        "tds",
+        "challan 280",
+        "gst",
+        "stamp duty",
+        "registration fee",
+        "e-stamp",
+        "professional tax",
+        "khajane",
+        "cbdttax",
+        "uidai"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "6e2c48b5-5eab-5794-a572-c5dde06a9927",
+      "primary_name": "CA, Legal & Advisory Fees",
+      "synonyms": [
+        "ca fee",
+        "chartered accountant",
+        "tax filing",
+        "cleartax",
+        "itr",
+        "lawyer",
+        "advocate",
+        "legal fee",
+        "notary",
+        "affidavit",
+        "financial advisor"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "3154e293-0229-5a32-815d-4fe614d0eb13",
+      "primary_name": "Charity, Donations & Religious",
+      "synonyms": [
+        "donation",
+        "charity",
+        "ngo",
+        "80g",
+        "temple",
+        "mandir",
+        "church",
+        "mosque",
+        "gurudwara",
+        "dakshina",
+        "prasad",
+        "puja",
+        "ketto",
+        "milaap",
+        "giveindia"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance",
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "735d40b8-0fe4-5aa2-9f05-3da9c3e58782",
+      "primary_name": "Fines, Challans & Penalties",
+      "synonyms": [
+        "traffic challan",
+        "e-challan",
+        "speeding ticket",
+        "towing",
+        "late fee",
+        "penalty"
+      ],
+      "labels": [
+        "Loans, Taxes & Finance",
+        "Travel & Commute"
+      ],
+      "primary_label": "Loans, Taxes & Finance"
+    },
+    {
+      "uuid": "1e442b62-9f0b-5de3-8c29-bf6520cf8ed3",
+      "primary_name": "School & College Tuition Fees",
+      "synonyms": [
+        "school fee",
+        "tuition fee",
+        "college fee",
+        "preschool",
+        "playschool",
+        "klay",
+        "eurokids",
+        "footprints",
+        "bus fee",
+        "exam fee",
+        "admission fee"
+      ],
+      "labels": [
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "d22eea2f-c857-51c4-83ab-cf039e96c376",
+      "primary_name": "Coaching, Tutoring & Test Prep",
+      "synonyms": [
+        "coaching",
+        "tutor",
+        "home tuition",
+        "allen",
+        "byju's",
+        "unacademy",
+        "vedantu",
+        "ielts",
+        "gre",
+        "gmat",
+        "upsc",
+        "jee",
+        "neet"
+      ],
+      "labels": [
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "6480a351-ba18-5554-91e8-d465aa43bc01",
+      "primary_name": "Online Courses & Upskilling",
+      "synonyms": [
+        "udemy",
+        "coursera",
+        "edx",
+        "pluralsight",
+        "oreilly",
+        "skillshare",
+        "masterclass",
+        "certification",
+        "workshop",
+        "bootcamp",
+        "conference ticket"
+      ],
+      "labels": [
+        "Family, Kids & Education",
+        "Bills, Subscriptions & Tech"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "f2c31b38-d58a-51ed-8a4b-e135af14313f",
+      "primary_name": "Childcare & Daycare",
+      "synonyms": [
+        "daycare",
+        "creche",
+        "babysitter",
+        "after school care"
+      ],
+      "labels": [
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "498f3d31-b70b-5ebc-b6f9-833c6d389375",
+      "primary_name": "Kids Classes & Extracurriculars",
+      "synonyms": [
+        "drawing class",
+        "dance class",
+        "music class",
+        "karate",
+        "skating",
+        "swimming class",
+        "summer camp",
+        "abacus",
+        "coding class"
+      ],
+      "labels": [
+        "Family, Kids & Education",
+        "Health & Wellness"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "cd06726e-906b-520d-9204-f60e980281e3",
+      "primary_name": "Elder Care & Parental Support",
+      "synonyms": [
+        "parents",
+        "mummy",
+        "papa",
+        "elder care",
+        "home nurse",
+        "caretaker",
+        "attendant",
+        "old age support",
+        "family allowance"
+      ],
+      "labels": [
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "677656fa-24f1-566d-8c73-a17d3153e57b",
+      "primary_name": "Pet Care, Vet & Grooming",
+      "synonyms": [
+        "vet",
+        "veterinary",
+        "vaccination",
+        "pet grooming",
+        "pet boarding",
+        "dog walker"
+      ],
+      "labels": [
+        "Family, Kids & Education",
+        "Health & Wellness"
+      ],
+      "primary_label": "Family, Kids & Education"
+    },
+    {
+      "uuid": "74290b9a-391a-5cbc-8953-6bd96da0e554",
+      "primary_name": "Family Remittance & Pocket Money",
+      "synonyms": [
+        "pocket money",
+        "allowance",
+        "family transfer",
+        "spouse allowance",
+        "brother",
+        "sister"
+      ],
+      "labels": [
+        "Family, Kids & Education"
+      ],
+      "primary_label": "Family, Kids & Education"
+    }
+  ]
+}

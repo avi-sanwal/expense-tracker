@@ -4,6 +4,8 @@
 
 This is a local-first Flutter Android expense tracker. `lib/main.dart` starts the app; `lib/core/` contains database and logging code; `lib/models/` contains models; `lib/modules/` contains feature logic; and `lib/ui/` contains screens and widgets. Rules live in `assets/rules/`, Android platform code in `android/app/src/main/`, and tests in `test/`. `android_native_reference/` contains reference Kotlin files.
 
+Keep project documentation in `docs/`, with designs in `docs/designs/`.
+
 ## Development Commands
 
 Run from the repository root with Flutter and the Android SDK installed:
