@@ -4,19 +4,55 @@ import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import 'ledger_savings_report.dart';
 
-/// Builds one movement for each stored link. One-sided entries are not inferred.
+/// Builds movements from stored transfer links and confirmed one-sided evidence.
 List<LedgerSavingsMovement> ledgerSavingsMovements(
   Iterable<LedgerEntry> entries, {
   required Iterable<Account> accounts,
   required Iterable<TransferLink> transferLinks,
   Map<String, LedgerPaymentSplit> paymentSplitsByEntryId = const {},
+  Map<String, String> confirmedCounterparties = const {},
 }) {
   final entriesById = {for (final entry in entries) entry.id: entry};
   final accountsById = {for (final account in accounts) account.id: account};
+  final links = transferLinks.toList();
+  final linkedIds = {for (final link in links) ...[link.outgoingEntryId, link.incomingEntryId]};
   return [
-    for (final link in transferLinks)
+    for (final link in links)
       _movement(link, entriesById, accountsById, paymentSplitsByEntryId),
+    for (final evidence in confirmedCounterparties.entries)
+      if (!linkedIds.contains(evidence.key))
+        _oneSidedMovement(evidence.key, evidence.value, entriesById, accountsById, paymentSplitsByEntryId),
   ];
+}
+
+LedgerSavingsMovement _oneSidedMovement(
+  String entryId,
+  String counterpartyId,
+  Map<String, LedgerEntry> entries,
+  Map<String, Account> accounts,
+  Map<String, LedgerPaymentSplit> splits,
+) {
+  final entry = entries[entryId];
+  if (entry == null) throw StateError('Savings evidence references a missing entry.');
+  final amount = entry.confirmedAmount ?? entry.observation.amount;
+  final observedAccount = accounts[entry.userSelectedAccountId];
+  final counterparty = accounts[counterpartyId];
+  final outgoing = amount == null || amount.minorUnits <= 0;
+  final from = outgoing ? observedAccount : counterparty;
+  final to = outgoing ? counterparty : observedAccount;
+  final fromSavings = from?.type == AccountType.fixedDeposit || from?.type == AccountType.investment;
+  final split = splits[entryId];
+  BigInt? principal;
+  if (amount != null && amount.minorUnits != 0 && (!fromSavings || split != null)) {
+    principal = _legPrincipal(amount, split);
+  }
+  final money = principal == null || principal <= BigInt.zero ||
+          principal > BigInt.from(9223372036854775807) || amount == null
+      ? null
+      : MinorUnitMoney(minorUnits: principal.toInt(),
+          currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision);
+  return LedgerSavingsMovement(id: entry.id, anchor: entry,
+    fromAccount: from, toAccount: to, principal: money);
 }
 
 LedgerSavingsMovement _movement(

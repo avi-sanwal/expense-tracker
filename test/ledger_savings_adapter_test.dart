@@ -98,12 +98,78 @@ void main() {
     ], accounts: accounts, transferLinks: const [(outgoingEntryId: 'out', incomingEntryId: 'in')]);
     expect(movements.single.principal, isNull);
   });
+
+  test('counts confirmed one-sided contribution but holds an unsplit return', () {
+    final movements = ledgerSavingsMovements([
+      _entry('contribution', 'bank', -1000, treatment: LedgerEntryTreatment.transfer),
+      _entry('credit', 'investment', 150, treatment: LedgerEntryTreatment.transfer),
+      _entry('return', 'bank', 500, treatment: LedgerEntryTreatment.transfer),
+    ], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'contribution': 'investment', 'credit': 'bank', 'return': 'investment'});
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(1150));
+    expect(report.reviewMovements.single.movement.id, 'return');
+    expect(report.reviewMovements.single.reason, LedgerSavingsReviewReason.unresolvedPrincipal);
+  });
+
+  test('counts only fully evidenced one-sided principal on returns', () {
+    final movements = ledgerSavingsMovements([
+      _entry('return', 'investment', -1100, treatment: LedgerEntryTreatment.transfer),
+      _entry('partial', 'investment', -1100, treatment: LedgerEntryTreatment.transfer),
+    ], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'return': 'bank', 'partial': 'bank'},
+      paymentSplitsByEntryId: {
+        'return': _split(-1100, {LedgerPaymentComponentKind.principal: -1000, LedgerPaymentComponentKind.interest: -100}),
+        'partial': _split(-1100, {LedgerPaymentComponentKind.principal: -1000}),
+      });
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(-1000));
+    expect(report.reviewMovements.single.movement.id, 'partial');
+  });
+
+  test('holds invalid currency and avoids counting linked legs twice', () {
+    final movements = ledgerSavingsMovements([
+      _entry('out', 'bank', -100, treatment: LedgerEntryTreatment.transfer),
+      _entry('in', 'investment', 100, treatment: LedgerEntryTreatment.transfer),
+      _entry('foreign', 'bank', -100, currency: 'USD', treatment: LedgerEntryTreatment.transfer),
+    ], accounts: accounts, transferLinks: const [(outgoingEntryId: 'out', incomingEntryId: 'in')],
+      confirmedCounterparties: {'out': 'investment', 'in': 'bank', 'foreign': 'investment'});
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(100));
+    expect(movements, hasLength(2));
+    expect(report.reviewMovements.single.movement.id, 'foreign');
+    final otherPeriod = LedgerSavingsReport.forPeriod(movements,
+      startDate: DateTime.utc(2026, 3, 1), endDateExclusive: DateTime.utc(2026, 4, 1));
+    expect(otherPeriod.netMinorUnitsByCurrency, isEmpty);
+    expect(otherPeriod.reviewMovements, isEmpty);
+  });
+
+  test('holds undated or unreviewed one-sided evidence', () {
+    final movements = ledgerSavingsMovements([
+      LedgerEntry(id: 'undated', userSelectedAccountId: 'bank',
+        userSelectedTreatment: LedgerEntryTreatment.transfer,
+        observation: LedgerEntryObservation(amount: _money(-100),
+          provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual))),
+      LedgerEntry(id: 'unreviewed', userSelectedAccountId: 'bank', needsReview: true,
+        userSelectedTreatment: LedgerEntryTreatment.transfer,
+        observation: LedgerEntryObservation(amount: _money(-100), sourceDate: DateTime.utc(2026, 2, 10),
+          sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+          provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual))),
+    ], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'undated': 'investment', 'unreviewed': 'investment'});
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency, isEmpty);
+    expect(report.reviewMovements.map((review) => review.reason), [
+      LedgerSavingsReviewReason.unknownDate,
+      LedgerSavingsReviewReason.unresolvedTreatment,
+    ]);
+  });
 }
 
 MinorUnitMoney _money(int units, {String currency = 'INR'}) => MinorUnitMoney(
   minorUnits: units, currencyCode: currency, currencyPrecision: 2);
-LedgerEntry _entry(String id, String account, int units, {String currency = 'INR'}) => LedgerEntry(
-  id: id, userSelectedAccountId: account, observation: LedgerEntryObservation(
+LedgerEntry _entry(String id, String account, int units, {String currency = 'INR', LedgerEntryTreatment? treatment}) => LedgerEntry(
+  id: id, userSelectedAccountId: account, userSelectedTreatment: treatment, observation: LedgerEntryObservation(
     amount: _money(units, currency: currency), sourceDate: DateTime.utc(2026, 2, 10),
     sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
     provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement),
