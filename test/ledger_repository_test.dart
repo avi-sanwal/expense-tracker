@@ -196,6 +196,21 @@ void main() {
       )),
       throwsArgumentError,
     );
+    for (final separator in ['\u2013', '\u2022']) {
+      final number = '1234${separator}5678${separator}9012${separator}3456';
+      await expectLater(repository.insertAccount(Account(
+        id: 'unsafe-account', type: AccountType.bankSavings, currency: 'INR', alias: number,
+      )), throwsArgumentError);
+      await expectLater(repository.insertAccount(Account(
+        id: 'unsafe-institution', type: AccountType.bankSavings, currency: 'INR', institution: number,
+      )), throwsArgumentError);
+      await expectLater(repository.insertInstrument(PaymentInstrument(
+        id: 'unsafe-card', accountId: 'account', kind: PaymentInstrumentKind.debitCard, alias: number,
+      )), throwsArgumentError);
+      await expectLater(repository.insertInstrument(PaymentInstrument(
+        id: 'unsafe-card-institution', accountId: 'account', kind: PaymentInstrumentKind.debitCard, institution: number,
+      )), throwsArgumentError);
+    }
     expect(writes, hasLength(5));
   });
 }

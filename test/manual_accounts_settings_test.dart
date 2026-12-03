@@ -84,7 +84,20 @@ void main() {
 
     await addAccount();
     await chooseType('Bank savings');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Alias (optional)'), 'Sample bank');
+    for (final separator in ['\u2013', '\u2022']) {
+      final number = '1234${separator}5678${separator}9012${separator}3456';
+      await tester.enterText(find.widgetWithText(TextFormField, 'Alias (optional)'), number);
+      await save();
+      expect(find.text('Do not include account or card numbers or payment addresses.'), findsOneWidget);
+      expect(accounts, isEmpty);
+      await tester.enterText(find.widgetWithText(TextFormField, 'Alias (optional)'), 'Budget 2025');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Institution (optional)'), number);
+      await save();
+      expect(find.text('Do not include account or card numbers or payment addresses.'), findsOneWidget);
+      expect(accounts, isEmpty);
+      await tester.enterText(find.widgetWithText(TextFormField, 'Institution (optional)'), '');
+    }
+    await tester.enterText(find.widgetWithText(TextFormField, 'Alias (optional)'), 'Budget 2025');
     await tester.enterText(find.byKey(const Key('account-suffix')), '1234567890123456');
     await save();
     expect(find.text('Enter exactly four digits or leave blank.'), findsOneWidget);
@@ -94,6 +107,7 @@ void main() {
     expect(accounts, hasLength(1));
     expect(accounts.single['suffix'], '0042');
     expect(accounts.single['type'], 'bankSavings');
+    expect(accounts.single['alias'], 'Budget 2025');
     final bankId = accounts.single['id'];
 
     await addAccount();
@@ -119,7 +133,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('card-bank-account')));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Sample bank').last);
+    await tester.tap(find.textContaining('Budget 2025').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('card-suffix')), '0043');
     await save();

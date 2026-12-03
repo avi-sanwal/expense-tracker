@@ -211,7 +211,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: ListTile(
             title: const Text('Accounts'),
-            subtitle: const Text('Manage accounts and payment cards on this device.'),
+            subtitle: const Text('View and add accounts and payment cards.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const AccountsScreen()),
