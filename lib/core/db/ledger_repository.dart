@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
+import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../privacy/metadata.dart';
 
@@ -35,11 +36,18 @@ Map<String, Object?> _correctionValues(LedgerCorrections corrections) => {
 
 /// An opaque snapshot returned by deletion and accepted by undo.
 class DeletedLedgerEntry {
-  DeletedLedgerEntry._(this._entry, this._duplicates, this._transfers, this._peers);
+  DeletedLedgerEntry._(
+    this._entry,
+    this._duplicates,
+    this._transfers,
+    this._paymentComponents,
+    this._peers,
+  );
 
   final Map<String, Object?> _entry;
   final List<Map<String, Object?>> _duplicates;
   final List<Map<String, Object?>> _transfers;
+  final List<Map<String, Object?>> _paymentComponents;
   final Map<String, _PeerState> _peers;
 }
 
@@ -136,6 +144,13 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
        source_reference IS NOT NULL AND length(source_reference) = 12 AND
        source_reference NOT GLOB '*[^0-9]*'))
   )''');
+  await db.execute('''CREATE TABLE ledger_payment_components (
+    entry_id TEXT NOT NULL REFERENCES ledger_entries(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('principal', 'interest', 'fee')),
+    minor_units INTEGER NOT NULL
+      CHECK(typeof(minor_units) = 'integer' AND minor_units <> 0),
+    PRIMARY KEY (entry_id, kind)
+  )''');
   await db.execute('''CREATE TABLE ledger_duplicate_reviews (
     candidate_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
     original_entry_id TEXT NOT NULL REFERENCES ledger_entries(id),
@@ -180,6 +195,65 @@ class LedgerRepository {
     return operation(executor);
   }
 
+  Future<LedgerPaymentSplit?> paymentSplitForEntry(String entryId) =>
+      _atomic((transaction) async {
+        final rows = await _paymentComponentRows(transaction, entryId);
+        if (rows.isEmpty) return null;
+        final amount = await _effectivePaymentAmount(transaction, entryId);
+        return LedgerPaymentSplit(
+          observedAmount: amount,
+          components: _paymentComponents(rows, amount),
+        );
+      });
+
+  Future<void> replacePaymentSplit({
+    required String entryId,
+    required MinorUnitMoney expectedAmount,
+    required List<LedgerPaymentComponent> expectedComponents,
+    required List<LedgerPaymentComponent> components,
+  }) {
+    final expectedByKind = {
+      for (final component in expectedComponents)
+        component.kind: _moneyValue(component.amount),
+    };
+    final expectedCount = expectedComponents.length;
+    final replacement = List<LedgerPaymentComponent>.of(components);
+    return _atomic((transaction) async {
+      final amount = await _effectivePaymentAmount(transaction, entryId);
+      if (_moneyValue(amount) != _moneyValue(expectedAmount)) {
+        throw StateError('Ledger payment amount has changed.');
+      }
+      final rows = await _paymentComponentRows(transaction, entryId);
+      final current = _paymentComponents(rows, amount);
+      if (expectedByKind.length != expectedCount ||
+          current.length != expectedCount ||
+          current.any(
+            (component) =>
+                expectedByKind[component.kind] != _moneyValue(component.amount),
+          )) {
+        throw StateError('Ledger payment components have changed.');
+      }
+      final split = LedgerPaymentSplit(
+        observedAmount: amount,
+        components: replacement,
+      );
+      if (rows.isNotEmpty) {
+        await transaction.delete(
+          'ledger_payment_components',
+          where: 'entry_id = ?',
+          whereArgs: [entryId],
+        );
+      }
+      for (final component in split.components) {
+        await transaction.insert('ledger_payment_components', {
+          'entry_id': entryId,
+          'kind': component.kind.name,
+          'minor_units': component.amount.minorUnits,
+        });
+      }
+    });
+  }
+
   Future<void> updateSelections({
     required String id,
     required LedgerSelections expected,
@@ -197,6 +271,17 @@ class LedgerRepository {
     final changesTransferEvidence = expected.accountId != updated.accountId ||
         expected.treatment != updated.treatment;
     final changesAccount = expected.accountId != updated.accountId;
+    final updatedAmount = updatedCorrections?.amount;
+    final changesConfirmedAmount =
+        _moneyValue(expectedCorrections?.amount) != _moneyValue(updatedAmount);
+    final unchangedPaymentAmount = '''
+      AND (NOT EXISTS (
+        SELECT 1 FROM ledger_payment_components WHERE entry_id = ledger_entries.id
+      ) OR (
+        ${updatedAmount == null ? 'minor_units' : '?'} IS COALESCE(confirmed_amount_minor_units, minor_units)
+        AND ${updatedAmount == null ? 'currency_code' : '?'} IS COALESCE(confirmed_currency_code, currency_code)
+        AND ${updatedAmount == null ? 'currency_precision' : '?'} IS COALESCE(confirmed_currency_precision, currency_precision)
+      ))''';
     final changed = await _db.update('ledger_entries', {
       'selected_account_id': updated.accountId,
       'selected_treatment': updated.treatment?.name,
@@ -208,6 +293,7 @@ class LedgerRepository {
         'AND selected_treatment ${expected.treatment == null ? 'IS NULL' : '= ?'} '
         'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
         'AND needs_review = ? AND possible_duplicate = ?$correctionWhere'
+        '${changesConfirmedAmount ? unchangedPaymentAmount : ''}'
         '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
         '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
         whereArgs: [id, if (expected.accountId != null) expected.accountId,
@@ -216,6 +302,11 @@ class LedgerRepository {
           expected.needsReview ? 1 : 0,
           expected.possibleDuplicate ? 1 : 0,
           ...expectedValues.values.where((value) => value != null),
+          if (changesConfirmedAmount && updatedAmount != null) ...[
+            updatedAmount.minorUnits,
+            updatedAmount.currencyCode,
+            updatedAmount.currencyPrecision,
+          ],
           if (changesTransferEvidence) ...[id, id],
           if (changesAccount) ...[id, id]]);
     if (changed != 1) throw StateError('Ledger selections or links have changed.');
@@ -242,6 +333,7 @@ class LedgerRepository {
         where: duplicateWhere, whereArgs: [id, id]);
     final transfers = await transaction.query('ledger_transfers',
         where: transferWhere, whereArgs: [id, id]);
+    final paymentComponents = await _paymentComponentRows(transaction, id);
     final peerIds = <String>{
       for (final row in duplicates)
         if (row['decision'] != 'keepBoth') row['candidate_entry_id'] as String,
@@ -262,7 +354,7 @@ class LedgerRepository {
     for (final peerId in peerIds) {
       peers[peerId] = await _peerState(transaction, peerId, transferPeers.contains(peerId));
     }
-    return DeletedLedgerEntry._(entry, duplicates, transfers, peers);
+    return DeletedLedgerEntry._(entry, duplicates, transfers, paymentComponents, peers);
   });
 
   Future<void> restoreDeletedEntry(DeletedLedgerEntry snapshot) => _atomic((transaction) async {
@@ -280,6 +372,9 @@ class LedgerRepository {
     }
     for (final row in snapshot._transfers) {
       await transaction.insert('ledger_transfers', row);
+    }
+    for (final row in snapshot._paymentComponents) {
+      await transaction.insert('ledger_payment_components', row);
     }
   });
 
@@ -540,6 +635,56 @@ class LedgerRepository {
     if (changed != 1) throw StateError('Transfer link has changed.');
   }
 }
+
+Future<List<Map<String, Object?>>> _paymentComponentRows(
+  DatabaseExecutor db,
+  String entryId,
+) => db.query(
+  'ledger_payment_components',
+  where: 'entry_id = ?',
+  whereArgs: [entryId],
+);
+
+Future<MinorUnitMoney> _effectivePaymentAmount(
+  DatabaseExecutor db,
+  String entryId,
+) async {
+  final rows = await db.query(
+    'ledger_entries',
+    where: 'id = ?',
+    whereArgs: [entryId],
+  );
+  if (rows.isEmpty) throw StateError('Ledger entry is no longer available.');
+  final row = rows.single;
+  final confirmed = row['confirmed_amount_minor_units'] != null;
+  final units = row[confirmed ? 'confirmed_amount_minor_units' : 'minor_units'];
+  if (units == null) throw StateError('Ledger entry has no payment amount.');
+  return MinorUnitMoney(
+    minorUnits: units as int,
+    currencyCode: row[confirmed ? 'confirmed_currency_code' : 'currency_code'] as String,
+    currencyPrecision:
+        row[confirmed ? 'confirmed_currency_precision' : 'currency_precision'] as int,
+  );
+}
+
+List<LedgerPaymentComponent> _paymentComponents(
+  List<Map<String, Object?>> rows,
+  MinorUnitMoney amount,
+) => [
+  for (final row in rows)
+    LedgerPaymentComponent(
+      kind: LedgerPaymentComponentKind.values.byName(row['kind'] as String),
+      amount: MinorUnitMoney(
+        minorUnits: row['minor_units'] as int,
+        currencyCode: amount.currencyCode,
+        currencyPrecision: amount.currencyPrecision,
+      ),
+    ),
+];
+
+(int, String, int)? _moneyValue(MinorUnitMoney? amount) => amount == null
+    ? null
+    : (amount.minorUnits, amount.currencyCode, amount.currencyPrecision);
 
 void _validateMetadata(String? value) {
   if (value != null && containsExternalNumber(value)) {
