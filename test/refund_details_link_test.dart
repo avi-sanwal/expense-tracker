@@ -71,10 +71,64 @@ void main() {
     expect(find.text('No eligible expense or payment charge can cover this refund.'), findsOneWidget);
     expect(fixture.links, isEmpty);
   });
+
+  testWidgets('same-merchant targets show account and category and link the chosen entry', (tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    installLedgerCategoryAsset();
+    final fixture = _RefundDetailsDatabase();
+    fixture.entries.singleWhere((row) => row['id'] == 'purchase').addAll({
+      'selected_account_id': 'account-a', 'selected_category_id': 'category-a',
+    });
+    fixture.entries.add({
+      ...fixture.entries.singleWhere((row) => row['id'] == 'purchase'),
+      'id': 'purchase-two', 'selected_account_id': 'account-b', 'selected_category_id': 'category-b',
+    });
+    fixture.accounts.addAll([
+      {'id': 'account-a', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Daily', 'suffix': '0042'},
+      {'id': 'account-b', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Bills', 'suffix': '0123'},
+    ]);
+    fixture.categories.addAll([
+      {'id': 'category-a', 'name': 'Food', 'primary_label': 'Family', 'is_builtin': 0},
+      {'id': 'category-b', 'name': 'Travel', 'primary_label': 'Family', 'is_builtin': 0},
+    ]);
+    fixture.install();
+    final refund = LedgerEntry(id: 'refund', userSelectedTreatment: LedgerEntryTreatment.refund,
+      observation: LedgerEntryObservation(
+        amount: MinorUnitMoney(minorUnits: 300, currencyCode: 'INR', currencyPrecision: 2),
+        sourceDate: DateTime.utc(2026, 1, 2), sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual),
+      ));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
+      TextButton(onPressed: () => showTransactionDetailsSheet(context, refund), child: const Text('Open details'))))));
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.text('Open details'));
+    await tap(find.text('Link refund'));
+    expect(find.textContaining('Account: Daily · ending 0042'), findsOneWidget);
+    expect(find.textContaining('Category: Food'), findsOneWidget);
+    expect(find.textContaining('Account: Bills · ending 0123'), findsOneWidget);
+    expect(find.textContaining('Category: Travel'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Daily.*0042.*Food', dotAll: true)), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Bills.*0123.*Travel', dotAll: true)), findsOneWidget);
+    await tap(find.textContaining('Account: Bills · ending 0123'));
+    await tap(find.text('Link refund').last);
+    expect(fixture.links.single['expense_entry_id'], 'purchase-two');
+    await tap(find.text('Open details'));
+    expect(find.textContaining('Account: Bills · ending 0123'), findsOneWidget);
+    expect(find.textContaining('Category: Travel'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Bills.*0123.*Travel', dotAll: true)), findsOneWidget);
+  });
 }
 
 class _RefundDetailsDatabase {
   final links = <Map<String, Object?>>[];
+  final accounts = <Map<String, Object?>>[];
+  final categories = <Map<String, Object?>>[];
   final entries = <Map<String, Object?>>[
     {'id': 'refund', 'minor_units': 300, 'currency_code': 'INR', 'currency_precision': 2,
       'source_date': '2026-01-02', 'source_date_precision': 'calendarDate', 'source': 'manual',
@@ -103,6 +157,8 @@ class _RefundDetailsDatabase {
           return null;
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_accounts')) return accounts;
+          if (sql.contains('FROM ledger_categories')) return categories;
           if (sql.contains('FROM ledger_entries')) {
             return entries.where((entry) => values.isEmpty || values.contains(entry['id'])).toList();
           }
