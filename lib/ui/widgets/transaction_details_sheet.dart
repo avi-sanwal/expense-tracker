@@ -10,6 +10,7 @@ import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
+import '../../modules/categorisation/expense_category_resolver.dart';
 import '../../modules/reports/ledger_spending_report.dart' show ledgerReportingDay;
 import '../format_ledger_money.dart';
 import '../screens/categories_screen.dart';
@@ -449,8 +450,8 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     }
     setState(() { _busy = true; _error = null; });
     try {
-      final repository = LedgerRepository(await AppDatabase.instance.database);
-      await repository.updateSelections(
+      final database = await AppDatabase.instance.database;
+      Future<void> saveSelections(LedgerRepository repository) => repository.updateSelections(
         id: widget.transaction.id,
         expected: _expected,
         expectedCorrections: _expectedCorrections,
@@ -465,6 +466,34 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
           possibleDuplicate: widget.transaction.possibleDuplicate,
         ),
       );
+      final merchant = widget.transaction.observation.merchantLabel;
+      if (_treatment == LedgerEntryTreatment.expense &&
+          widget.transaction.userSelectedTreatment != LedgerEntryTreatment.expense &&
+          widget.transaction.automaticCategoryId == null && merchant != null) {
+        await database.transaction((transaction) async {
+          final repository = LedgerRepository.inTransaction(transaction);
+          await saveSelections(repository);
+          final resolution = resolveExpenseCategory(
+            treatment: _treatment,
+            selectedCategoryId: null,
+            merchantKey: merchant,
+            accountId: _accountId,
+            approvedRules: await repository.categoryRules(),
+            applicableBundledCategoryIds: const [],
+            sourceMcc: null,
+            mccMap: null,
+          );
+          if (resolution.categoryId != null) {
+            await repository.setAutomaticCategory(
+              entryId: widget.transaction.id,
+              expectedCategoryId: null,
+              categoryId: resolution.categoryId,
+            );
+          }
+        });
+      } else {
+        await saveSelections(LedgerRepository(database));
+      }
       if (mounted) Navigator.pop(context, const TransactionDetailsResult());
     } on StateError {
       if (mounted) setState(() {
