@@ -52,7 +52,7 @@ void main() {
       _entry('linked-incoming', treatment: null, units: 10),
       _entry('ignored', treatment: LedgerEntryTreatment.ignored),
       _entry('income', treatment: LedgerEntryTreatment.income),
-      _entry('refund', treatment: LedgerEntryTreatment.refund),
+      _entry('refund', units: 10, treatment: LedgerEntryTreatment.refund),
       _entry('cashback', treatment: LedgerEntryTreatment.cashback),
     ],
       startDate: start,
@@ -79,6 +79,7 @@ void main() {
       'missing-amount',
       'credit-as-expense',
       'transfer',
+      'refund',
     ]);
   });
 
