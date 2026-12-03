@@ -103,6 +103,9 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReportsScreen(
+            categories: [for (final category in catalog.categories) (id: category.uuid,
+              name: category.primaryName, primaryLabel: category.primaryLabel,
+              reportingLabelOverride: null, isBuiltIn: true)],
             entries: entries,
             duplicateReviews: duplicateReviews,
             transferLinks: transferLinks,
@@ -117,13 +120,16 @@ void main() {
         find.text(formatLedgerMinorUnits(BigInt.from(10000), currency)),
         findsOneWidget,
       );
-      final category = find.text('Supermarket & General Groceries: ₹100');
+      final category = find.text('Groceries & Essentials: ₹100');
       await tester.scrollUntilVisible(category, 150);
       expect(category, findsOneWidget);
       expect(find.textContaining('Electronics & Gadgets:'), findsNothing);
       final suggestions = find.text('Get AI Suggestions');
       await tester.scrollUntilVisible(suggestions, 150);
       await tester.tap(suggestions.hitTestable());
+      await tester.pumpAndSettle();
+      expect(requestBody, isNull);
+      await tester.tap(find.text('Send'));
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;

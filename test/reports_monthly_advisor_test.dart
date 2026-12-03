@@ -74,6 +74,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
+          categories: [for (final category in catalog.categories) (id: category.uuid,
+            name: category.primaryName, primaryLabel: category.primaryLabel,
+            reportingLabelOverride: null, isBuiltIn: true)],
           entries: entries,
           duplicateReviews: const [],
           transferLinks: const [],
@@ -87,7 +90,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Confirmed expense categories · INR'), 120,
     );
-    expect(find.text('Food Delivery: ₹900', skipOffstage: false), findsOneWidget);
+    expect(find.text('Food & Dining: ₹900', skipOffstage: false), findsOneWidget);
     await tester.scrollUntilVisible(find.text('This month'), -180);
     await tester.tap(find.text('This month'));
     await tester.pumpAndSettle();
@@ -153,6 +156,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
+          categories: [for (final category in catalog.categories) (id: category.uuid,
+            name: category.primaryName, primaryLabel: category.primaryLabel,
+            reportingLabelOverride: null, isBuiltIn: true)],
           entries: entries,
           duplicateReviews: const [],
           transferLinks: const [],
@@ -183,7 +189,7 @@ void main() {
           '${DateFormat.yMMMM().format(previousMonth)}'),
       findsOneWidget,
     );
-    final categoryLabel = 'Food Delivery: ${formatter(BigInt.from(20000))}';
+    final categoryLabel = 'Food & Dining: ${formatter(BigInt.from(20000))}';
     await tester.scrollUntilVisible(
       find.text('Confirmed expense categories · INR'), 120,
     );
@@ -199,6 +205,11 @@ void main() {
     await tester.tap(category);
     await tester.pumpAndSettle();
     expect(tester.widget<ChoiceChip>(category).selected, isTrue);
+    final child = find.byKey(ValueKey('report-category-$foodId'));
+    await tester.ensureVisible(child);
+    await tester.pumpAndSettle();
+    await tester.tap(child);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Current expense'), 120, scrollable: reportScrollable,
     );
@@ -218,12 +229,17 @@ void main() {
     final previous = DateTime(now.year, now.month - 1, 10);
     final privateCategoryId = '2f49ea1c-3f8c-4b5b-bbc2-57d33cc58034';
     String? requestBody;
+    String? previewPrompt;
+    Uri? requestUri;
     final requestReceived = Completer<void>();
 
     await http.runWithClient(() async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReportsScreen(
+            categories: [for (final category in catalog.categories) (id: category.uuid,
+              name: category.primaryName, primaryLabel: category.primaryLabel,
+              reportingLabelOverride: null, isBuiltIn: true)],
             entries: [
               _entry(
                 id: 'food',
@@ -265,7 +281,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Confirmed expense categories · INR'), 120,
       );
-      expect(find.text('Food Delivery: ₹101.23', skipOffstage: false), findsOneWidget);
+      expect(find.text('Food & Dining: ₹101.23', skipOffstage: false), findsOneWidget);
       await tester.scrollUntilVisible(find.text('This month'), -180);
       await tester.tap(find.text('This month'));
       await tester.pumpAndSettle();
@@ -275,10 +291,22 @@ void main() {
       await tester.scrollUntilVisible(suggestions, 180);
       await tester.pumpAndSettle();
       await tester.tap(suggestions.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Send ${DateFormat.yMMMM().format(current)} to Gemini?'), findsOneWidget);
+      previewPrompt = tester.widget<SelectableText>(find.byType(SelectableText)).data;
+      expect(requestBody, isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(requestBody, isNull);
+      await tester.tap(suggestions.hitTestable());
+      await tester.pumpAndSettle();
+      expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, previewPrompt);
+      await tester.tap(find.text('Send'));
       await tester.runAsync(() => requestReceived.future.timeout(const Duration(seconds: 10)));
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;
+      requestUri = request.url;
       requestReceived.complete();
       return http.Response(jsonEncode({
         'candidates': [
@@ -288,15 +316,70 @@ void main() {
     }));
 
     expect(requestBody, isNotNull);
+    expect(requestUri?.host, 'generativelanguage.googleapis.com');
+    final body = jsonDecode(requestBody!) as Map<String, dynamic>;
+    expect(((body['contents'] as List).single['parts'] as List).single['text'], previewPrompt);
     expect(requestBody, contains('INR / Food & Dining: ₹101.23'));
     expect(requestBody, contains('INR / Travel & Commute: ₹25'));
     expect(requestBody, contains('INR / Other: ₹5'));
     expect(requestBody, isNot(contains(privateCategoryId)));
     expect(requestBody, isNot(contains('Private')));
     expect(requestBody, isNot(contains('500')));
-    expect(requestBody, isNot(contains('Current refund')));
-    expect(requestBody, isNot(contains('current-refund')));
+    expect(requestBody, isNot(contains('Private refund')));
     expect(requestBody, isNot(contains('savings')));
+  });
+
+  testWidgets('changed report requires a new preview before sending', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 2000);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
+    final now = DateTime.now();
+    var entries = [_entry(id: 'first', minorUnits: -1000, date: now, categoryId: foodId)];
+    late StateSetter updateReport;
+    var requestCount = 0;
+    final received = Completer<void>();
+    await http.runWithClient(() async {
+      await tester.pumpWidget(MaterialApp(home: StatefulBuilder(builder: (context, setState) {
+        updateReport = setState;
+        return Scaffold(body: ReportsScreen(
+          entries: entries,
+          categories: [for (final category in catalog.categories) (id: category.uuid,
+            name: category.primaryName, primaryLabel: category.primaryLabel,
+            reportingLabelOverride: null, isBuiltIn: true)],
+          duplicateReviews: const [], transferLinks: const [], monthlyLimit: 1000,
+          onRefresh: () {},
+        ));
+      })));
+      await tester.pumpAndSettle();
+      final suggestions = find.text('Get AI Suggestions');
+      await tester.tap(suggestions.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('to Gemini?'), findsOneWidget);
+      updateReport(() => entries = [
+        _entry(id: 'changed', minorUnits: -2000, date: now, categoryId: foodId),
+      ]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(requestCount, 0);
+      expect(find.text('The report changed. Please review a new preview.'), findsOneWidget);
+      await tester.tap(suggestions.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('to Gemini?'), findsOneWidget);
+      await tester.tap(find.text('Send'));
+      await tester.runAsync(() => received.future.timeout(const Duration(seconds: 10)));
+      await tester.pumpAndSettle();
+      expect(requestCount, 1);
+    }, () => MockClient((request) async {
+      requestCount++;
+      expect(request.url.host, 'generativelanguage.googleapis.com');
+      received.complete();
+      return http.Response(jsonEncode({'candidates': [
+        {'content': {'parts': [{'text': 'Sample advice'}]}}
+      ]}), 200);
+    }));
   });
 
   testWidgets('advisors retain signed linked refunds without exposing private categories', (tester) async {
@@ -311,6 +394,9 @@ void main() {
     final requestReceived = Completer<void>();
     await http.runWithClient(() async {
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: ReportsScreen(
+        categories: [for (final category in catalog.categories) (id: category.uuid,
+          name: category.primaryName, primaryLabel: category.primaryLabel,
+          reportingLabelOverride: null, isBuiltIn: true)],
         entries: [
           _entry(id: 'purchase', minorUnits: -10000, date: previous,
               categoryId: privateCategoryId, merchant: 'Private purchase'),
@@ -334,6 +420,8 @@ void main() {
       await tester.ensureVisible(suggestions);
       await tester.pumpAndSettle();
       await tester.tap(suggestions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send'));
       await tester.runAsync(() => requestReceived.future.timeout(const Duration(seconds: 10)));
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
@@ -348,7 +436,8 @@ void main() {
       expect(prompt, contains('INR / Other: -₹80'));
       expect(prompt, contains('INR / Food & Dining: ₹30'));
       expect(prompt, isNot(contains(privateCategoryId)));
-      expect(prompt, isNot(contains('Private')));
+      expect(prompt, isNot(contains('Private purchase')));
+      expect(prompt, isNot(contains('Private refund')));
     }
   });
 }

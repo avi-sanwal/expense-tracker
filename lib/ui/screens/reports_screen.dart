@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/db/ledger_repository.dart'
-    show DuplicateReview, RefundLink, TransferLink;
+    show DuplicateReview, LedgerCategory, RefundLink, TransferLink;
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
@@ -13,10 +14,12 @@ import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../../modules/ai_advisor/offline_model_service.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../../modules/reports/ledger_spending_report.dart';
+import '../../modules/reports/category_report_projection.dart';
 import '../format_ledger_money.dart';
 
 class ReportsScreen extends StatefulWidget {
   final List<LedgerEntry> entries;
+  final List<LedgerCategory> categories;
   final List<DuplicateReview> duplicateReviews;
   final List<TransferLink> transferLinks;
   final List<RefundLink> refundLinks;
@@ -28,6 +31,7 @@ class ReportsScreen extends StatefulWidget {
   const ReportsScreen({
     super.key,
     required this.entries,
+    required this.categories,
     required this.duplicateReviews,
     required this.transferLinks,
     this.refundLinks = const [],
@@ -55,10 +59,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
   ];
 
   DateTime? _selectedMonth;
-  String? _selectedCategory;
+  (CategoryReportGroupKind, String)? _selectedGroup;
+  String? _selectedCategoryId;
+  bool _hasSelectedCategory = false;
   LedgerReportCurrency? _selectedCurrency;
   String? _aiAdvice;
   bool _loadingAi = false;
+  int _adviceSnapshotVersion = 0;
   AiProvider _provider = AiProvider.gemini;
   String? _offlineAdvice;
   String? _offlineError;
@@ -74,6 +81,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void initState() {
     super.initState();
     unawaited(_loadCategoryCatalog());
+  }
+
+  @override
+  void didUpdateWidget(covariant ReportsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.entries != widget.entries ||
+        oldWidget.duplicateReviews != widget.duplicateReviews ||
+        oldWidget.transferLinks != widget.transferLinks ||
+        oldWidget.refundLinks != widget.refundLinks ||
+        oldWidget.paymentSplitsByEntryId != widget.paymentSplitsByEntryId ||
+        oldWidget.monthlyLimit != widget.monthlyLimit) {
+      _adviceSnapshotVersion++;
+    }
   }
 
   Future<void> _loadCategoryCatalog() async {
@@ -132,11 +152,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final reportDay = ledgerReportingDay(entry);
     if (reportDay == null) return null;
     return DateTime(reportDay.year, reportDay.month);
-  }
-
-  String _categoryName(String? categoryId) {
-    if (categoryId == null) return 'Uncategorized';
-    return _categoriesById[categoryId]?.primaryName ?? 'Category unavailable';
   }
 
   String _publicCategoryLabel(String? categoryId) {
@@ -202,22 +217,54 @@ class _ReportsScreenState extends State<ReportsScreen> {
   };
 
   Future<void> _askAiAdvisor() async {
-    final report = _reportForMonth(_currentMonth);
+    final month = _currentMonth;
+    final report = _reportForMonth(month);
+    final provider = _provider;
+    final snapshotVersion = _adviceSnapshotVersion;
     setState(() => _loadingAi = true);
-    final advice = await AiAdvisorService.getSpendingSuggestions(
-      provider: _provider,
-      monthlyExpensesByCurrency: _expensesByCurrency(report),
-      categoryTotalsByCurrency: _categoriesByCurrency(report),
-      monthlyTargetPaise: _monthlyTargetPaise == null
-          ? null
-          : BigInt.from(_monthlyTargetPaise!),
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _aiAdvice = advice;
-      _loadingAi = false;
-    });
+    try {
+      final prepared = await AiAdvisorService.prepareSpendingSuggestions(
+        provider: provider,
+        monthlyExpensesByCurrency: _expensesByCurrency(report),
+        categoryTotalsByCurrency: _categoriesByCurrency(report),
+        monthlyTargetPaise: _monthlyTargetPaise == null
+            ? null : BigInt.from(_monthlyTargetPaise!),
+      );
+      if (!mounted) return;
+      if (snapshotVersion != _adviceSnapshotVersion) {
+        setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
+        return;
+      }
+      final send = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Send ${DateFormat.yMMMM().format(month)} to ${prepared.provider == AiProvider.gemini ? 'Gemini' : 'OpenAI'}?'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(child: SelectableText(prepared.prompt)),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Send')),
+          ],
+        ),
+      );
+      if (send != true || !mounted) return;
+      if (snapshotVersion != _adviceSnapshotVersion) {
+        setState(() => _aiAdvice = 'The report changed. Please review a new preview.');
+        return;
+      }
+      final advice = await AiAdvisorService.sendPreparedSpendingSuggestions(prepared: prepared);
+      if (mounted && snapshotVersion == _adviceSnapshotVersion) {
+        setState(() => _aiAdvice = advice);
+      }
+    } on FormatException {
+      if (mounted) setState(() => _aiAdvice = 'Could not prepare spending advice. Try again.');
+    } on PlatformException {
+      if (mounted) setState(() => _aiAdvice = 'Could not access the provider key. Try again.');
+    } finally {
+      if (mounted) setState(() => _loadingAi = false);
+    }
   }
 
   String _offlinePrompt(LedgerSpendingReport report, String period) {
@@ -297,27 +344,57 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
         : first.currencyPrecision.compareTo(second.currencyPrecision);
   }
 
-  List<_CategoryTotal> _categoryTotalsFor(LedgerExpenseTotals totals) {
-    final grouped = <String, BigInt>{};
-    for (final entry in totals.categoryTotals.entries) {
-      final label = _categoryName(entry.key);
-      grouped.update(label, (value) => value + entry.value,
-          ifAbsent: () => entry.value);
+  Map<(CategoryReportGroupKind, String), String> _groupNames(
+    Iterable<CategoryReportGroup> groups,
+  ) {
+    final ordered = groups.toList()..sort((a, b) {
+      final kind = (a.kind == CategoryReportGroupKind.label ? 1 : 0)
+          .compareTo(b.kind == CategoryReportGroupKind.label ? 1 : 0);
+      if (kind != 0) return kind;
+      final label = a.label.compareTo(b.label);
+      return label != 0 ? label : a.kind.index.compareTo(b.kind.index);
+    });
+    final names = <(CategoryReportGroupKind, String), String>{};
+    final used = <String>{};
+    for (final group in ordered) {
+      var name = group.label;
+      if (group.kind == CategoryReportGroupKind.label &&
+          (name == 'Uncategorized' || name == 'Category unavailable')) {
+        name = '$name (reporting label)';
+      }
+      while (used.contains(name)) {
+        name = '$name (reporting label)';
+      }
+      used.add(name);
+      names[(group.kind, group.label)] = name;
     }
-    final entries = grouped.entries
-        .map((entry) => _CategoryTotal(entry.key, entry.value))
-        .toList()
-      ..sort((first, second) => second.minorUnits.compareTo(first.minorUnits));
-    return entries;
+    return names;
   }
 
-  List<LedgerReportedExpense> _drillDownEntries(
-    LedgerExpenseTotals totals,
-    String category,
-  ) => totals.expenses
-      .where((expense) =>
-          _categoryName(expense.categoryId) == category)
-      .toList();
+  String _categoryDisplayName(CategoryReportCategory category, List<CategoryReportCategory> peers) {
+    final status = category.isBuiltIn == null ? '' : category.isBuiltIn! ? ' (Built-in)' : ' (Private)';
+    final duplicates = peers.where((other) =>
+        other.name == category.name && other.isBuiltIn == category.isBuiltIn).toList();
+    if (duplicates.length < 2 || category.id == null) return '${category.name}$status';
+    String suffix(String id) => id.length <= 4 ? id : id.substring(id.length - 4);
+    final shortId = suffix(category.id!);
+    final collision = duplicates.where((other) => other.id != null && suffix(other.id!) == shortId).length > 1;
+    return '${category.name}$status (ID ${collision ? category.id : shortId})';
+  }
+
+  int _compareGroups(CategoryReportGroup a, CategoryReportGroup b) {
+    final total = b.minorUnits.compareTo(a.minorUnits);
+    if (total != 0) return total;
+    final label = a.label.compareTo(b.label);
+    return label != 0 ? label : a.kind.index.compareTo(b.kind.index);
+  }
+
+  int _compareCategories(CategoryReportCategory a, CategoryReportCategory b) {
+    final total = b.minorUnits.compareTo(a.minorUnits);
+    if (total != 0) return total;
+    final name = a.name.compareTo(b.name);
+    return name != 0 ? name : (a.id ?? '').compareTo(b.id ?? '');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -343,15 +420,18 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
       ...previous.expensesByCurrency.keys,
     }.toList()
       ..sort(_compareCurrency);
-    final hasSelectedCategory = _selectedCategory != null &&
-        _selectedCurrency != null &&
-        report.expensesByCurrency.containsKey(_selectedCurrency);
-    final selectedTotals = hasSelectedCategory
-        ? report.expensesByCurrency[_selectedCurrency]
-        : null;
-    final drillDownItems = selectedTotals == null
-        ? const <LedgerReportedExpense>[]
-        : _drillDownEntries(selectedTotals, _selectedCategory!);
+    final projections = {
+      for (final entry in report.expensesByCurrency.entries)
+        entry.key: CategoryReportProjection(entry.value, widget.categories),
+    };
+    final selectedGroups = projections[_selectedCurrency]?.groups.where(
+      (group) => (group.kind, group.label) == _selectedGroup,
+    );
+    final selectedGroup = selectedGroups == null || selectedGroups.isEmpty ? null : selectedGroups.single;
+    final selectedCategories = selectedGroup?.categories.where((category) => category.id == _selectedCategoryId);
+    final selectedCategory = !_hasSelectedCategory || selectedCategories == null || selectedCategories.isEmpty
+        ? null : selectedCategories.single;
+    final drillDownItems = selectedCategory?.entries ?? const <LedgerReportedExpense>[];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -377,7 +457,9 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                     ? null
                     : (value) => setState(() {
                         _selectedMonth = value == currentMonth ? null : value;
-                        _selectedCategory = null;
+                        _selectedGroup = null;
+                        _selectedCategoryId = null;
+                        _hasSelectedCategory = false;
                         _selectedCurrency = null;
                         _offlineAdvice = null;
                         _offlineError = null;
@@ -420,13 +502,30 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
             _buildCurrencyReport(
               currency: currency,
               current: report.expensesByCurrency[currency],
+              projection: projections[currency],
               previous: previous.expensesByCurrency[currency],
               previousMonthLabel: previousMonthLabel,
             ),
-        if (drillDownItems.isNotEmpty) ...[
+        if (selectedGroup != null) ...[
+          const SizedBox(height: 16),
+          Text('Categories: ${_groupNames(projections[_selectedCurrency]!.groups)[(selectedGroup.kind, selectedGroup.label)]}'),
+          Wrap(children: [
+            for (final category in (selectedGroup.categories.toList()..sort(_compareCategories)))
+              ChoiceChip(
+                key: ValueKey('report-category-${category.id ?? 'uncategorized'}'),
+                label: Text('${_categoryDisplayName(category, selectedGroup.categories)}: ${_formatAmount(category.minorUnits, _selectedCurrency!)}'),
+                selected: _hasSelectedCategory && _selectedCategoryId == category.id,
+                onSelected: (_) => setState(() {
+                  _hasSelectedCategory = true;
+                  _selectedCategoryId = category.id;
+                }),
+              ),
+          ]),
+        ],
+        if (selectedCategory != null) ...[
           const SizedBox(height: 16),
           Text(
-            'Details: $_selectedCategory (${drillDownItems.length})',
+            'Details: ${_categoryDisplayName(selectedCategory, selectedGroup!.categories)} (${drillDownItems.length})',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
@@ -449,12 +548,14 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
   Widget _buildCurrencyReport({
     required LedgerReportCurrency currency,
     required LedgerExpenseTotals? current,
+    required CategoryReportProjection? projection,
     required LedgerExpenseTotals? previous,
     required String previousMonthLabel,
   }) {
     final currentAmount = current?.totalMinorUnits ?? BigInt.zero;
     final previousAmount = previous?.totalMinorUnits ?? BigInt.zero;
-    final categories = current == null ? const <_CategoryTotal>[] : _categoryTotalsFor(current);
+    final categories = (projection?.groups.toList() ?? <CategoryReportGroup>[])..sort(_compareGroups);
+    final groupNames = _groupNames(categories);
     final chartCategories = categories
         .where((entry) => entry.minorUnits > BigInt.zero)
         .toList();
@@ -506,7 +607,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                   : 'No positive category totals in this month.')),
             ),
           )
-        else
+        else ...[
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -524,11 +625,11 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                             positiveChartTotal,
                           ),
                           color: _palette[entry.$1 % _palette.length],
-                          radius: _selectedCategory == entry.$2.label &&
+                          radius: _selectedGroup == (entry.$2.kind, entry.$2.label) &&
                                   selectedCurrency
                               ? 64
                               : 54,
-                          title: entry.$2.label.split(' ').first,
+                          title: '',
                           titleStyle: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -541,21 +642,31 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
               ),
             ),
           ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
+          const Text('Chart shows positive net totals.'),
+        ],
+        if (chartCategories.isEmpty) const SizedBox(height: 12),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: categories.map((entry) {
             final selected =
-                _selectedCategory == entry.label && selectedCurrency;
+                _selectedGroup == (entry.kind, entry.label) && selectedCurrency;
+            final chartIndex = chartCategories.indexOf(entry);
             return ChoiceChip(
+              avatar: chartIndex < 0 ? null : CircleAvatar(
+                key: ValueKey('report-chart-marker-${entry.kind.name}-${entry.label}'),
+                backgroundColor: _palette[chartIndex % _palette.length],
+              ),
               label: Text(
-                '${entry.label}: ${_formatAmount(entry.minorUnits, currency)}',
+                '${groupNames[(entry.kind, entry.label)]}: ${_formatAmount(entry.minorUnits, currency)}',
               ),
               selected: selected,
               onSelected: (_) => setState(() {
-                _selectedCategory = selected ? null : entry.label;
+                _selectedGroup = selected ? null : (entry.kind, entry.label);
                 _selectedCurrency = selected ? null : currency;
+                _selectedCategoryId = null;
+                _hasSelectedCategory = false;
               }),
             );
           }).toList(),
@@ -673,7 +784,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                 ],
               ),
               const Text(
-                'Sends this month’s confirmed expense totals by currency and '
+                'Shows a preview of this month’s confirmed expense totals by currency and '
                 'public category, plus the INR expense target, to the selected provider.',
               ),
               const SizedBox(height: 12),
@@ -703,9 +814,3 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
       );
 }
 
-final class _CategoryTotal {
-  const _CategoryTotal(this.label, this.minorUnits);
-
-  final String label;
-  final BigInt minorUnits;
-}

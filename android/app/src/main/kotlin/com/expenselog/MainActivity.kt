@@ -13,8 +13,12 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var playIntegrityBridge: PlayIntegrityBridge? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        playIntegrityBridge = PlayIntegrityBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.expenselog/notifications_control")
             .setMethodCallHandler { call, result ->
@@ -90,6 +94,12 @@ class MainActivity : FlutterActivity() {
                     NotificationCaptureService.onNotificationText = null
                 }
             })
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        playIntegrityBridge?.dispose()
+        playIntegrityBridge = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun selectedNotificationPackages(): Set<String> =

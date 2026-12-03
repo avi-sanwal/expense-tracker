@@ -35,6 +35,12 @@ void main() {
           return null;
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_entries')) {
+            expect(sql, contains('WHERE id = ?'));
+            return ['candidate', 'outgoing', 'incoming'].contains(values.single)
+                ? [{'id': values.single, 'confirmed_savings_counterparty_id': null}]
+                : <Map<String, Object?>>[];
+          }
           if (sql.contains('FROM ledger_duplicate_reviews')) return duplicateRows;
           if (sql.contains('FROM ledger_transfers')) return transferRows;
           if (sql.contains('FROM ledger_refund_links')) return <Map<String, Object?>>[];

@@ -44,13 +44,41 @@ describe('Google OAuth token source', () => {
     }
   });
 
-  it('times out a stalled signer and tries again only on the next call', async () => {
+  it('times out a stalled signer and keeps the refresh gate closed', async () => {
     let calls = 0;
     const source = createGoogleOAuthTokenSource({ issuer: 'test@example.iam.gserviceaccount.com', timeoutMillis: 5, sign: async () => { calls++; return new Promise(() => {}); } });
     await expect(source()).rejects.toThrow('OAuth unavailable');
     expect(calls).toBe(1);
     await expect(source()).rejects.toThrow('OAuth unavailable');
+    expect(calls).toBe(1);
+  });
+
+  it('keeps a cancelled refresh busy until an uncooperative signer settles', async () => {
+    const caller = new AbortController();
+    let resolveSign!: (signature: Uint8Array) => void;
+    let calls = 0;
+    let fetches = 0;
+    const source = createGoogleOAuthTokenSource({
+      issuer: 'test@example.iam.gserviceaccount.com',
+      sign: async () => {
+        calls++;
+        if (calls == 1) return new Promise(resolve => { resolveSign = resolve; });
+        return new Uint8Array([1]);
+      },
+      fetcher: async () => { fetches++; return Response.json({ access_token: 'sample', token_type: 'Bearer', expires_in: 120 }); },
+    });
+    const first = source(caller.signal);
+    caller.abort();
+    await expect(first).rejects.toBeInstanceOf(GoogleOAuthUnavailable);
+    await expect(source()).rejects.toBeInstanceOf(GoogleOAuthUnavailable);
+    expect(calls).toBe(1);
+    expect(fetches).toBe(0);
+    resolveSign(new Uint8Array([1]));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(fetches).toBe(0);
+    expect(await source()).toBe('sample');
     expect(calls).toBe(2);
+    expect(fetches).toBe(1);
   });
 
   it('does not return a token whose lifetime elapsed during the exchange', async () => {

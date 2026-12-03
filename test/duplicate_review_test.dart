@@ -42,7 +42,12 @@ void main() {
         case 'openDatabase': return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
-          if (sql.contains('FROM ledger_entries')) return rows;
+          if (sql.contains('FROM ledger_entries')) {
+            if (sql.contains('WHERE id = ?')) {
+              return rows.where((row) => row['id'] == values.single).toList();
+            }
+            return rows;
+          }
           if (sql.contains('FROM ledger_duplicate_reviews')) return reviews;
           if (sql.contains('FROM ledger_accounts')) {
             return [{'id': 'bank', 'type': 'bankSavings', 'alias': 'My Bank', 'currency': 'INR'}];
