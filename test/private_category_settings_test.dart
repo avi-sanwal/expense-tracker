@@ -40,6 +40,7 @@ void main() {
       of: builtInRow,
       matching: find.byTooltip('Edit reporting label: ${builtIn.primaryName}'),
     ));
+    expect(find.text('Category: ${builtIn.primaryName}'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Dining');
     await tapVisible(find.text('Save'));
     expect(fixture.rows[builtIn.uuid]!['reporting_label_override'], 'Dining');
@@ -74,6 +75,7 @@ void main() {
     expect(find.byKey(ValueKey('category-$id')), findsOneWidget);
 
     await tapVisible(action('Edit reporting label: Music lessons'));
+    expect(find.text('Category: Music lessons'), findsOneWidget);
     expect(find.text('Picker name stays the same'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Learning');
     await tapVisible(find.text('Cancel'));
@@ -91,6 +93,11 @@ void main() {
     await tapVisible(find.text('Delete'));
     expect(find.text('This category is used by transactions. Change those transactions before deleting it.'), findsOneWidget);
     expect(fixture.rows.containsKey(id), isTrue);
+    await tapVisible(action('Edit reporting label: Music lessons'));
+    await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Learning');
+    await tapVisible(find.text('Save'));
+    expect(fixture.rows[id]!['reporting_label_override'], 'Learning');
+    expect(find.text('This category is used by transactions. Change those transactions before deleting it.'), findsNothing);
     fixture.referencedIds.clear();
     await tapVisible(action('Delete category: Music lessons'));
     await tapVisible(find.text('Delete'));
