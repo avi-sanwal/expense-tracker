@@ -15,6 +15,10 @@ void main() {
       File(BuiltInCategoryCatalog.assetPath).readAsStringSync(),
     );
     final graph = sampleBackup();
+    final privateCategory = (graph['categories'] as List).single as Map;
+    privateCategory['name'] = '  Music lessons  ';
+    privateCategory['primary_label'] = '  Family  ';
+    privateCategory['reporting_label_override'] = '  Local label  ';
     (graph['accounts'] as List).add({
       'id': 'account-2', 'type': 'investment', 'currency': 'INR',
       'institution': null, 'alias': 'Investment', 'suffix': null,
@@ -37,6 +41,8 @@ void main() {
     final committed = <String>['old graph'];
     List<String>? pending;
     var failEntry = true;
+    var failRule = true;
+    var ruleReads = 0;
     var hasCurrentSchema = true;
     var nextId = 0;
     final categoryInserts = <List<Object?>>[];
@@ -67,7 +73,10 @@ void main() {
               {'name': 'category_override'},
             ],
           ];
-          if (sql.contains('FROM ledger_category_rules')) return <Map<String, Object?>>[];
+          if (sql.contains('FROM ledger_category_rules')) {
+            ruleReads++;
+            return <Map<String, Object?>>[];
+          }
           if (sql.contains('FROM ledger_entries')) return [entryRow!];
           if (sql.contains('FROM ledger_accounts')) {
             final values = List<Object?>.from(args?['arguments'] as List? ?? []);
@@ -102,6 +111,9 @@ void main() {
           }
           throw StateError('Unexpected update');
         case 'insert':
+          if (failRule && sql.contains('INTO ledger_category_rules')) {
+            throw PlatformException(code: 'sqlite_error', message: 'sample failure');
+          }
           if (failEntry && sql.contains('INTO ledger_entries')) {
             throw PlatformException(code: 'sqlite_error', message: 'sample failure');
           }
@@ -138,18 +150,27 @@ void main() {
     });
     await expectLater(replaceV1Backup(db, backup, catalog), throwsA(isA<DatabaseException>()));
     expect(committed, ['old graph']);
+    failRule = false;
+    await expectLater(replaceV1Backup(db, backup, catalog), throwsA(isA<DatabaseException>()));
+    expect(committed, ['old graph']);
     hasCurrentSchema = false;
     await expectLater(replaceV1Backup(db, backup, catalog), throwsStateError);
     expect(committed, ['old graph']);
     hasCurrentSchema = true;
     failEntry = false;
+    ruleReads = 0;
     categoryInserts.clear();
     categoryUpdates.clear();
     await replaceV1Backup(db, backup, catalog);
+    expect(ruleReads, 0, reason: 'Restoring rules must not repeatedly read the growing rule table.');
+    expect(committed.where((sql) => sql.contains('INSERT INTO ledger_category_rules')),
+        hasLength(backup.categoryRules.length));
     expect(committed.where((sql) => sql.contains('INSERT INTO ledger_entries')), hasLength(1));
     expect(committed.any((sql) => sql.startsWith('UPDATE targets')), isTrue);
     expect(committed.any((sql) => sql.startsWith('UPDATE app_preferences')), isTrue);
     final seeded = categoryInserts.singleWhere((values) => values.contains(builtIn.uuid));
+    final savedPrivate = categoryInserts.singleWhere((values) => values.contains(privateCategory['id']));
+    expect(savedPrivate, containsAll(['Music lessons', 'Family', 'Local label']));
     expect(seeded, containsAll([builtIn.primaryName, builtIn.primaryLabel]));
     expect(seeded, isNot(contains('Old built-in name')));
     expect(categoryUpdates.single, containsAll([builtIn.uuid, 'Local label']));

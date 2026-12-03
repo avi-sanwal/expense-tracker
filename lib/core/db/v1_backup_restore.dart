@@ -33,8 +33,8 @@ Future<void> replaceV1Backup(
     for (final category in backup.categories) {
       if (!category.isBuiltIn) {
         await transaction.insert('ledger_categories', {
-          'id': category.id, 'name': category.name, 'primary_label': category.primaryLabel,
-          'is_builtin': 0, 'reporting_label_override': category.reportingLabelOverride,
+          'id': category.id, 'name': category.name.trim(), 'primary_label': category.primaryLabel.trim(),
+          'is_builtin': 0, 'reporting_label_override': category.reportingLabelOverride?.trim(),
         });
       } else if (category.reportingLabelOverride != null) {
         await repository.setCategoryReportingLabelOverride(
@@ -49,7 +49,10 @@ Future<void> replaceV1Backup(
       await repository.insertInstrument(instrument);
     }
     for (final rule in backup.categoryRules) {
-      await repository.createCategoryRule(rule);
+      await transaction.insert('ledger_category_rules', {
+        'normalized_key': rule.key, 'account_id': rule.accountId,
+        'category_id': rule.categoryId, 'origin': rule.origin.name,
+      });
     }
     for (final entry in backup.entries) {
       await repository.insertEntry(entry);

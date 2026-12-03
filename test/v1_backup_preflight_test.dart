@@ -11,6 +11,26 @@ void main() {
     File(BuiltInCategoryCatalog.assetPath).readAsStringSync(),
   );
 
+  test('rejects active duplicate cycles while preserving other review links', () async {
+    final graph = sampleBackup();
+    final entries = graph['entries'] as List;
+    final first = entries.single as Map;
+    entries.add(Map<String, Object?>.from(first)..['id'] = 'entry-2');
+    entries.add(Map<String, Object?>.from(first)..['id'] = 'entry-3');
+    graph['duplicate_reviews'] = [
+      {'candidate_id': 'entry-1', 'original_id': 'entry-2', 'decision': 'duplicate'},
+      {'candidate_id': 'entry-2', 'original_id': 'entry-3', 'decision': 'duplicate'},
+      {'candidate_id': 'entry-3', 'original_id': 'entry-1', 'decision': 'duplicate'},
+    ];
+    await expectLater(() async => validateV1BackupForRestore(await readBackup(graph), catalog), throwsFormatException);
+    (graph['duplicate_reviews'] as List).last['decision'] = 'keepBoth';
+    validateV1BackupForRestore(await readBackup(graph), catalog);
+    (graph['duplicate_reviews'] as List).last['decision'] = null;
+    validateV1BackupForRestore(await readBackup(graph), catalog);
+    (graph['duplicate_reviews'] as List).removeLast();
+    validateV1BackupForRestore(await readBackup(graph), catalog);
+  });
+
   test('checks built-in identity while allowing older labels and local override', () async {
     final item = catalog.categories.first;
     final graph = sampleBackup();
