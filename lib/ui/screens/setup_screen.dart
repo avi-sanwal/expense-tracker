@@ -105,14 +105,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     setState(() { _saving = true; _saveFailed = false; });
     try {
       if (_step == SetupStep.assistance && next == SetupStep.targets &&
-          (_assistanceChoice == AssistanceChoice.none || _assistanceChoice == AssistanceChoice.cloud)) {
-        final model = widget.offlineModel ?? OfflineModelService.instance;
-        if (model.enabled || _disablePending) {
-          _disablePending = true;
-          await model.disable();
-          _disablePending = false;
-        }
-      }
+          _assistanceChoice != AssistanceChoice.onDevice) await _reconcileOptOut();
       await widget.onProgress(step: next, monthlyLimit: monthly, yearlyLimit: yearly,
           assistanceChoice: _step == SetupStep.assistance ? _assistanceChoice : null,
           saveAssistanceChoice: _step == SetupStep.assistance && next == SetupStep.targets);
@@ -182,6 +175,9 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
       _saveFailed = false;
     });
     try {
+      if (useExistingLimits && _assistanceChoice != AssistanceChoice.onDevice) {
+        await _reconcileOptOut();
+      }
       await widget.onFinish(
         monthlyLimit: _savedMonthly,
         yearlyLimit: _savedYearly,
@@ -193,9 +189,19 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
       _showSaveFailure('Could not finish setup');
     } on ArgumentError {
       _showSaveFailure('Could not finish setup');
+    } on OfflineModelException {
+      _showSaveFailure('Could not finish setup');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _reconcileOptOut() async {
+    final model = widget.offlineModel ?? OfflineModelService.instance;
+    if (!model.enabled && !model.enabling && !_disablePending) return;
+    _disablePending = true;
+    await model.disable();
+    _disablePending = false;
   }
 
   void _showSaveFailure(String message) {

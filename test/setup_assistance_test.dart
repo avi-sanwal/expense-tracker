@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:expense_log_app/models/app_preferences.dart';
 import 'package:expense_log_app/modules/ai_advisor/offline_model_service.dart';
 import 'package:expense_log_app/ui/screens/setup_screen.dart';
@@ -16,7 +18,73 @@ class _Model extends OfflineModelService {
   Future<void> disable() async { disables++; active = false; notifyListeners(); }
 }
 
+class _PendingModel extends _Model {
+  final enablingResult = Completer<void>();
+  final disableGate = Completer<void>();
+  bool pending = false;
+  @override
+  bool get enabling => pending;
+  @override
+  Future<void> enable() {
+    enables++;
+    pending = true;
+    return enablingResult.future;
+  }
+  @override
+  Future<void> disable() async {
+    disables++;
+    await disableGate.future;
+    pending = false;
+    enablingResult.complete();
+  }
+}
+
 void main() {
+  for (final exit in ['Cloud', 'None', 'Skip assistance', 'Skip setup']) {
+    testWidgets('waits for pending Qwen opt-out on $exit', (tester) async {
+      final model = _PendingModel();
+      addTearDown(model.dispose);
+      var advanced = false;
+      await tester.pumpWidget(MaterialApp(home: SetupScreen(
+        monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
+        initialStep: SetupStep.assistance, offlineModel: model,
+        onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {
+          advanced = true;
+        },
+        onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {
+          advanced = true;
+        },
+      )));
+      await tester.tap(find.text('On-device Qwen'));
+      await tester.pump();
+      await tester.ensureVisible(find.text('Offline AI'));
+      await tester.tap(find.text('Offline AI'));
+      await tester.pump();
+      expect(model.enabling, isTrue);
+      expect(model.enabled, isFalse);
+      if (exit == 'Cloud' || exit == 'None') {
+        await tester.ensureVisible(find.text(exit));
+        await tester.tap(find.text(exit));
+        await tester.pump();
+        await tester.ensureVisible(find.text('Continue'));
+        await tester.tap(find.text('Continue'));
+      } else {
+        if (exit == 'Skip setup') {
+          await tester.ensureVisible(find.text('None'));
+          await tester.tap(find.text('None'));
+          await tester.pump();
+        }
+        await tester.ensureVisible(find.text(exit));
+        await tester.tap(find.text(exit));
+      }
+      await tester.pump();
+      expect(model.disables, 1);
+      expect(advanced, isFalse);
+      model.disableGate.complete();
+      await tester.pumpAndSettle();
+      expect(advanced, isTrue);
+    });
+  }
   testWidgets('assistance choice is explicit and resumes without downloading', (tester) async {
     final model = _Model();
     addTearDown(model.dispose);
@@ -84,3 +152,4 @@ void main() {
     expect(saved, AssistanceChoice.none);
   });
 }
+
