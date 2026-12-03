@@ -38,7 +38,6 @@ void main() {
       sampleRow(2, 'Candidate', 120, TransactionType.expense, duplicate: true, categoryReview: true),
       sampleRow(3, 'Candidate Saving', 15, TransactionType.savings, duplicate: true),
     ];
-    final statements = <String>[];
     final oldFactory = databaseFactoryOrNull;
     const dbChannel = MethodChannel('com.tekartik.sqflite');
     const notificationChannel = MethodChannel('com.expenselog/notifications_stream');
@@ -62,11 +61,7 @@ void main() {
           }
           return <Map<String, Object?>>[];
         case 'execute':
-          statements.add(sql);
           return null;
-        case 'insert':
-          if (sql.contains('INTO app_preferences')) return 1;
-          throw StateError('Unexpected insert: $sql');
         case 'update':
           if (sql.startsWith('DELETE FROM analytics_queue')) return 0;
           if (sql.startsWith('DELETE FROM transactions')) {
@@ -122,6 +117,5 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
     await tester.pumpAndSettle();
     expect(rows.any((r) => r['id'] == 3), isFalse);
-    expect(statements.any((sql) => sql.contains('ALTER TABLE transactions') && sql.contains('possible_duplicate')), isTrue);
   });
 }

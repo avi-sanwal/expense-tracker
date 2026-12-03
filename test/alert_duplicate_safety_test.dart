@@ -29,7 +29,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 4}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (modelRuleEnabled && sql.contains('FROM learned_rules')) {
             return [
               {

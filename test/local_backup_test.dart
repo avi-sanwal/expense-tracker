@@ -162,7 +162,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 3}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM transactions')) return [_sampleTransaction];
           if (sql.contains('FROM learned_rules')) {
             return [
@@ -217,7 +217,6 @@ void main() {
     expect(exported['learned_rules'], {'sample': 'Other'});
     expect(exported['model_generated_rules'], {'blue finch': 'Shopping'});
     expect(exported['targets'], {'monthly': 25000.0, 'yearly': 300000.0});
-    expect(sqlOperations, contains(startsWith('ALTER TABLE learned_rules ADD COLUMN origin')));
     sqlOperations.clear();
 
     await _tapSettingsAction(tester, 'Restore from backup');

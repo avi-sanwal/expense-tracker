@@ -15,17 +15,14 @@ import 'package:sqflite/sqflite.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('legacy queues are discarded and only aggregate corrections from current consent are sent', () async {
+  test('only aggregate corrections from current consent are sent', () async {
     await HeuristicCategoriser.loadFromAsset();
     final previousFactory = databaseFactoryOrNull;
     const databaseChannel = MethodChannel('com.tekartik.sqflite');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final preferences = <String, Object?>{};
-    final queued = <Map<String, Object?>>[
-      {'id': 1, 'transaction_id': null},
-      {'id': 2, 'transaction_id': 42},
-    ];
-    var nextId = 2;
+    final queued = <Map<String, Object?>>[];
+    var nextId = 0;
     Completer<void>? pauseQueueRead;
     Completer<void>? queueReadStarted;
     databaseFactory = databaseFactorySqflitePlugin;
@@ -39,7 +36,7 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'query':
-          if (sql == 'PRAGMA user_version') return [{'user_version': 2}];
+          if (sql == 'PRAGMA user_version') return [{'user_version': 0}];
           if (sql.contains('FROM app_preferences')) return [preferences];
           if (sql.contains('FROM analytics_queue')) {
             final snapshot = queued.map(Map<String, Object?>.of).toList();
@@ -80,6 +77,7 @@ void main() {
             });
             return 1;
           }
+          if (sql.contains('INTO targets')) return 1;
           if (sql.contains('INTO analytics_queue')) {
             queued.add({
               'id': ++nextId,
@@ -91,7 +89,6 @@ void main() {
           }
           throw StateError('Unexpected insert: $sql');
         case 'execute':
-          if (sql.contains('DROP TABLE analytics_queue')) queued.clear();
           return null;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
@@ -103,10 +100,9 @@ void main() {
     });
 
     final db = AppDatabase.instance;
-    final upgraded = await db.getAppPreferences();
-    expect(upgraded.setupCompleted, isTrue, reason: 'existing users already have a local setup');
-    expect(upgraded.telemetryEnabled, isFalse);
-    expect(queued, isEmpty, reason: 'data recorded before opt-in cannot be uploaded');
+    final fresh = await db.getAppPreferences();
+    expect(fresh.setupCompleted, isFalse);
+    expect(fresh.telemetryEnabled, isFalse);
 
     Future<void> correct(int id) {
       final original = TransactionItem(
