@@ -57,9 +57,16 @@ void main() {
           return 1;
         case 'update':
           if (sql.startsWith('UPDATE ledger_duplicate_reviews')) {
-            expect(args?['transactionId'], 1);
-            expect(reviews.single['candidate_entry_id'], values[1]);
-            reviews.single['decision'] = values.first;
+            if (sql.contains('SET decision = NULL')) {
+              expect(values, containsAll([
+                reviews.single['candidate_entry_id'], reviews.single['decision'],
+              ]));
+              reviews.single['decision'] = null;
+            } else {
+              expect(reviews.single['candidate_entry_id'], values[1]);
+              if (values.first == 'duplicate') expect(args?['transactionId'], 1);
+              reviews.single['decision'] = values.first;
+            }
             return 1;
           }
           expect(sql, startsWith('UPDATE ledger_entries'));
@@ -115,5 +122,35 @@ void main() {
     expect(reviews, hasLength(1));
     expect(rows.last['possible_duplicate'], 0);
     expect(rows, hasLength(4));
+
+    Future<void> reopenRecordedReview() async {
+      final merchant = find.text('Imported row');
+      await tester.scrollUntilVisible(merchant, 100, scrollable: find.byType(Scrollable).first);
+      final card = find.ancestor(of: merchant, matching: find.byType(Card));
+      final reopen = find.descendant(of: card, matching: find.text('Reopen duplicate review'));
+      expect(reopen, findsOneWidget);
+      await tester.ensureVisible(reopen);
+      await tester.pumpAndSettle();
+      await tester.tap(reopen.hitTestable());
+      await tester.pumpAndSettle();
+      expect(reviews.single, {
+        'candidate_entry_id': 'candidate', 'original_entry_id': 'original-b', 'decision': null,
+      });
+    }
+
+    await reopenRecordedReview();
+    await openReview('Imported row');
+    await tester.tap(find.text('Keep separate'));
+    await tester.pumpAndSettle();
+    expect(reviews.single, {
+      'candidate_entry_id': 'candidate', 'original_entry_id': 'original-b', 'decision': 'keepBoth',
+    });
+    final scrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Monthly Expense Target'), -150, scrollable: scrollable);
+    expect(find.textContaining('98.04 /'), findsWidgets);
+
+    await reopenRecordedReview();
+    await tester.scrollUntilVisible(find.text('Monthly Expense Target'), -150, scrollable: scrollable);
+    expect(find.textContaining('73.53 /'), findsWidgets);
   });
 }

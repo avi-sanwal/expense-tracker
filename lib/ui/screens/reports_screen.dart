@@ -194,7 +194,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
       entry.key: _categoryTotalsForSharing(entry.value),
   };
 
-  Future<void> _askAiAdvisor(LedgerSpendingReport report) async {
+  Future<void> _askAiAdvisor() async {
+    final report = _reportForMonth(_currentMonth);
     setState(() => _loadingAi = true);
     final advice = await AiAdvisorService.getSpendingSuggestions(
       provider: _provider,
@@ -432,7 +433,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
             return _buildOfflineAdvisor(report, monthFormat.format(month));
           },
         ),
-        _buildAiAdvisor(report),
+        _buildAiAdvisor(),
       ],
     );
   }
@@ -611,7 +612,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
         ),
       );
 
-  Widget _buildAiAdvisor(LedgerSpendingReport report) => Card(
+  Widget _buildAiAdvisor() => Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -651,7 +652,11 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed: _loadingAi ? null : () => _askAiAdvisor(report),
+                onPressed: _loadingAi ||
+                        _loadingCategories ||
+                        _categoryLoadError != null
+                    ? null
+                    : _askAiAdvisor,
                 icon: const Icon(Icons.auto_awesome),
                 label: Text(_loadingAi ? 'Analyzing...' : 'Get AI Suggestions'),
               ),

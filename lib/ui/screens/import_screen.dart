@@ -143,8 +143,9 @@ class _ImportScreenState extends State<ImportScreen> {
       final entries = [for (var i = 0; i < res.rows.length; i++)
         statementLedgerEntry(id: newLocalId(), evidence: res.rows[i],
           capturedAt: DateTime.now(), merchantLabel: res.merchantLabels[i]).entry];
-      final matches = _selectedAccountId == null ? <String, Set<String>>{} :
-          findPossibleStatementDuplicates(entries, await LedgerRepository(await AppDatabase.instance.database).entries(), _selectedAccountId);
+      final existing = _selectedAccountId == null ? <LedgerEntry>[] :
+          await LedgerRepository(await AppDatabase.instance.database).entries();
+      final matches = findPossibleStatementDuplicates(entries, existing, _selectedAccountId);
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
         _preview = entries;
@@ -177,8 +178,9 @@ class _ImportScreenState extends State<ImportScreen> {
     final generation = ++_previewGeneration;
     setState(() { _selectedAccountId = accountId; _buildingPreview = true; });
     try {
-      final matches = accountId == null ? <String, Set<String>>{} :
-          findPossibleStatementDuplicates(_preview, await LedgerRepository(await AppDatabase.instance.database).entries(), accountId);
+      final existing = accountId == null ? <LedgerEntry>[] :
+          await LedgerRepository(await AppDatabase.instance.database).entries();
+      final matches = findPossibleStatementDuplicates(_preview, existing, accountId);
       if (mounted && generation == _previewGeneration) {
         setState(() { _previewMatches = matches; _buildingPreview = false; });
       }
@@ -206,8 +208,8 @@ class _ImportScreenState extends State<ImportScreen> {
       final db = await AppDatabase.instance.database;
       await db.transaction((transaction) async {
         final repository = LedgerRepository.inTransaction(transaction);
-        final matches = _selectedAccountId == null ? <String, Set<String>>{} :
-            findPossibleStatementDuplicates(items, await repository.entries(), _selectedAccountId);
+        final existing = _selectedAccountId == null ? <LedgerEntry>[] : await repository.entries();
+        final matches = findPossibleStatementDuplicates(items, existing, _selectedAccountId);
         if (!_sameMatches(_previewMatches, matches)) throw _StatementPreviewChanged(matches);
         for (final item in items) {
           await repository.insertEntry(item);

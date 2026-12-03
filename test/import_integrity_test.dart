@@ -13,19 +13,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
 final class _SampleFile extends PlatformFile {
+  _SampleFile(this.contents);
+
+  final String contents;
+
   @override
   String get name => 'statement.csv';
   @override
-  Future<Uint8List> readAsBytes() async => Uint8List.fromList(utf8.encode(
-    'Date,Description,Debit (INR)\n'
-    '2026-01-01,Sample One,10\n'
-    '2026-01-02,Sample Two,20\n',
-  ));
+  Future<Uint8List> readAsBytes() async => Uint8List.fromList(utf8.encode(contents));
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _SamplePicker extends FilePickerPlatform {
+  _SamplePicker({this.contents = 'Date,Description,Debit (INR)\n'
+      '2026-01-01,Sample One,10\n'
+      '2026-01-02,Sample Two,20\n'});
+
+  final String contents;
+
   @override
   Future<PlatformFile?> pickFile({
     String? dialogTitle, String? initialDirectory, FileType type = FileType.any,
@@ -34,7 +40,22 @@ class _SamplePicker extends FilePickerPlatform {
     DarwinOptions darwinOptions = const DarwinOptions(),
     WindowsOptions windowsOptions = const WindowsOptions(),
     LinuxOptions linuxOptions = const LinuxOptions(), WebOptions webOptions = const WebOptions(),
-  }) async => _SampleFile();
+  }) async => _SampleFile(contents);
+}
+
+Map<String, Object?> _insertRow(String sql, List values) {
+  final match = RegExp(r'\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)').firstMatch(sql)!;
+  final columns = match.group(1)!.split(',').map((column) => column.trim());
+  var index = 0;
+  final row = Map<String, Object?>.fromIterables(columns, match.group(2)!.split(',').map((token) {
+    switch (token.trim().toUpperCase()) {
+      case '?': return values[index++];
+      case 'NULL': return null;
+      default: throw StateError('Unexpected insert value expression.');
+    }
+  }));
+  expect(index, values.length);
+  return row;
 }
 
 void main() {
@@ -113,18 +134,7 @@ void main() {
           return null;
         case 'insert':
           expect(sql, contains('INTO ledger_entries'));
-          final match = RegExp(r'\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)').firstMatch(sql)!;
-          final columns = match.group(1)!.split(',').map((e) => e.trim()).toList();
-          final expressions = match.group(2)!.split(',');
-          final values = List<Object?>.from(args?['arguments'] as List? ?? []);
-          var index = 0;
-          final row = <String, Object?>{};
-          for (var i = 0; i < columns.length; i++) {
-            final expression = expressions[i].trim();
-            if (expression == '?') { row[columns[i]] = values[index++]; }
-            else if (expression.toUpperCase() == 'NULL') { row[columns[i]] = null; }
-            else { throw StateError('Unexpected insert value expression'); }
-          }
+          final row = _insertRow(sql, args?['arguments'] as List? ?? []);
           attemptedIds.add(row['id']! as String);
           count++;
           if (fail && count == 2) throw PlatformException(code: 'sqlite_error');
@@ -159,6 +169,98 @@ void main() {
     expect(attemptedIds.skip(2), initialIds);
     expect(rows.map((row) => row['needs_review']), everyElement(1));
     expect(rows.map((row) => row['minor_units']), [-1000, -2000]);
+  });
+
+  testWidgets('Unassigned import links repeated rows to the first row only', (tester) async {
+    final oldPicker = FilePickerPlatform.instance;
+    final oldFactory = databaseFactoryOrNull;
+    FilePickerPlatform.instance = _SamplePicker(contents:
+      'Date,Description,Debit (INR)\n'
+      '2026-01-01,Sample Repeat,24.51\n'
+      '2026-01-01,Sample Repeat,24.51\n'
+      '2026-01-01,Sample Repeat,24.51\n',
+    );
+    databaseFactory = databaseFactorySqflitePlugin;
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final rows = <Map<String, Object?>>[];
+    final links = <Map<String, Object?>>[];
+    final historicalReads = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>?;
+      final sql = args?['sql'] as String? ?? '';
+      final values = args?['arguments'] as List? ?? [];
+      switch (call.method) {
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
+        case 'query':
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_entries')) {
+            if (sql.contains('WHERE id IN (')) {
+              return rows.where((row) => values.contains(row['id'])).toList();
+            }
+            historicalReads.add(sql);
+          }
+          return <Map<String, Object?>>[];
+        case 'execute':
+          if (sql.startsWith('BEGIN')) return {'transactionId': 1};
+          return null;
+        case 'insert':
+          final row = _insertRow(sql, values);
+          if (sql.contains('INTO ledger_entries')) {
+            rows.add(row);
+          } else if (sql.contains('INTO ledger_duplicate_reviews')) {
+            links.add(row);
+          } else {
+            throw StateError('Unexpected database insert.');
+          }
+          return 1;
+        default: throw StateError('Unexpected database operation: ${call.method}');
+      }
+    });
+    addTearDown(() {
+      FilePickerPlatform.instance = oldPicker;
+      databaseFactory = oldFactory;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    var imported = false;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: ImportScreen(onImported: () => imported = true),
+    )));
+    await tester.tap(find.text('Choose CSV or Excel File'));
+    await tester.pumpAndSettle();
+    final preview = find.text('3 entries to review');
+    await tester.scrollUntilVisible(preview, 150);
+    await tester.ensureVisible(preview);
+    await tester.pumpAndSettle();
+    expect(find.text('2 possible duplicate entries require Review.'), findsOneWidget);
+    await tester.tap(preview.hitTestable());
+    await tester.pumpAndSettle();
+    final previewRows = tester.widgetList<ListTile>(
+      find.widgetWithText(ListTile, 'Sample Repeat'),
+    );
+    expect(previewRows.map((tile) =>
+        (tile.subtitle as Text).data!.contains('Possible duplicate')), [false, true, true]);
+    await tester.tap(find.byTooltip('Close').hitTestable());
+    await tester.pumpAndSettle();
+    expect(rows, isEmpty);
+
+    final button = find.text('Import 3 transactions');
+    await tester.scrollUntilVisible(button, 150);
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button.hitTestable());
+    await tester.pumpAndSettle();
+    expect(imported, isTrue);
+    expect(historicalReads, isEmpty);
+    expect(rows.map((row) => row['selected_account_id']), everyElement(isNull));
+    expect(rows.map((row) => row['possible_duplicate']), [0, 1, 1]);
+    expect(rows.skip(1).map((row) => row['needs_review']), everyElement(1));
+    expect(links.map((row) => (row['candidate_entry_id'], row['original_entry_id'])), [
+      (rows[1]['id'], rows.first['id']),
+      (rows[2]['id'], rows.first['id']),
+    ]);
   });
 
   testWidgets('new matching ledger observation refreshes the preview without inserts', (tester) async {
@@ -207,22 +309,34 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ImportScreen(onImported: () {}))));
     await tester.tap(find.text('Choose CSV or Excel File'));
     await tester.pumpAndSettle();
+
+    final screen = find.byType(ImportScreen);
+    final importScrollable = find.descendant(
+      of: screen, matching: find.byType(Scrollable),
+    ).first;
+    Future<void> scrollTo(Finder target, double delta) async {
+      await tester.scrollUntilVisible(target, delta, scrollable: importScrollable);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+    }
+
     final account = find.text('Unassigned');
-    await tester.scrollUntilVisible(account, 150);
-    await tester.pumpAndSettle();
+    await scrollTo(account, 150);
     await tester.tap(account.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sample Bank · bankSavings').last.hitTestable());
     await tester.pumpAndSettle();
     matchingEntryArrived = true;
     final button = find.text('Import 2 transactions');
-    await tester.scrollUntilVisible(button, 150);
-    await tester.tap(button);
+    await scrollTo(button, 150);
+    await tester.tap(button.hitTestable());
     await tester.pumpAndSettle();
     expect(inserts, 0);
     expect(find.textContaining('Review the refreshed preview'), findsOneWidget);
-    await tester.scrollUntilVisible(find.textContaining('possible duplicate'), -150);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('possible duplicate'), findsWidgets);
+    final duplicateSummary = find.descendant(
+      of: screen, matching: find.textContaining('possible duplicate entries require Review.'),
+    );
+    await scrollTo(duplicateSummary, -150);
+    expect(duplicateSummary, findsOneWidget);
   });
 }

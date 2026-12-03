@@ -7,10 +7,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   testWidgets('notification correction counts only in the confirmed month', (
     tester,
   ) async {
+    installLedgerCategoryAsset();
     const channel = MethodChannel('com.tekartik.sqflite');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -44,7 +47,7 @@ void main() {
           }
           return <Map<String, Object?>>[];
         case 'update':
-          final update = RegExp(r'^UPDATE ledger_entries SET (.+) WHERE (.+)$')
+          final update = RegExp(r'^UPDATE ledger_entries SET (.+?) WHERE (.+)$')
               .firstMatch(sql);
           if (update == null) throw StateError('Unexpected database update.');
           final values = args!['arguments'] as List;

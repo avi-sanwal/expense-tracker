@@ -316,6 +316,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (recorded != null) {
         await LedgerRepository(database).resolveDuplicateCandidate(
           candidateEntryId: id,
+          originalEntryId: recorded.originalEntryId,
           decision: decision,
         );
       } else if (decision == DuplicateReviewDecision.keepBoth) {
@@ -339,12 +340,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           );
           await repository.resolveDuplicateCandidate(
             candidateEntryId: id,
+            originalEntryId: originalId,
             decision: decision,
           );
         });
       }
       await _reload();
     } on StateError {
+      await _reload();
       _showDuplicateResolutionError();
     } on DatabaseException {
       _showDuplicateResolutionError();
@@ -354,10 +357,32 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _showDuplicateResolutionError() {
+    AppLogger.error('AppShell', 'Could not update duplicate review');
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Could not update this transaction. Please try again.')),
     );
+  }
+
+  Future<void> _reopenDuplicate(DuplicateReview review) async {
+    final id = review.candidateEntryId;
+    if (_resolvingDuplicates.contains(id)) return;
+    setState(() => _resolvingDuplicates.add(id));
+    try {
+      await LedgerRepository(await _db.database).reopenDuplicateCandidate(
+        candidateEntryId: id,
+        originalEntryId: review.originalEntryId,
+        decision: review.decision!,
+      );
+      await _reload();
+    } on StateError {
+      await _reload();
+      _showDuplicateResolutionError();
+    } on DatabaseException {
+      _showDuplicateResolutionError();
+    } finally {
+      if (mounted) setState(() => _resolvingDuplicates.remove(id));
+    }
   }
 
   List<LedgerEntry> _possibleOriginals(
@@ -610,6 +635,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               onPressed: _resolvingDuplicates.contains(entry.id) ? null :
                   () => _reviewDuplicate(entry, review),
               child: const Text('Review duplicate'),
+            ),
+          ),
+        if (review != null && decision != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _resolvingDuplicates.contains(entry.id) ? null :
+                  () => _reopenDuplicate(review),
+              child: const Text('Reopen duplicate review'),
             ),
           ),
       ]),

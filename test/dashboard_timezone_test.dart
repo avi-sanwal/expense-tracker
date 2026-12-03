@@ -5,10 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('dashboard uses local calendar periods for UTC transaction timestamps', (tester) async {
+    installLedgerCategoryAsset();
     final now = DateTime.now();
     final monthStart = DateTime(now.year, now.month, 1).toUtc();
     final yearStart = DateTime(now.year, 1, 1).toUtc();

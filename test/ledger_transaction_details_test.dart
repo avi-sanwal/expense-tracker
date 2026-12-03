@@ -5,8 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   testWidgets('detail selections update ledger without changing observed evidence', (tester) async {
+    installLedgerCategoryAsset();
     final previousFactory = databaseFactoryOrNull;
     databaseFactory = databaseFactorySqflitePlugin;
     const channel = MethodChannel('com.tekartik.sqflite');

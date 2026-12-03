@@ -217,7 +217,7 @@ void main() {
       monthlyLimit: 25000, yearlyLimit: 300000, onUpdated: () {},
     ))));
     final save = find.widgetWithText(OutlinedButton, 'Save backup file');
-    await tester.scrollUntilVisible(save, 250);
+    await tester.scrollUntilVisible(save, 250, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(tester.widget<OutlinedButton>(save).onPressed, isNull);
     final restore = find.widgetWithText(OutlinedButton, 'Restore from backup');
