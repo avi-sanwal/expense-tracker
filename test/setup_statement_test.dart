@@ -67,11 +67,18 @@ void main() {
       FilePickerPlatform.instance = oldPicker;
     });
     var savedStep = SetupStep.statement;
+    var actionable = false;
+    var finishedWithReview = false;
+    var finishedDirectly = false;
     Widget screen() => MaterialApp(home: SetupScreen(
       monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
       initialStep: savedStep,
       onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async { savedStep = step; },
-      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async { finishedDirectly = true; },
+      hasReviewItems: () async => actionable,
+      onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {
+        finishedWithReview = true;
+      },
     ));
     await tester.pumpWidget(screen());
     await tester.tap(find.text('Choose statement'));
@@ -101,5 +108,72 @@ void main() {
     await tester.tap(find.text('Skip statement'));
     await tester.pumpAndSettle();
     expect(savedStep, SetupStep.targets);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Finish and review'), findsNothing);
+    await tester.tap(find.text('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Back'));
+    await tester.pumpAndSettle();
+    actionable = true;
+    await tester.tap(find.text('Choose statement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose CSV or Excel File'));
+    await tester.pumpAndSettle();
+    final secondImport = find.text('Import 1 transaction');
+    await tester.scrollUntilVisible(secondImport, 150);
+    await tester.tap(secondImport);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Skip statement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Finish setup'));
+    await tester.tap(find.text('Finish setup'));
+    await tester.pumpAndSettle();
+    expect(finishedDirectly, isTrue);
+    expect(finishedWithReview, isFalse);
+    await tester.ensureVisible(find.text('Finish and review'));
+    await tester.tap(find.text('Finish and review'));
+    await tester.pumpAndSettle();
+    expect(finishedWithReview, isTrue);
+  });
+
+  testWidgets('ordinary completion does not request review without an import', (tester) async {
+    var finished = false;
+    var review = false;
+    await tester.pumpWidget(MaterialApp(home: SetupScreen(
+      monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
+      initialStep: SetupStep.options,
+      onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {},
+      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async { finished = true; },
+      onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async { review = true; },
+      hasReviewItems: () async => false,
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Finish and review'), findsNothing);
+    await tester.tap(find.text('Finish setup'));
+    await tester.pumpAndSettle();
+    expect(finished, isTrue);
+    expect(review, isFalse);
+  });
+
+  testWidgets('resumed final setup offers review when actionable items exist', (tester) async {
+    var review = false;
+    await tester.pumpWidget(MaterialApp(home: SetupScreen(
+      monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
+      initialStep: SetupStep.options,
+      onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {},
+      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async { review = true; },
+      hasReviewItems: () async => true,
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Finish setup'), findsOneWidget);
+    await tester.tap(find.text('Finish and review'));
+    await tester.pumpAndSettle();
+    expect(review, isTrue);
   });
 }
