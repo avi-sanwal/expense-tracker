@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:expense_log_app/models/app_preferences.dart';
 import 'package:expense_log_app/ui/screens/setup_screen.dart';
@@ -8,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
-class _SampleFile extends PlatformFile {
+final class _SampleFile extends PlatformFile {
   @override
   String get name => 'sample.csv';
   @override
@@ -38,13 +39,22 @@ void main() {
     databaseFactory = databaseFactorySqflitePlugin;
     const channel = MethodChannel('com.tekartik.sqflite');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final commitGate = Completer<void>();
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map<Object?, Object?>?;
       final sql = args?['sql'] as String? ?? '';
       switch (call.method) {
         case 'getDatabasesPath': return '/sample';
         case 'openDatabase': return {'id': 1};
-        case 'execute': return null;
+        case 'execute':
+          if (sql.startsWith('BEGIN')) return {'transactionId': 1};
+          return null;
+        case 'insert':
+          if (sql.contains('INTO ledger_entries')) {
+            await commitGate.future;
+            return 1;
+          }
+          throw StateError('Unexpected insert');
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           return <Map<String, Object?>>[];
@@ -71,6 +81,20 @@ void main() {
     final preview = find.text('1 entries to review');
     await tester.scrollUntilVisible(preview, 150);
     expect(preview, findsOneWidget);
+    final import = find.text('Import 1 transaction');
+    await tester.scrollUntilVisible(import, 150);
+    await tester.tap(import);
+    await tester.pump();
+    expect(find.text('Importing...'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pump();
+    expect(find.text('Import statement'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Import statement'), findsOneWidget);
+    commitGate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Imported 1 transactions locally.'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(savedStep, SetupStep.statement);

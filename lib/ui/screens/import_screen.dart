@@ -283,7 +283,9 @@ class _ImportScreenState extends State<ImportScreen> {
     final transactionLabel = ready.length == 1 ? 'transaction' : 'transactions';
     final invalidLabel = skippedReasons.length == 1 ? 'row' : 'rows';
     final theme = Theme.of(context);
-    return ListView(
+    return PopScope(
+      canPop: !_importing,
+      child: ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Text('Import bank or card statement', style: theme.textTheme.titleLarge),
@@ -399,6 +401,7 @@ class _ImportScreenState extends State<ImportScreen> {
           ],
         ],
       ],
+      ),
     );
   }
 
