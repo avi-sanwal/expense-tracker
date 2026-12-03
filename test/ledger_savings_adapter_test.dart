@@ -13,7 +13,7 @@ void main() {
   final start = DateTime.utc(2026, 2, 1);
   final end = DateTime.utc(2026, 3, 1);
 
-  test('reports linked deposit and return once and ignores wallet transfers', () {
+  test('reports linked deposit and holds unsplit investment return for review', () {
     final entries = [
       _entry('deposit-out', 'bank', -1000000), _entry('deposit-in', 'investment', 1000000),
       _entry('return-out', 'investment', -300000), _entry('return-in', 'bank', 300000),
@@ -25,9 +25,31 @@ void main() {
       (outgoingEntryId: 'wallet-out', incomingEntryId: 'wallet-in'),
     ]);
     final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
-    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(700000));
-    expect(report.includedMovements.map((movement) => movement.anchor.id), ['deposit-out', 'return-out']);
-    expect(report.reviewMovements, isEmpty);
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(1000000));
+    expect(report.includedMovements.map((movement) => movement.anchor.id), ['deposit-out']);
+    expect(report.reviewMovements.single.reason, LedgerSavingsReviewReason.unresolvedPrincipal);
+    expect(report.reviewMovements.single.movement.anchor.id, 'return-out');
+  });
+
+  test('requires evidenced principal for fixed deposit and investment returns', () {
+    final deposit = Account(id: 'fd', type: AccountType.fixedDeposit, currency: 'INR');
+    final movements = ledgerSavingsMovements([
+      _entry('fd-out', 'fd', -1100), _entry('fd-in', 'bank', 1100),
+      _entry('inv-out', 'investment', -1100), _entry('inv-in', 'bank', 1100),
+      _entry('evidenced-out', 'investment', -1000), _entry('evidenced-in', 'bank', 1000),
+    ], accounts: [...accounts, deposit], transferLinks: const [
+      (outgoingEntryId: 'fd-out', incomingEntryId: 'fd-in'),
+      (outgoingEntryId: 'inv-out', incomingEntryId: 'inv-in'),
+      (outgoingEntryId: 'evidenced-out', incomingEntryId: 'evidenced-in'),
+    ], paymentSplitsByEntryId: {
+      'evidenced-out': _split(-1000, {LedgerPaymentComponentKind.principal: -1000}),
+    });
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(-1000));
+    expect(report.reviewMovements.map((item) => item.reason), [
+      LedgerSavingsReviewReason.unresolvedPrincipal,
+      LedgerSavingsReviewReason.unresolvedPrincipal,
+    ]);
   });
 
   test('keeps wrong signs, currency and incomplete breakdown unresolved', () {

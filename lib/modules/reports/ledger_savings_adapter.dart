@@ -36,19 +36,24 @@ LedgerSavingsMovement _movement(
     peer: incoming,
     fromAccount: accounts[outgoing.userSelectedAccountId],
     toAccount: accounts[incoming.userSelectedAccountId],
-    principal: _principal(outgoing, incoming, splits),
+    principal: _principal(outgoing, incoming, accounts[outgoing.userSelectedAccountId], splits),
   );
 }
 
 MinorUnitMoney? _principal(
   LedgerEntry outgoing,
   LedgerEntry incoming,
+  Account? fromAccount,
   Map<String, LedgerPaymentSplit> splits,
 ) {
   final debit = outgoing.confirmedAmount ?? outgoing.observation.amount;
   final credit = incoming.confirmedAmount ?? incoming.observation.amount;
   if (debit == null || credit == null || debit.minorUnits >= 0 || credit.minorUnits <= 0 ||
       debit.currencyCode != credit.currencyCode || debit.currencyPrecision != credit.currencyPrecision) {
+    return null;
+  }
+  if ((fromAccount?.type == AccountType.fixedDeposit || fromAccount?.type == AccountType.investment) &&
+      !splits.containsKey(outgoing.id) && !splits.containsKey(incoming.id)) {
     return null;
   }
   final outgoingPrincipal = _legPrincipal(debit, splits[outgoing.id]);
