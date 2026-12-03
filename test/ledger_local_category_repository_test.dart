@@ -70,6 +70,17 @@ void main() {
     expect(category.name, 'Piano 2025/2026');
     expect(category.primaryLabel, 'Family 1234');
     expect(category.reportingLabelOverride, 'FY 2025-26');
+
+    final ordinary = await repository.createCustomCategory(
+      name: '  Form 16 2025  ', primaryLabel: '  Class 10 2025  ',
+    );
+    await repository.setCategoryReportingLabelOverride(
+      id: ordinary, label: '  Form 16 2025  ',
+    );
+    final saved = (await repository.categories()).singleWhere((row) => row.id == ordinary);
+    expect(saved.name, 'Form 16 2025');
+    expect(saved.primaryLabel, 'Class 10 2025');
+    expect(saved.reportingLabelOverride, 'Form 16 2025');
   });
 
   test('rejects full numbers in private category text without changing saved data', () async {
