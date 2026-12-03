@@ -34,9 +34,9 @@ void main() {
     final fixture = _RuleDatabase();
     final repository = LedgerRepository(await fixture.open());
     for (final key in ['', '   ', 'Card 123456789', 'x' * 257]) {
-      await expectLater(repository.createCategoryRule(LedgerCategoryRule(
+      expect(() => LedgerCategoryRule(
         key: key, accountId: null, categoryId: 'one', origin: LedgerCategoryRuleOrigin.userWritten,
-      )), throwsArgumentError);
+      ), throwsArgumentError);
     }
     await repository.createCategoryRule(LedgerCategoryRule(
       key: 'merchant', accountId: null, categoryId: 'one', origin: LedgerCategoryRuleOrigin.userWritten,
@@ -95,8 +95,9 @@ class _RuleDatabase {
             final matches = rows.where((r) => r['normalized_key'] == key && r['account_id'] == account &&
                 r['category_id'] == values[offset] && r['origin'] == values[offset + 1]);
             if (matches.isEmpty) return 0;
-            matches.single['category_id'] = category;
-            matches.single['origin'] = origin;
+            final row = matches.single;
+            row['category_id'] = category;
+            row['origin'] = origin;
             return 1;
           }
           if (sql.startsWith('DELETE FROM ledger_categories')) return 0;
