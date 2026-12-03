@@ -39,7 +39,7 @@ The v1 Savings & Investments report shows net contributions separately from spen
 - A salary credit is income. A transfer to savings is a movement, not an expense.
 - A purchase on a credit card is an expense. Paying the card bill is a transfer. A separately evidenced card interest charge is an expense once, not again in the payment.
 - A reliably linked refund offsets the related expense in the refund period. An unlinked credit or cashback remains visible and must not be silently attributed to a purchase.
-- A loan payment moves principal and may include interest or fees. Split it only when reliable evidence supports the components. Otherwise retain the unresolved payment without guessing an expense.
+- A loan payment moves principal and may include interest or fees. Split it only when reliable evidence supports the components. Otherwise retain the unresolved payment without guessing an expense. Use exact integer minor units in the payment's currency and precision, and sum only evidenced components. Leave each unallocated minor unit unresolved without implicit rounding or proration.
 - Record a bank fee as an expense only when the source provides evidence of the fee.
 - A cash withdrawal moves money to cash. A later cash purchase is the expense. A missing withdrawal or purchase remains a gap in the observed history.
 

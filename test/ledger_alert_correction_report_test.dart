@@ -47,8 +47,10 @@ void main() {
           }
           return <Map<String, Object?>>[];
         case 'update':
-          final update = RegExp(r'^UPDATE ledger_entries SET (.+?) WHERE (.+)$')
-              .firstMatch(sql);
+          final update = RegExp(
+            r'^UPDATE ledger_entries SET (.+?) WHERE (.+)$',
+            dotAll: true,
+          ).firstMatch(sql);
           if (update == null) throw StateError('Unexpected database update.');
           final values = args!['arguments'] as List;
           var index = 0;
