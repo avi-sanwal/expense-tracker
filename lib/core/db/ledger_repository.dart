@@ -218,6 +218,46 @@ class LedgerRepository {
         );
       });
 
+  Future<Map<String, LedgerPaymentSplit>> paymentSplitsByEntryId() async {
+    final rows = await _db.rawQuery('''
+      SELECT component.entry_id, component.kind, component.minor_units,
+        COALESCE(entry.confirmed_amount_minor_units, entry.minor_units)
+          AS effective_minor_units,
+        CASE WHEN entry.confirmed_amount_minor_units IS NOT NULL
+          THEN entry.confirmed_currency_code ELSE entry.currency_code
+        END AS effective_currency_code,
+        CASE WHEN entry.confirmed_amount_minor_units IS NOT NULL
+          THEN entry.confirmed_currency_precision ELSE entry.currency_precision
+        END AS effective_currency_precision
+      FROM ledger_payment_components AS component
+      LEFT JOIN ledger_entries AS entry ON entry.id = component.entry_id
+    ''');
+    final rowsByEntry = <String, List<Map<String, Object?>>>{};
+    for (final row in rows) {
+      rowsByEntry.putIfAbsent(row['entry_id'] as String, () => []).add(row);
+    }
+    final splits = <String, LedgerPaymentSplit>{};
+    for (final entry in rowsByEntry.entries) {
+      final first = entry.value.first;
+      final units = first['effective_minor_units'] as int?;
+      final currency = first['effective_currency_code'] as String?;
+      final precision = first['effective_currency_precision'] as int?;
+      if (units == null || currency == null || precision == null) {
+        throw StateError('Ledger entry has no payment amount.');
+      }
+      final amount = MinorUnitMoney(
+        minorUnits: units,
+        currencyCode: currency,
+        currencyPrecision: precision,
+      );
+      splits[entry.key] = LedgerPaymentSplit(
+        observedAmount: amount,
+        components: _paymentComponents(entry.value, amount),
+      );
+    }
+    return Map.unmodifiable(splits);
+  }
+
   Future<void> replacePaymentSplit({
     required String entryId,
     required MinorUnitMoney expectedAmount,
