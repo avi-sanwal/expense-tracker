@@ -1,0 +1,233 @@
+import 'package:expense_log_app/core/db/ledger_repository.dart';
+import 'package:expense_log_app/models/ledger_entry.dart';
+import 'package:expense_log_app/models/ledger_payment_split.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite/sqflite.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('partial refunds survive a new repository and cannot exceed expense', () async {
+    final fixture = _RefundDatabase();
+    final db = await fixture.open();
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('one', 400, 'refund');
+    fixture.add('two', 600, 'refund');
+    fixture.add('extra', 1, 'refund');
+    final repository = LedgerRepository(db);
+    await repository.linkRefund(refundEntryId: 'one', expenseEntryId: 'expense');
+    await repository.linkRefund(refundEntryId: 'two', expenseEntryId: 'expense');
+    expect(await LedgerRepository(db).refundLinks(), unorderedEquals([
+      (refundEntryId: 'one', expenseEntryId: 'expense', componentKind: null),
+      (refundEntryId: 'two', expenseEntryId: 'expense', componentKind: null),
+    ]));
+    await expectLater(
+      repository.linkRefund(refundEntryId: 'extra', expenseEntryId: 'expense'),
+      throwsStateError,
+    );
+    expect(await repository.refundLinks(), hasLength(2));
+  });
+
+  test('rejects reuse of a refund and stale unlink without overwriting links', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('first', -1000, 'expense');
+    fixture.add('second', -1000, 'expense');
+    fixture.add('credit', 300, 'refund');
+    await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'first');
+    await expectLater(
+      repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'second'),
+      throwsStateError,
+    );
+    await expectLater(
+      repository.unlinkRefund(refundEntryId: 'credit', expenseEntryId: 'second'),
+      throwsStateError,
+    );
+    expect(await repository.refundLinks(), [
+      (refundEntryId: 'credit', expenseEntryId: 'first', componentKind: null),
+    ]);
+    await repository.unlinkRefund(refundEntryId: 'credit', expenseEntryId: 'first');
+    expect(await repository.refundLinks(), isEmpty);
+  });
+
+  test('requires a positive reviewed dated refund of the same currency and scale', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('negative', -1, 'refund');
+    fixture.add('unreviewed', 1, 'refund', needsReview: true);
+    fixture.add('undated', 1, 'refund', dated: false);
+    fixture.add('currency', 1, 'refund', currency: 'USD');
+    fixture.add('scale', 1, 'refund', precision: 3);
+    for (final id in ['negative', 'unreviewed', 'undated', 'currency', 'scale']) {
+      await expectLater(
+        repository.linkRefund(refundEntryId: id, expenseEntryId: 'expense'),
+        throwsStateError,
+        reason: id,
+      );
+    }
+    expect(await repository.refundLinks(), isEmpty);
+  });
+
+  test('named fees are bounded by the evidenced component', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('payment', -1000, 'transfer');
+    fixture.add('fee-refund', 75, 'refund');
+    fixture.add('too-much', 26, 'refund');
+    fixture.components.add({'entry_id': 'payment', 'kind': 'fee', 'minor_units': -100});
+    await repository.linkRefund(
+      refundEntryId: 'fee-refund', expenseEntryId: 'payment',
+      componentKind: LedgerPaymentComponentKind.fee,
+    );
+    await expectLater(repository.linkRefund(
+      refundEntryId: 'too-much', expenseEntryId: 'payment',
+      componentKind: LedgerPaymentComponentKind.fee,
+    ), throwsStateError);
+    await expectLater(repository.linkRefund(
+      refundEntryId: 'too-much', expenseEntryId: 'payment',
+      componentKind: LedgerPaymentComponentKind.interest,
+    ), throwsStateError);
+    expect(await repository.refundLinks(), hasLength(1));
+  });
+
+  for (final deletedId in ['expense', 'credit']) {
+    test('deleting $deletedId and undo restores its refund relationship', () async {
+      final fixture = _RefundDatabase();
+      final repository = LedgerRepository(await fixture.open());
+      fixture.add('expense', -1000, 'expense');
+      fixture.add('credit', 300, 'refund');
+      await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+      final snapshot = await repository.deleteEntry(
+        id: deletedId,
+        expected: (
+          accountId: null,
+          treatment: deletedId == 'expense'
+              ? LedgerEntryTreatment.expense : LedgerEntryTreatment.refund,
+          categoryId: null, needsReview: false, possibleDuplicate: false,
+        ),
+      );
+      expect(await repository.refundLinks(), isEmpty);
+      await repository.restoreDeletedEntry(snapshot);
+      expect(await repository.refundLinks(), [
+        (refundEntryId: 'credit', expenseEntryId: 'expense', componentKind: null),
+      ]);
+    });
+  }
+}
+
+class _RefundDatabase {
+  final entries = <String, Map<String, Object?>>{};
+  final links = <Map<String, Object?>>[];
+  final components = <Map<String, Object?>>[];
+  int? transaction;
+  int nextTransaction = 0;
+
+  void add(String id, int amount, String treatment, {
+    bool needsReview = false, bool dated = true,
+    String currency = 'INR', int precision = 2,
+  }) {
+    entries[id] = {
+      'id': id, 'source': 'manual', 'minor_units': amount,
+      'currency_code': currency, 'currency_precision': precision,
+      'source_date': dated ? '2026-01-01' : null,
+      'source_date_precision': dated ? 'calendarDate' : null,
+      'selected_treatment': treatment, 'needs_review': needsReview ? 1 : 0,
+      'possible_duplicate': 0,
+    };
+  }
+
+  Future<Database> open() async {
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final previousFactory = databaseFactoryOrNull;
+    databaseFactory = databaseFactorySqflitePlugin;
+    messenger.setMockMethodCallHandler(channel, handle);
+    final db = await openDatabase('/sample/refund-test.db');
+    addTearDown(() async {
+      await db.close();
+      messenger.setMockMethodCallHandler(channel, null);
+      databaseFactory = previousFactory;
+    });
+    return db;
+  }
+
+  Future<Object?> handle(MethodCall call) async {
+    final args = call.arguments as Map<Object?, Object?>;
+    final sql = args['sql'] as String? ?? '';
+    final values = args['arguments'] as List? ?? const [];
+    switch (call.method) {
+      case 'openDatabase': return {'id': 1};
+      case 'closeDatabase': return null;
+      case 'execute':
+        if (sql.startsWith('BEGIN')) {
+          expect(transaction, isNull);
+          return {'transactionId': transaction = ++nextTransaction};
+        }
+        expect(sql, anyOf('COMMIT', 'ROLLBACK'));
+        transaction = null;
+        return null;
+      case 'query':
+        if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+        if (sql.contains('FROM ledger_entries')) {
+          if (values.isEmpty) return entries.values.toList();
+          return [for (final id in values) if (entries.containsKey(id)) entries[id]!];
+        }
+        if (sql.contains('FROM ledger_duplicate_reviews') || sql.contains('FROM ledger_transfers')) return <Map<String, Object?>>[];
+        if (sql.contains('FROM ledger_payment_components')) {
+          return components.where((row) => row['entry_id'] == values.first).toList();
+        }
+        if (sql.contains('FROM ledger_refund_links')) {
+          return links.where((row) {
+            if (values.isEmpty) return true;
+            if (sql.contains('refund_entry_id = ? OR expense_entry_id = ?')) {
+              return row['refund_entry_id'] == values[0] || row['expense_entry_id'] == values[1];
+            }
+            if (sql.contains('refund_entry_id = ?')) return row['refund_entry_id'] == values[0];
+            if (sql.contains('expense_entry_id = ?')) {
+              return row['expense_entry_id'] == values[0] &&
+                  (sql.contains('component_kind IS NULL') ? row['component_kind'] == null :
+                    values.length < 2 || row['component_kind'] == values[1]);
+            }
+            throw StateError('Unexpected link query: $sql');
+          }).map(Map<String, Object?>.of).toList();
+        }
+      case 'insert':
+        if (sql.contains('INTO ledger_entries')) {
+          final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!.group(1)!
+              .split(',').map((column) => column.trim()).toList();
+          final row = {for (var i = 0; i < columns.length; i++) columns[i]: values[i]};
+          entries[row['id'] as String] = row;
+          return 1;
+        }
+        if (sql.contains('INTO ledger_refund_links')) {
+          expect(transaction, isNotNull);
+          final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!.group(1)!
+              .split(',').map((column) => column.trim()).toList();
+          links.add({for (var i = 0; i < columns.length; i++) columns[i]: values[i]});
+          return 1;
+        }
+      case 'update':
+        if (sql.startsWith('DELETE FROM ledger_duplicate_reviews') ||
+            sql.startsWith('DELETE FROM ledger_transfers')) return 0;
+        if (sql.startsWith('DELETE FROM ledger_entries')) {
+          final removed = entries.remove(values[0]);
+          links.removeWhere((row) => row['refund_entry_id'] == values[0] ||
+              row['expense_entry_id'] == values[0]);
+          return removed == null ? 0 : 1;
+        }
+        if (sql.startsWith('DELETE FROM ledger_refund_links')) {
+          final before = links.length;
+          links.removeWhere((row) => sql.contains(' OR ')
+              ? row['refund_entry_id'] == values[0] || row['expense_entry_id'] == values[1]
+              : row['refund_entry_id'] == values[0] &&
+              row['expense_entry_id'] == values[1] &&
+              (sql.contains('component_kind IS NULL') ? row['component_kind'] == null :
+                values.length > 2 && row['component_kind'] == values[2]));
+          return before - links.length;
+        }
+    }
+    throw StateError('Unexpected database operation: ${call.method} $sql');
+  }
+}
