@@ -85,8 +85,25 @@ void main() {
     expect(inserts.single['selected_category_id'], isNull);
 
     await openAndFill();
-    await tapVisible('Suggest category');
-    await tapVisible('Use suggestion');
+    final semantics = tester.ensureSemantics();
+    try {
+      await tapVisible('Suggest category');
+      expect(find.ancestor(
+        of: find.text('Suggested category: Sample category'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.liveRegion == true,
+        ),
+      ), findsWidgets);
+      await tapVisible('Use suggestion');
+      expect(find.ancestor(
+        of: find.text('Selected category: Sample category'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.liveRegion == true,
+        ),
+      ), findsWidgets);
+    } finally {
+      semantics.dispose();
+    }
     await tapVisible('Save Manual Entry');
     expect(inserts.last['selected_category_id'], categoryId);
     expect(inserts.last['selected_treatment'], 'expense');

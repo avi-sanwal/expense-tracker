@@ -234,7 +234,12 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
             child: Text(_suggesting ? 'Finding suggestion...' : 'Suggest category'),
           ),
           if (_suggestedCategoryName case final name?) ...[
-            Text('Suggested category: $name'),
+            Semantics(
+              liveRegion: true,
+              child: Text(_selectedCategoryId == _suggestedCategoryId
+                  ? 'Selected category: $name'
+                  : 'Suggested category: $name'),
+            ),
             if (_selectedCategoryId != _suggestedCategoryId)
               TextButton(
                 onPressed: _saving || _suggesting ? null : () => setState(() => _selectedCategoryId = _suggestedCategoryId),
