@@ -29,8 +29,17 @@ class AppDatabase {
   Future<Database> get database async {
     if (_db != null) return _db!;
     final dbPath = await getDatabasesPath();
-    final path = join(dbPath, 'expense_log_v1.db');
-    _db = await openDatabase(path, version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade);
+    final path = join(dbPath, 'expense_tracker.db');
+    _db = await openDatabase(
+      path,
+      version: 1,
+      onCreate: _onCreate,
+      onDowngrade: (_, oldVersion, newVersion) async {
+        throw StateError(
+          'Cannot open database schema $oldVersion with schema $newVersion.',
+        );
+      },
+    );
     return _db!;
   }
 
@@ -79,24 +88,9 @@ class AppDatabase {
     ''');
 
     await _createAnalyticsQueue(db);
-    await _createAppPreferences(db, setupCompleted: false);
+    await _createAppPreferences(db);
 
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
-  }
-
-  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
-      await db.execute('ALTER TABLE transactions ADD COLUMN possible_duplicate INTEGER NOT NULL DEFAULT 0');
-    }
-    if (oldVersion < 3) {
-      // Corrections collected before opt-in must not enter the new queue.
-      await db.execute('DROP TABLE analytics_queue');
-      await _createAnalyticsQueue(db);
-      await _createAppPreferences(db, setupCompleted: true);
-    }
-    if (oldVersion < 4) {
-      await db.execute('ALTER TABLE learned_rules ADD COLUMN $_ruleOriginColumn');
-    }
   }
 
   Future<void> _createAnalyticsQueue(Database db) async {
@@ -110,7 +104,7 @@ class AppDatabase {
     ''');
   }
 
-  Future<void> _createAppPreferences(Database db, {required bool setupCompleted}) async {
+  Future<void> _createAppPreferences(Database db) async {
     await db.execute('''
       CREATE TABLE app_preferences (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -118,7 +112,7 @@ class AppDatabase {
         telemetry_endpoint TEXT
       )
     ''');
-    await db.insert('app_preferences', {'id': 1, 'setup_completed': setupCompleted ? 1 : 0});
+    await db.insert('app_preferences', {'id': 1, 'setup_completed': 0});
   }
 
   Future<Map<String, Object?>> _preferencesRow(DatabaseExecutor db) async {

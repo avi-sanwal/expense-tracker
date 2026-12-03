@@ -69,7 +69,7 @@ void main() {
           return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') {
-            return [{'user_version': 4}];
+            return [{'user_version': 1}];
           }
           if (sql.contains('FROM transactions')) {
             final amount = (arguments?['arguments'] as List).first;

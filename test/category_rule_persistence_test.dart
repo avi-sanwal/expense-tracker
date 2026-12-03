@@ -29,7 +29,7 @@ void main() {
           case 'query':
             if (sql == 'PRAGMA user_version')
               return [
-                {'user_version': 4},
+                {'user_version': 1},
               ];
             if (sql.contains('FROM learned_rules')) {
               return [
