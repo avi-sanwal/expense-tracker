@@ -138,6 +138,43 @@ void main() {
       'needs-review': LedgerSavingsReviewReason.unresolvedTreatment,
     });
   });
+
+  test('holds movements sharing a leg instead of counting it twice', () {
+    final outgoing = _entry('shared-out', -100, account: bank.id);
+    final report = LedgerSavingsReport.forPeriod([
+      _movement('first', anchor: outgoing,
+        peer: _entry('first-in', 100, account: investment.id),
+        from: bank, to: investment, principal: _money(100)),
+      _movement('second', anchor: outgoing,
+        peer: _entry('second-in', 100, account: investment.id),
+        from: bank, to: investment, principal: _money(100)),
+    ], startDate: start, endDateExclusive: end);
+
+    expect(report.netMinorUnitsByCurrency, isEmpty);
+    expect(report.includedMovements, isEmpty);
+    expect(report.reviewMovements.map((review) => (
+      review.movement.id, review.reason,
+    )), [
+      ('first', LedgerSavingsReviewReason.conflictingEvidence),
+      ('second', LedgerSavingsReviewReason.conflictingEvidence),
+    ]);
+  });
+
+  test('sums independent movements exactly beyond signed 64-bit range', () {
+    const units = 9223372036854775807;
+    final report = LedgerSavingsReport.forPeriod([
+      _movement('first-large', anchor: _entry('first-large', -units, account: bank.id),
+        from: bank, to: investment, principal: _money(units)),
+      _movement('second-large', anchor: _entry('second-large', -units, account: bank.id),
+        from: bank, to: investment, principal: _money(units)),
+    ], startDate: start, endDateExclusive: end);
+
+    expect(report.netMinorUnitsByCurrency.values.single,
+        BigInt.parse('18446744073709551614'));
+    expect(report.includedMovements.map((movement) => movement.id),
+        ['first-large', 'second-large']);
+    expect(report.reviewMovements, isEmpty);
+  });
 }
 
 Account _account(String id, AccountType type, {String currency = 'INR'}) =>
