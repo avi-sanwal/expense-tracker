@@ -83,7 +83,8 @@ void main() {
     expect(chart.data.sections, hasLength(1));
     expect(chart.data.sections.single.value, greaterThan(0));
     final categoryChip = find.text('${categoryA.primaryName}: -\u20b980');
-    await tester.scrollUntilVisible(categoryChip, 100);
+    await tester.ensureVisible(categoryChip);
+    await tester.pumpAndSettle();
     await tester.tap(categoryChip);
     await tester.pumpAndSettle();
     final refund = find.text('Sample refund');
