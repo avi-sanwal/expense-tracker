@@ -84,8 +84,12 @@ void main() {
 
     await addAccount();
     await chooseType('Bank savings');
-    for (final separator in ['\u2013', '\u2022']) {
-      final number = '1234${separator}5678${separator}9012${separator}3456';
+    for (final number in [
+      '1234\u20135678\u20139012\u20133456',
+      '1234\u20225678\u20229012\u20223456',
+      '1234,5678', '1234:5678', '(1234)5678', '1234a5678',
+      '\u0661\u0662\u0663\u0664,\u0665\u0666\u0667\u0668',
+    ]) {
       await tester.enterText(find.widgetWithText(TextFormField, 'Alias (optional)'), number);
       await save();
       expect(find.text('Do not include account or card numbers or payment addresses.'), findsOneWidget);
