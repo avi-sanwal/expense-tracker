@@ -56,6 +56,7 @@ void main() {
             expect(values, ['entry']);
             return storedComponents;
           }
+          if (sql.contains('FROM ledger_refund_links')) return <Map<String, Object?>>[];
           throw StateError('Unexpected query: $sql');
         case 'insert':
           operations.add(sql);

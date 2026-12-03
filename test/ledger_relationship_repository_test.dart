@@ -17,6 +17,7 @@ void main() {
     final duplicateRows = <Map<String, Object?>>[];
     final transferRows = <Map<String, Object?>>[];
     var changedRows = 1;
+    var nextTransaction = 0;
 
     databaseFactory = databaseFactorySqflitePlugin;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -29,12 +30,14 @@ void main() {
         case 'openDatabase':
           return {'id': 1};
         case 'execute':
-          expect(sql, 'PRAGMA foreign_keys = ON');
+          if (sql.startsWith('BEGIN')) return {'transactionId': ++nextTransaction};
+          expect(sql, anyOf('PRAGMA foreign_keys = ON', 'COMMIT', 'ROLLBACK'));
           return null;
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM ledger_duplicate_reviews')) return duplicateRows;
           if (sql.contains('FROM ledger_transfers')) return transferRows;
+          if (sql.contains('FROM ledger_refund_links')) return <Map<String, Object?>>[];
         case 'insert':
         case 'update':
           writes.add((sql, values));

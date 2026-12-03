@@ -95,6 +95,7 @@ void main() {
       'ledger_instruments',
       'ledger_entries',
       'ledger_payment_components',
+      'ledger_refund_links',
       'ledger_duplicate_reviews',
       'ledger_transfers',
     ]));
