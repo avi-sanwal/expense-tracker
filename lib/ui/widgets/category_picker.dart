@@ -11,12 +11,14 @@ class CategoryPicker extends StatefulWidget {
     required this.categories,
     required this.selectedId,
     required this.onSelected,
+    this.onCreatePrivateCategory,
   });
 
   final BuiltInCategoryCatalog catalog;
   final List<LedgerCategory> categories;
   final String? selectedId;
   final ValueChanged<String?> onSelected;
+  final VoidCallback? onCreatePrivateCategory;
 
   @override
   State<CategoryPicker> createState() => _CategoryPickerState();
@@ -96,12 +98,16 @@ class _CategoryPickerState extends State<CategoryPicker> {
             children: [
               if (privateCategories.isEmpty)
                 const ListTile(title: Text('No private categories')),
+              if (privateCategories.isEmpty && widget.onCreatePrivateCategory != null)
+                TextButton(onPressed: widget.onCreatePrivateCategory, child: const Text('Add private category')),
               for (final category in privateCategories) _categoryRow(category),
             ],
           ),
         ] else ...[
           if (matchingBuiltIns.isEmpty && matchingPrivate.isEmpty) ...[
             Semantics(liveRegion: true, child: const ListTile(title: Text('No categories found.'))),
+            if (widget.onCreatePrivateCategory != null)
+              TextButton(onPressed: widget.onCreatePrivateCategory, child: const Text('Add private category')),
             TextButton(
               onPressed: () => setState(() { _search.clear(); _query = ''; }),
               child: const Text('Clear search'),

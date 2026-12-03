@@ -11,12 +11,14 @@ import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../format_ledger_money.dart';
+import '../screens/categories_screen.dart';
 import 'category_picker.dart';
 import 'payment_breakdown_dialog.dart';
 
 class _CategorySelection {
-  const _CategorySelection(this.id);
+  const _CategorySelection(this.id, {this.created = false});
   final String? id;
+  final bool created;
 }
 class TransactionDetailsResult {
   const TransactionDetailsResult({
@@ -177,6 +179,12 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
             categories: _categories,
             selectedId: _categoryId,
             onSelected: (id) => Navigator.of(dialogContext).pop(_CategorySelection(id)),
+            onCreatePrivateCategory: () async {
+              final id = await showCreatePrivateCategory(dialogContext);
+              if (id != null && dialogContext.mounted) {
+                Navigator.of(dialogContext).pop(_CategorySelection(id, created: true));
+              }
+            },
           ),
         ),
         actions: [
@@ -184,7 +192,16 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         ],
       ),
     );
-    if (mounted && result != null) setState(() => _categoryId = result.id);
+    if (result == null || !mounted) return;
+    if (result.created) {
+      setState(() => _busy = true);
+      try {
+        await _loadChoices();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    if (mounted && !_loadFailed) setState(() => _categoryId = result.id);
   }
 
   LedgerSelections get _expected => (
