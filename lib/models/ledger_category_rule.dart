@@ -1,3 +1,5 @@
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
+
 import '../core/privacy/metadata.dart';
 
 enum LedgerCategoryRuleOrigin { userWritten, userVerified }
@@ -12,8 +14,10 @@ final class LedgerCategoryRule {
   final LedgerCategoryRuleOrigin origin;
 
   static String normalizeKey(String key) {
-    final value = key.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-    if (value.isEmpty || value.length > 256 || containsExternalNumberInCategoryText(value)) {
+    final value = unorm.nfc(key.toLowerCase()).trim().replaceAll(RegExp(r'\s+'), ' ');
+    final validationValue = value.replaceAll(RegExp(r'[,:]'), ' ');
+    if (value.isEmpty || value.length > 256 ||
+        containsExternalNumberInCategoryText(validationValue)) {
       throw ArgumentError('Invalid category rule key.');
     }
     return value;

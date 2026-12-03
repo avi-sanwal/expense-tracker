@@ -33,7 +33,8 @@ void main() {
   test('rejects invalid keys and preserves referenced categories', () async {
     final fixture = _RuleDatabase();
     final repository = LedgerRepository(await fixture.open());
-    for (final key in ['', '   ', 'Card 123456789', 'x' * 257]) {
+    for (final key in ['', '   ', 'Card 123456789', 'Card 1234,5678,9012,3456',
+        'Card 1234:5678:9012:3456', 'Card ending in 1234,5678', 'x' * 257]) {
       expect(() => LedgerCategoryRule(
         key: key, accountId: null, categoryId: 'one', origin: LedgerCategoryRuleOrigin.userWritten,
       ), throwsArgumentError);
@@ -42,6 +43,22 @@ void main() {
       key: 'merchant', accountId: null, categoryId: 'one', origin: LedgerCategoryRuleOrigin.userWritten,
     ));
     await expectLater(repository.deleteCustomCategory('one'), throwsA(isA<CustomCategoryInUse>()));
+  });
+
+  test('normalizes canonical equivalents into the same approved slot', () async {
+    expect(LedgerCategoryRule.normalizeKey('Caf\u00e9'),
+        LedgerCategoryRule.normalizeKey('Cafe\u0301'));
+    expect(LedgerCategoryRule.normalizeKey('Form 16 2025'), 'form 16 2025');
+    expect(LedgerCategoryRule.normalizeKey('Shop 2025-26'), 'shop 2025-26');
+    final repository = LedgerRepository(await _RuleDatabase().open());
+    await repository.createCategoryRule(LedgerCategoryRule(
+      key: 'Caf\u00e9', accountId: null, categoryId: 'one',
+      origin: LedgerCategoryRuleOrigin.userWritten,
+    ));
+    await expectLater(repository.createCategoryRule(LedgerCategoryRule(
+      key: 'Cafe\u0301', accountId: null, categoryId: 'two',
+      origin: LedgerCategoryRuleOrigin.userVerified,
+    )), throwsStateError);
   });
 }
 
