@@ -69,7 +69,10 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         editingReportingLabel: editingReportingLabel,
       ),
     );
-    if (changed == true && mounted) await _load();
+    if (changed == true && mounted) {
+      setState(() => _message = null);
+      await _load();
+    }
   }
 
   Future<void> _delete(LedgerCategory category) async {
@@ -95,12 +98,14 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     if (confirmed != true || !mounted) return;
     setState(() {
       _busy = true;
-      _message = null;
     });
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
       await repository.deleteCustomCategory(category.id);
-      if (mounted) await _load();
+      if (mounted) {
+        setState(() => _message = null);
+        await _load();
+      }
     } on CustomCategoryInUse {
       if (mounted) {
         setState(() => _message = 'This category is used by transactions. '
@@ -165,7 +170,13 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
       body: _loadFailed
         ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Text('Could not load categories.'),
-            TextButton(onPressed: _load, child: const Text('Retry')),
+            TextButton(
+              onPressed: () {
+                setState(() => _message = null);
+                _load();
+              },
+              child: const Text('Retry'),
+            ),
           ]))
         : _categories == null
             ? const Center(child: CircularProgressIndicator(semanticsLabel: 'Loading categories'))
@@ -173,9 +184,9 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                 const Text('Categories stay on this device.'),
                 if (_message != null) Semantics(liveRegion: true, child: Text(_message!)),
                 FilledButton(onPressed: _busy ? null : () => _edit(), child: const Text('Add private category')),
-                const Text('Private categories'),
+                Semantics(header: true, child: const Text('Private categories')),
                 for (final category in _categories!) if (!category.isBuiltIn) _row(category),
-                const Text('Built-in categories'),
+                Semantics(header: true, child: const Text('Built-in categories')),
                 TextField(
                   controller: _search,
                   decoration: const InputDecoration(labelText: 'Search built-in categories'),
@@ -276,7 +287,10 @@ class _CategoryFormState extends State<_CategoryForm> {
       child: Form(
         key: _form,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (widget.editingReportingLabel) const Text('Picker name stays the same'),
+          if (widget.editingReportingLabel) ...[
+            Text('Category: ${widget.category!.name}'),
+            const Text('Picker name stays the same'),
+          ],
           if (!widget.editingReportingLabel)
             TextFormField(
               controller: _name,
