@@ -12,6 +12,13 @@ import '../categorisation/merchant_live_lookup.dart';
 typedef MerchantCategorySuggestion = ({
   String categoryId,
   MerchantMappingStatus status,
+  int revision,
+});
+typedef MerchantTransactionSnapshot = ({
+  LedgerEntry entry,
+  List<LedgerCategoryRule> approvedRules,
+  AppPreferences preferences,
+  TrustedSourceMcc? sourceMcc,
 });
 typedef MerchantShareCandidate = ({
   BundledMerchantMatch merchant,
@@ -62,37 +69,58 @@ final class MerchantDetailsActions {
       _admittedMerchant(entry) != null;
 
   Future<MerchantCategorySuggestion?> lookupSuggestion({
-    required LedgerEntry entry,
-    required MerchantChoice? choice,
-    required Iterable<LedgerCategoryRule> approvedRules,
-    TrustedSourceMcc? sourceMcc,
+    required MerchantTransactionSnapshot saved,
+    required Future<MerchantTransactionSnapshot?> Function() readCurrent,
   }) async {
-    if (choice != MerchantChoice.allow || !canOfferLookup(entry)) return null;
-    final decision = await resolveExpenseCategoryWithMerchant(
+    final entry = saved.entry;
+    final lookup = _lookup;
+    final merchant = _admittedMerchant(entry);
+    if (merchant == null || lookup == null ||
+        saved.preferences.merchantLookupChoice != MerchantChoice.allow ||
+        !canOfferLookup(entry)) return null;
+    final signature = _lookupSignature(saved);
+    final mapping = _mappingSignature(merchant);
+    final rules = _ruleSignatures(saved);
+    bool stillEligible(MerchantTransactionSnapshot? current) {
+      if (current == null ||
+          current.preferences.merchantLookupChoice != MerchantChoice.allow ||
+          !canOfferLookup(current.entry) ||
+          _mappingSignature(_admittedMerchant(current.entry)) != mapping ||
+          _lookupSignature(current) != signature) return false;
+      final currentRules = _ruleSignatures(current);
+      return currentRules.length == rules.length && rules.containsAll(currentRules);
+    }
+
+    final local = await resolveExpenseCategoryWithMerchant(
       treatment: entry.userSelectedTreatment,
       merchantKey: entry.observation.merchantLabel,
       accountId: entry.userSelectedAccountId,
-      approvedRules: approvedRules,
+      approvedRules: saved.approvedRules,
       merchantCatalog: _catalog,
-      sourceMcc: sourceMcc,
+      sourceMcc: saved.sourceMcc,
       mccMap: _mccMap,
-      lookupOptedIn: true,
-      lookupAllowed: true,
-      lookup: _lookup,
     );
-    final category = decision.categoryId;
-    final status = decision.liveStatus;
-    return category == null || status == null
-        ? null
-        : (categoryId: category, status: status);
+    if (local.reviewReason != ExpenseCategoryReviewReason.unresolved ||
+        !stillEligible(await readCurrent())) return null;
+
+    final result = await lookup(merchant, optedIn: true);
+    final category = result.categoryId;
+    final status = result.mappingStatus;
+    final revision = result.revision;
+    if (result.status != MerchantLookupStatus.found || category == null ||
+        status == null || revision == null || !stillEligible(await readCurrent())) {
+      return null;
+    }
+    return (categoryId: category, status: status, revision: revision);
   }
 
   bool canOfferShare(LedgerEntry entry) => _shareCandidate(entry) != null;
 
   MerchantShareCandidate? shareCandidate({
     required LedgerEntry entry,
-    required MerchantChoice? choice,
-  }) => choice == MerchantChoice.allow ? _shareCandidate(entry) : null;
+    required AppPreferences preferences,
+  }) => preferences.merchantShareChoice == MerchantChoice.allow
+      ? _shareCandidate(entry) : null;
 
   MerchantShareCandidate? _shareCandidate(LedgerEntry entry) {
     final category = entry.userSelectedCategoryId?.toLowerCase();
@@ -103,4 +131,55 @@ final class MerchantDetailsActions {
     final merchant = _admittedMerchant(entry);
     return merchant == null ? null : (merchant: merchant, categoryId: category);
   }
+}
+
+Object? _mappingSignature(BundledMerchantMatch? merchant) => merchant == null
+    ? null
+    : (
+        merchant.merchantId,
+        merchant.digest,
+        merchant.mode,
+        merchant.verifiedCategoryId,
+        merchant.verifiedRevision,
+        merchant.needsCategoryReview,
+      );
+
+Object _lookupSignature(MerchantTransactionSnapshot snapshot) {
+  final entry = snapshot.entry;
+  final amount = entry.confirmedAmount ?? entry.observation.amount;
+  return (
+    id: entry.id,
+    treatment: entry.userSelectedTreatment,
+    reviewed: !entry.needsReview,
+    possibleDuplicate: entry.possibleDuplicate,
+    categoryOverride: entry.hasCategoryOverride,
+    category: entry.effectiveCategoryId,
+    label: entry.observation.merchantLabel,
+    account: entry.userSelectedAccountId,
+    minorUnits: amount?.minorUnits,
+    currency: amount?.currencyCode,
+    precision: amount?.currencyPrecision,
+    sourceDate: entry.observation.sourceDate,
+    reportDate: entry.confirmedReportDate,
+    sourceMcc: snapshot.sourceMcc?.value,
+  );
+}
+
+typedef _RuleSignature = (String, String?, String, LedgerCategoryRuleOrigin);
+
+Set<_RuleSignature> _ruleSignatures(MerchantTransactionSnapshot snapshot) {
+  final label = snapshot.entry.observation.merchantLabel;
+  if (label == null || label.length > 256) return const {};
+  final String key;
+  try {
+    key = LedgerCategoryRule.normalizeKey(label);
+  } on ArgumentError {
+    return const {};
+  }
+  return {
+    for (final rule in snapshot.approvedRules)
+      if (rule.key == key &&
+          (rule.accountId == null || rule.accountId == snapshot.entry.userSelectedAccountId))
+        (rule.key, rule.accountId, rule.categoryId, rule.origin),
+  };
 }
