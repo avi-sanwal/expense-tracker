@@ -33,6 +33,27 @@ internal fun discardBackupTemp(directory: File, file: File, delete: (File) -> Bo
     false
 }
 
+internal fun releaseOwnedBackupTemp(
+    directory: File, file: File, active: MutableSet<String>, owned: MutableSet<String>,
+    abandonOnFailure: Boolean, authorizedAtEnqueue: Boolean = false,
+    delete: (File) -> Boolean = { it.delete() },
+): Boolean {
+    val path = file.absolutePath
+    if (path !in active || path !in owned) {
+        return try {
+            authorizedAtEnqueue && isOwnedBackupTemp(directory, file) && !file.exists()
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+    val removed = discardBackupTemp(directory, file, delete)
+    if (removed || abandonOnFailure) {
+        active.remove(path)
+        owned.remove(path)
+    }
+    return removed
+}
+
 internal fun copyBackupBounded(input: InputStream, output: OutputStream, maximum: Long) {
     require(maximum >= 0)
     val buffer = ByteArray(8192)

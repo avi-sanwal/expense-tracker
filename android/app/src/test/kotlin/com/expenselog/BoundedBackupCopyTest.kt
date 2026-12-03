@@ -68,6 +68,27 @@ class BoundedBackupCopyTest {
         }
     }
 
+    @Test fun failedLiveReleaseRetainsOwnershipAndFailedDisposeAbandonsIt() {
+        val root = Files.createTempDirectory("backup-owned-test").toFile()
+        try {
+            val file = root.resolve("restore-sample.tmp").apply { writeText("sample") }
+            val active = mutableSetOf(file.absolutePath)
+            val owned = mutableSetOf(file.absolutePath)
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, false) { false })
+            assertTrue(file.absolutePath in active && file.absolutePath in owned)
+            assertTrue(releaseOwnedBackupTemp(root, file, active, owned, false))
+            assertTrue(active.isEmpty() && owned.isEmpty())
+            file.writeText("sample")
+            active.add(file.absolutePath)
+            owned.add(file.absolutePath)
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, true) { false })
+            assertTrue(file.exists())
+            assertTrue(active.isEmpty() && owned.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun closingAControllableBlockedInputLetsCopySettle() {
         val entered = CountDownLatch(1)
         val released = CountDownLatch(1)
@@ -105,5 +126,25 @@ class BoundedBackupCopyTest {
         cancellation.dispatch { calls.incrementAndGet() }
         cancellation.dispatch { calls.incrementAndGet() }
         org.junit.Assert.assertEquals(1, calls.get())
+    }
+
+    @Test fun authorizedQueuedReleasesAreIdempotentButAbandonedFilesAreNot() {
+        val root = Files.createTempDirectory("backup-release-race").toFile()
+        try {
+            val file = root.resolve("restore-sample.tmp").apply { writeText("sample") }
+            val active = mutableSetOf(file.absolutePath)
+            val owned = mutableSetOf(file.absolutePath)
+            assertTrue(releaseOwnedBackupTemp(root, file, active, owned, false, true))
+            assertTrue(releaseOwnedBackupTemp(root, file, active, owned, true, true))
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, false))
+            file.writeText("sample")
+            active.add(file.absolutePath)
+            owned.add(file.absolutePath)
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, true, true) { false })
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, false, true))
+            assertTrue(file.exists())
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }
