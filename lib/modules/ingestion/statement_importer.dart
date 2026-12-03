@@ -6,12 +6,114 @@ import '../../core/calendar_date.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/transaction_item.dart';
+import '../../models/inr_paise_parser.dart';
+import '../../models/ledger_entry.dart';
 import '../categorisation/heuristic_categoriser.dart';
+
+enum StatementDirection { debit, credit }
+
+class StatementEvidence {
+  const StatementEvidence._({
+    this.amountMinorUnits,
+    this.direction,
+    this.currency,
+    this.sourceDate,
+    this.eventInstant,
+    this.sourceDatePrecision,
+  });
+
+  final int? amountMinorUnits;
+  final StatementDirection? direction;
+  final String? currency;
+  /// A UTC date value representing the calendar day in the source, not an instant.
+  final DateTime? sourceDate;
+  final DateTime? eventInstant;
+  final LedgerEntryDatePrecision? sourceDatePrecision;
+
+  factory StatementEvidence.fromMappedFields({
+    required String date,
+    required String debit,
+    required String? credit,
+    required bool hasDistinctCreditColumn,
+    required bool debitColumnIsExplicit,
+    String? currency,
+  }) {
+    int? amount;
+    StatementDirection? direction;
+    if (currency == 'INR' && (!hasDistinctCreditColumn || credit != null)) {
+      final debitText = debit.trim();
+      final creditText = credit?.trim() ?? '';
+      final debitValue = debitText.isEmpty ? 0 : _parseStatementRupees(debitText);
+      final creditValue = creditText.isEmpty ? 0 : _parseStatementRupees(creditText);
+      if (debitValue != null && creditValue != null &&
+          debitValue >= 0 && creditValue >= 0 &&
+          !debitText.startsWith('-') && !creditText.startsWith('-')) {
+        if (debitValue > 0 && creditValue == 0 &&
+            (hasDistinctCreditColumn || debitColumnIsExplicit)) {
+          amount = -debitValue;
+          direction = StatementDirection.debit;
+        } else if (creditValue > 0 && debitValue == 0 && hasDistinctCreditColumn) {
+          amount = creditValue;
+          direction = StatementDirection.credit;
+        }
+      }
+    }
+
+    DateTime? sourceDate;
+    DateTime? instant;
+    LedgerEntryDatePrecision? precision;
+    final cleaned = date.trim();
+    final dateOnly = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(cleaned) ||
+        RegExp(r'^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$').hasMatch(cleaned);
+    final timestamp = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?([Zz]|[+-]\d{2}:\d{2})$',
+    ).firstMatch(cleaned);
+    if (dateOnly) {
+      try {
+        final parsed = StatementImporter.parseStrictDate(cleaned);
+        sourceDate = DateTime.utc(parsed.year, parsed.month, parsed.day);
+        precision = LedgerEntryDatePrecision.calendarDate;
+      } on FormatException {
+        // Invalid source dates do not become evidence.
+      }
+    } else if (timestamp != null && hasValidIsoCalendarDate(cleaned)) {
+      final parsed = DateTime.tryParse(cleaned);
+      final zone = timestamp.group(8)!;
+      final hours = zone.toLowerCase() == 'z' ? 0 : int.parse(zone.substring(1, 3));
+      final minutes = zone.toLowerCase() == 'z' ? 0 : int.parse(zone.substring(4, 6));
+      final hourOfDay = int.parse(timestamp.group(4)!);
+      final minuteOfHour = int.parse(timestamp.group(5)!);
+      final secondOfMinute = int.tryParse(timestamp.group(6) ?? '0')!;
+      if (parsed != null && hours <= 23 && minutes <= 59 &&
+          hourOfDay <= 23 && minuteOfHour <= 59 && secondOfMinute <= 59) {
+        sourceDate = DateTime.utc(int.parse(timestamp.group(1)!),
+            int.parse(timestamp.group(2)!), int.parse(timestamp.group(3)!));
+        instant = parsed.toUtc();
+        precision = LedgerEntryDatePrecision.instant;
+      }
+    }
+    return StatementEvidence._(
+      amountMinorUnits: amount, direction: direction,
+      currency: amount == null ? null : 'INR', sourceDate: sourceDate,
+      eventInstant: instant, sourceDatePrecision: precision,
+    );
+  }
+}
+
+int? _parseStatementRupees(String value) {
+  if (!value.contains(',')) return parseRupeesToPaise(value);
+  final grouped = RegExp(
+    r'^[+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]*)?$',
+  );
+  if (!grouped.hasMatch(value)) return null;
+  return parseRupeesToPaise(value.replaceAll(',', ''));
+}
 
 class ImportPreviewRow {
   final TransactionItem item;
+  final StatementEvidence? evidence;
 
-  const ImportPreviewRow({required this.item});
+  const ImportPreviewRow({required this.item, this.evidence});
 
   bool get isLikelyDuplicate => item.possibleDuplicate;
 }
@@ -95,7 +197,7 @@ class StatementImporter {
     final iso = DateTime.tryParse(cleaned);
     if (iso != null) {
       if (hasValidIsoCalendarDate(cleaned)) return iso;
-      throw FormatException('Invalid calendar date: "$raw"');
+      throw const FormatException('Invalid calendar date');
     }
 
     final dmy = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$').firstMatch(cleaned);
@@ -108,13 +210,14 @@ class StatementImporter {
         return DateTime(y, m, d);
       }
     }
-    throw FormatException('Unrecognized date format: "$raw"');
+    throw const FormatException('Unrecognized date format');
   }
 
   static Future<ImportPreviewResult> buildPreview({
     required ParsedTable table,
     required BankTemplate template,
     required String sourceType,
+    String? evidenceCurrency,
   }) async {
     final dateIdx = table.headers.indexOf(template.dateCol);
     final descIdx = table.headers.indexOf(template.descCol);
@@ -181,6 +284,15 @@ class StatementImporter {
       final isDup = await db.isDuplicateWithinDays(amount, date, days: 2);
       preview.add(
         ImportPreviewRow(
+          evidence: StatementEvidence.fromMappedFields(
+            date: row[dateIdx],
+            debit: row[debitIdx],
+            credit: creditIdx >= 0 && row.length > creditIdx ? row[creditIdx] : null,
+            hasDistinctCreditColumn: creditIdx >= 0,
+            debitColumnIsExplicit: RegExp(r'\b(debit|withdrawal)\b', caseSensitive: false)
+                .hasMatch(template.debitCol),
+            currency: evidenceCurrency,
+          ),
           item: TransactionItem(
             amount: amount,
             type: finalType,
