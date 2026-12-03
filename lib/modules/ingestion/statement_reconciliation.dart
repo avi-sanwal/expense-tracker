@@ -115,6 +115,7 @@ Future<void> reconcileStatementTransfers(
       held.add(review.candidateEntryId);
     }
   }
+  held.addAll((await repository.savingsCounterparties()).keys);
   if (!imported.any((entry) => !linked.contains(entry.id) &&
       !held.contains(entry.id) && _evidence(entry) != null)) return;
   final evidence = <ReconciliationEvidence>[];
