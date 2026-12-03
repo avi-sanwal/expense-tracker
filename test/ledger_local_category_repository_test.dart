@@ -63,13 +63,37 @@ void main() {
     expect(category.primaryLabel, 'Budget 2026');
 
     await repository.updateCustomCategory(
-      id: id, name: '  Piano 2025  ', primaryLabel: '  Family 12345  ',
+      id: id, name: '  Piano 2025/2026  ', primaryLabel: '  Family 1234  ',
     );
     await repository.setCategoryReportingLabelOverride(id: id, label: '  FY 2025-26  ');
     category = (await repository.categories()).singleWhere((row) => row.id == id);
-    expect(category.name, 'Piano 2025');
-    expect(category.primaryLabel, 'Family 12345');
+    expect(category.name, 'Piano 2025/2026');
+    expect(category.primaryLabel, 'Family 1234');
     expect(category.reportingLabelOverride, 'FY 2025-26');
+  });
+
+  test('rejects full numbers in private category text without changing saved data', () async {
+    final repository = LedgerRepository(await _CategoryDatabase().open());
+    final id = await repository.createCustomCategory(name: 'Sample', primaryLabel: 'Personal');
+    await repository.setCategoryReportingLabelOverride(id: id, label: 'Family');
+    for (final invalid in [
+      'Card 1234567890123456',
+      'Card 1234 5678 9012 3456',
+      'Card 1234-5678-9012-3456',
+      'Card \u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660\u0661\u0662\u0663\u0664\u0665\u0666',
+      'Account 123202526987654',
+    ]) {
+      await expectLater(repository.createCustomCategory(name: invalid, primaryLabel: 'Personal'), throwsArgumentError);
+      await expectLater(repository.createCustomCategory(name: 'Sample', primaryLabel: invalid), throwsArgumentError);
+      await expectLater(repository.updateCustomCategory(id: id, name: invalid, primaryLabel: 'Changed'), throwsArgumentError);
+      await expectLater(repository.updateCustomCategory(id: id, name: 'Changed', primaryLabel: invalid), throwsArgumentError);
+      await expectLater(repository.setCategoryReportingLabelOverride(id: id, label: invalid), throwsArgumentError);
+    }
+    final categories = await repository.categories();
+    expect(categories, hasLength(1));
+    expect(categories.single.name, 'Sample');
+    expect(categories.single.primaryLabel, 'Personal');
+    expect(categories.single.reportingLabelOverride, 'Family');
   });
 
   test('rejects invalid edits and protects built-in and referenced categories', () async {
