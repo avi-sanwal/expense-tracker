@@ -2,6 +2,10 @@ const endpoint = 'https://oauth2.googleapis.com/token';
 const scope = 'https://www.googleapis.com/auth/playintegrity';
 const encoder = new TextEncoder();
 
+export class GoogleOAuthUnavailable extends Error {
+  constructor() { super('OAuth unavailable'); this.name = 'GoogleOAuthUnavailable'; }
+}
+
 function base64url(bytes: Uint8Array): string {
   return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -9,19 +13,25 @@ function base64url(bytes: Uint8Array): string {
 
 export function createGoogleOAuthTokenSource(options: {
   issuer: string;
-  sign: (input: Uint8Array) => Promise<Uint8Array>;
+  sign: (input: Uint8Array, signal: AbortSignal) => Promise<Uint8Array>;
   fetcher?: typeof fetch;
   now?: () => number;
   timeoutMillis?: number;
-}): () => Promise<string> {
+}): (signal?: AbortSignal) => Promise<string> {
   let cached: { token: string; refreshAt: number } | undefined;
+  let refreshing = false;
   const now = options.now ?? Date.now;
   const timeout = options.timeoutMillis ?? 5000;
-  return async () => {
+  return async (signal) => {
+    if (signal?.aborted) throw new GoogleOAuthUnavailable();
     const started = now();
     if (cached && started < cached.refreshAt) return cached.token;
+    if (refreshing) throw new GoogleOAuthUnavailable();
+    refreshing = true;
     cached = undefined;
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener('abort', abort, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!Number.isSafeInteger(started) || started < 0 || !Number.isInteger(timeout) || timeout < 1 || timeout > 30000 ||
@@ -29,7 +39,7 @@ export function createGoogleOAuthTokenSource(options: {
       const expires = Math.floor(started / 1000);
       const input = `${base64url(encoder.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })))}.${base64url(encoder.encode(JSON.stringify({ iss: options.issuer, scope, aud: endpoint, iat: expires, exp: expires + 3600 })))}`;
       const work = async () => {
-        const signature = await options.sign(encoder.encode(input));
+        const signature = await options.sign(encoder.encode(input), controller.signal);
         if (controller.signal.aborted || !(signature instanceof Uint8Array) || signature.length < 1 || signature.length > 1024) throw new Error();
         const body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${input}.${base64url(signature)}` });
         const response = await (options.fetcher ?? fetch)(endpoint, { method: 'POST', redirect: 'manual', signal: controller.signal, headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString() });
@@ -57,13 +67,19 @@ export function createGoogleOAuthTokenSource(options: {
         if (now() < refreshAt) cached = { token: record.access_token, refreshAt };
         return record.access_token;
       };
-      const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error()); }, timeout); });
-      return await Promise.race([work(), deadline]);
+      const cancelled = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => reject(new Error()), { once: true });
+        timer = setTimeout(abort, timeout);
+      });
+      if (signal?.aborted) abort();
+      return await Promise.race([work(), cancelled]);
     } catch {
-      throw new Error('OAuth unavailable');
+      throw new GoogleOAuthUnavailable();
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       controller.abort();
+      refreshing = false;
     }
   };
 }

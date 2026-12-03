@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGoogleOAuthTokenSource } from '../src/google_oauth_token';
+import { createGoogleOAuthTokenSource, GoogleOAuthUnavailable } from '../src/google_oauth_token';
 
 const decode = (part: string) => JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
 
@@ -61,5 +61,67 @@ describe('Google OAuth token source', () => {
       fetcher: async () => { now += 2000; return Response.json({ access_token: 'sample', token_type: 'Bearer', expires_in: 1 }); },
     });
     await expect(source()).rejects.toThrow('OAuth unavailable');
+  });
+
+  it('propagates caller cancellation to the signer and never fetches after abort', async () => {
+    const caller = new AbortController();
+    let signerSignal: AbortSignal | undefined;
+    let resolveSign!: (signature: Uint8Array) => void;
+    let fetches = 0;
+    const source = createGoogleOAuthTokenSource({
+      issuer: 'test@example.iam.gserviceaccount.com',
+      sign: async (_input, signal) => { signerSignal = signal; return new Promise(resolve => { resolveSign = resolve; }); },
+      fetcher: async () => { fetches++; return Response.json({}); },
+    });
+    const result = source(caller.signal);
+    caller.abort();
+    await expect(result).rejects.toThrow('OAuth unavailable');
+    expect(signerSignal?.aborted).toBe(true);
+    resolveSign(new Uint8Array([1]));
+    await Promise.resolve();
+    expect(fetches).toBe(0);
+    await expect(source(caller.signal)).rejects.toThrow('OAuth unavailable');
+  });
+
+  it('rejects a concurrent refresh and permits a later retry after cancellation', async () => {
+    const caller = new AbortController();
+    let calls = 0;
+    const source = createGoogleOAuthTokenSource({
+      issuer: 'test@example.iam.gserviceaccount.com',
+      sign: async (_input, signal) => {
+        calls++;
+        if (calls > 1) return new Uint8Array([1]);
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('private')), { once: true }));
+      },
+      fetcher: async () => Response.json({ access_token: 'sample', token_type: 'Bearer', expires_in: 120 }),
+    });
+    const first = source(caller.signal);
+    await expect(source(new AbortController().signal)).rejects.toBeInstanceOf(GoogleOAuthUnavailable);
+    expect(calls).toBe(1);
+    caller.abort();
+    await expect(first).rejects.toThrow('OAuth unavailable');
+    expect(await source(new AbortController().signal)).toBe('sample');
+    expect(calls).toBe(2);
+  });
+
+  it('aborts an in-flight exchange when the caller cancels', async () => {
+    const caller = new AbortController();
+    let exchangeSignal: AbortSignal | undefined;
+    let started!: () => void;
+    const exchangeStarted = new Promise<void>(resolve => { started = resolve; });
+    const source = createGoogleOAuthTokenSource({
+      issuer: 'test@example.iam.gserviceaccount.com',
+      sign: async () => new Uint8Array([1]),
+      fetcher: async (_url, init) => {
+        exchangeSignal = init?.signal as AbortSignal;
+        started();
+        return new Promise(() => {});
+      },
+    });
+    const result = source(caller.signal);
+    await exchangeStarted;
+    caller.abort();
+    await expect(result).rejects.toBeInstanceOf(GoogleOAuthUnavailable);
+    expect(exchangeSignal?.aborted).toBe(true);
   });
 });
