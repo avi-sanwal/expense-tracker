@@ -116,6 +116,8 @@ class AppDatabase {
         setup_completed INTEGER NOT NULL CHECK (setup_completed IN (0, 1)),
         setup_step TEXT NOT NULL DEFAULT 'welcome' CHECK (setup_step IN ('welcome', 'notifications', 'assistance', 'accounts', 'statement', 'targets', 'options')),
         assistance_choice TEXT CHECK (assistance_choice IS NULL OR assistance_choice IN ('onDevice', 'cloud', 'none')),
+        merchant_lookup_choice TEXT CHECK (merchant_lookup_choice IS NULL OR merchant_lookup_choice IN ('allow', 'skip')),
+        merchant_share_choice TEXT CHECK (merchant_share_choice IS NULL OR merchant_share_choice IN ('allow', 'skip')),
         telemetry_endpoint TEXT
       )
     ''');
@@ -135,7 +137,21 @@ class AppDatabase {
       telemetryEnabled: endpoint != null && row['telemetry_endpoint'] == endpoint.toString(),
       setupStep: SetupStep.values.byName(row['setup_step'] as String),
       assistanceChoice: row['assistance_choice'] == null ? null : AssistanceChoice.values.byName(row['assistance_choice'] as String),
+      merchantLookupChoice: row['merchant_lookup_choice'] == null ? null : MerchantChoice.values.byName(row['merchant_lookup_choice'] as String),
+      merchantShareChoice: row['merchant_share_choice'] == null ? null : MerchantChoice.values.byName(row['merchant_share_choice'] as String),
     );
+  }
+
+  Future<void> setMerchantLookupChoice(MerchantChoice? choice) =>
+      _setMerchantChoice('merchant_lookup_choice', choice);
+
+  Future<void> setMerchantShareChoice(MerchantChoice? choice) =>
+      _setMerchantChoice('merchant_share_choice', choice);
+
+  Future<void> _setMerchantChoice(String column, MerchantChoice? choice) async {
+    final changed = await (await database).update('app_preferences', {column: choice?.name},
+        where: 'id = ?', whereArgs: [1]);
+    if (changed != 1) throw StateError('App preferences unavailable.');
   }
 
   Future<void> saveSetupProgress({

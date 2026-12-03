@@ -103,6 +103,10 @@ void main() {
     ]));
     expect(preferences.setupCompleted, isFalse);
     expect(preferences.telemetryEnabled, isFalse);
+    expect(preferences.merchantLookupChoice, isNull);
+    expect(preferences.merchantShareChoice, isNull);
+    expect(statements, contains(contains('merchant_lookup_choice TEXT CHECK')));
+    expect(statements, contains(contains('merchant_share_choice TEXT CHECK')));
     expect(await db.getAllTransactions(), isEmpty);
     expect(await db.getQueuedAnalytics(), isEmpty);
     expect(await db.getTargets(), {'monthly': 25000.0, 'yearly': 300000.0});
