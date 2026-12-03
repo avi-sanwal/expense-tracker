@@ -16,6 +16,8 @@ void main() {
     var updateSql = '';
     List<Object?> arguments = [];
     final operations = <String>[];
+    final restoredComponents = <List<Object?>>[];
+    var storedComponents = <Map<String, Object?>>[];
     var failRestore = false;
     var peerChanged = false;
     var peerCategoryChanged = false;
@@ -39,6 +41,7 @@ void main() {
               'selected_category_id': peerCategoryChanged ? 'new-category' : null}];
             return [{'id': 'entry', 'source': 'manual', 'selected_account_id': null,
               'selected_treatment': null, 'selected_category_id': null,
+              'minor_units': -2451, 'currency_code': 'INR', 'currency_precision': 2,
               'needs_review': 1, 'possible_duplicate': 0}];
           }
           if (sql.contains('FROM ledger_duplicate_reviews')) {
@@ -49,9 +52,18 @@ void main() {
             if (values.first == 'other') return <Map<String, Object?>>[];
             return [{'outgoing_entry_id': 'entry', 'incoming_entry_id': 'other'}];
           }
+          if (sql.contains('FROM ledger_payment_components')) {
+            expect(values, ['entry']);
+            return storedComponents;
+          }
           throw StateError('Unexpected query: $sql');
         case 'insert':
           operations.add(sql);
+          if (sql.contains('INTO ledger_payment_components')) {
+            restoredComponents.add(
+              List<Object?>.from(args?['arguments'] as List),
+            );
+          }
           if (failRestore && sql.contains('ledger_transfers')) {
             throw PlatformException(code: 'conflict');
           }
@@ -59,6 +71,9 @@ void main() {
         case 'update':
           if (sql.startsWith('DELETE')) {
             operations.add(sql);
+            if (sql.startsWith('DELETE FROM ledger_entries')) {
+              storedComponents = [];
+            }
             return 1;
           }
           updateSql = sql;
@@ -138,6 +153,10 @@ void main() {
 
     await expectLater(repository.deleteEntry(id: 'entry', expected: after), throwsStateError);
     expect(operations.where((sql) => sql.startsWith('DELETE')), isEmpty);
+    storedComponents = [
+      {'entry_id': 'entry', 'kind': 'principal', 'minor_units': -2400},
+      {'entry_id': 'entry', 'kind': 'fee', 'minor_units': -51},
+    ];
     final snapshot = await repository.deleteEntry(id: 'entry', expected: before);
     expect(operations.where((sql) => sql.startsWith('DELETE')).toList(), [
       contains('ledger_duplicate_reviews'),
@@ -145,11 +164,18 @@ void main() {
       contains('ledger_entries'),
     ]);
     await repository.restoreDeletedEntry(snapshot);
-    expect(operations.where((sql) => sql.startsWith('INSERT')).toList(), [
-      contains('ledger_entries'),
+    final inserts = operations.where((sql) => sql.startsWith('INSERT')).toList();
+    expect(inserts.first, contains('ledger_entries'));
+    expect(inserts.skip(1), unorderedEquals([
+      contains('ledger_payment_components'),
+      contains('ledger_payment_components'),
       contains('ledger_duplicate_reviews'),
       contains('ledger_transfers'),
-    ]);
+    ]));
+    expect(restoredComponents, unorderedEquals([
+      ['entry', 'principal', -2400],
+      ['entry', 'fee', -51],
+    ]));
     peerCategoryChanged = true;
     await repository.restoreDeletedEntry(snapshot);
     peerChanged = true;
