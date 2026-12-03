@@ -13,9 +13,10 @@ import '../../ui/format_ledger_money.dart';
 
 enum AiProvider { gemini, openai }
 
-class PreparedSpendingAdvice {
-  const PreparedSpendingAdvice._(this.prompt);
+final class PreparedSpendingAdvice {
+  const PreparedSpendingAdvice._(this.provider, this.prompt);
 
+  final AiProvider provider;
   final String prompt;
 }
 
@@ -92,6 +93,7 @@ class AiAdvisorService {
 
   /// Prepares the exact prompt without reading a provider key or sending data.
   static Future<PreparedSpendingAdvice> prepareSpendingSuggestions({
+    required AiProvider provider,
     required Map<LedgerReportCurrency, BigInt> monthlyExpensesByCurrency,
     required Map<LedgerReportCurrency, Map<String, BigInt>>
         categoryTotalsByCurrency,
@@ -167,7 +169,7 @@ ${categoryLines.isEmpty ? '- No confirmed expense categories recorded' : categor
 Give 3 short, actionable expense tips based on these numbers.
 ''';
 
-    return PreparedSpendingAdvice._(prompt);
+    return PreparedSpendingAdvice._(provider, prompt);
   }
 
   /// Sends exact aggregate totals and public built-in category labels only.
@@ -182,6 +184,7 @@ Give 3 short, actionable expense tips based on these numbers.
     late final PreparedSpendingAdvice prepared;
     try {
       prepared = await prepareSpendingSuggestions(
+        provider: provider,
         monthlyExpensesByCurrency: monthlyExpensesByCurrency,
         categoryTotalsByCurrency: categoryTotalsByCurrency,
         monthlyTargetPaise: monthlyTargetPaise,
@@ -190,17 +193,17 @@ Give 3 short, actionable expense tips based on these numbers.
       AppLogger.error('AiAdvisorService', 'Could not prepare spending advice');
       return 'Could not prepare spending advice. Try again.';
     }
-    return _sendPrepared(provider, prepared, apiKey);
+    return _sendPrepared(prepared, apiKey);
   }
 
   /// Sends the previously prepared prompt after the caller obtains consent.
   static Future<String> sendPreparedSpendingSuggestions({
-    required AiProvider provider,
     required PreparedSpendingAdvice prepared,
   }) async {
+    final provider = prepared.provider;
     final apiKey = await getApiKey(provider);
     if (apiKey == null || apiKey.isEmpty) return _missingKey(provider);
-    return _sendPrepared(provider, prepared, apiKey);
+    return _sendPrepared(prepared, apiKey);
   }
 
   static String _missingKey(AiProvider provider) {
@@ -209,8 +212,9 @@ Give 3 short, actionable expense tips based on these numbers.
   }
 
   static Future<String> _sendPrepared(
-    AiProvider provider, PreparedSpendingAdvice prepared, String apiKey,
+    PreparedSpendingAdvice prepared, String apiKey,
   ) async {
+    final provider = prepared.provider;
     final prompt = prepared.prompt;
 
     try {
