@@ -69,6 +69,8 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   bool _saving = false;
   bool _saveFailed = false;
   bool _reviewAvailable = false;
+  bool _checkingReview = false;
+  bool _reviewCheckFailed = false;
   int _reviewGeneration = 0;
   bool _disablePending = false;
   bool? _notificationAccess;
@@ -226,19 +228,33 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     final check = widget.hasReviewItems;
     final generation = ++_reviewGeneration;
     if (check == null) return;
+    setState(() {
+      _checkingReview = true;
+      _reviewCheckFailed = false;
+      _reviewAvailable = false;
+    });
     try {
       final available = await check();
-      if (mounted && generation == _reviewGeneration) setState(() => _reviewAvailable = available);
+      if (mounted && generation == _reviewGeneration) setState(() {
+        _checkingReview = false;
+        _reviewAvailable = available;
+      });
     } on DatabaseException {
-      if (mounted && generation == _reviewGeneration) setState(() => _reviewAvailable = false);
-      AppLogger.error('SetupScreen', 'Could not check review availability');
+      _reviewCheckError(generation);
     } on StateError {
-      if (mounted && generation == _reviewGeneration) setState(() => _reviewAvailable = false);
-      AppLogger.error('SetupScreen', 'Could not check review availability');
+      _reviewCheckError(generation);
     } on ArgumentError {
-      if (mounted && generation == _reviewGeneration) setState(() => _reviewAvailable = false);
-      AppLogger.error('SetupScreen', 'Could not check review availability');
+      _reviewCheckError(generation);
     }
+  }
+
+  void _reviewCheckError(int generation) {
+    AppLogger.error('SetupScreen', 'Could not check review availability');
+    if (mounted && generation == _reviewGeneration) setState(() {
+      _checkingReview = false;
+      _reviewAvailable = false;
+      _reviewCheckFailed = true;
+    });
   }
 
   Future<void> _reconcileOptOut() async {
@@ -474,6 +490,10 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       onPressed: _saving ? null : () => _finish(useExistingLimits: true),
                       child: const Text('Skip setup'),
                     ),
+                    if (_step == SetupStep.options && (_checkingReview || _reviewCheckFailed))
+                      Semantics(liveRegion: true, child: Text(_checkingReview
+                          ? 'Checking for entries to review...'
+                          : 'Could not check Review. You can review entries later.')),
                     if (_step == SetupStep.options && _reviewAvailable && widget.onFinishAndReview != null)
                       OutlinedButton(
                         onPressed: _saving ? null : () => _finish(useExistingLimits: false, review: true),

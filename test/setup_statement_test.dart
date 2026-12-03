@@ -176,4 +176,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(review, isTrue);
   });
+
+  testWidgets('review check announces progress without blocking Finish', (tester) async {
+    final check = Completer<bool>();
+    await tester.pumpWidget(MaterialApp(home: SetupScreen(
+      monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
+      initialStep: SetupStep.options,
+      onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {},
+      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      hasReviewItems: () => check.future,
+    )));
+    expect(find.text('Checking for entries to review...'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Finish setup')).onPressed, isNotNull);
+    expect(find.text('Finish and review'), findsNothing);
+    check.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Checking for entries to review...'), findsNothing);
+    expect(find.text('Finish and review'), findsOneWidget);
+  });
+
+  testWidgets('failed review check explains that review is available later', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: SetupScreen(
+      monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
+      initialStep: SetupStep.options,
+      onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {},
+      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      hasReviewItems: () async => throw StateError('private'),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not check Review. You can review entries later.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Finish setup')).onPressed, isNotNull);
+  });
 }
