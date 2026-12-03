@@ -49,11 +49,11 @@ describe('local merchant database', () => {
       .bind('merchant-map', 'default', 1, 'category-a', 'accepted', 'policy', '{"category-a":5}').run();
     await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)')
       .bind('merchant-map', 'default', 1).run();
-    await expect(env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await expect(env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('decision-a', 'merchant-map', 'default', 1, 'verified').run()).rejects.toThrow();
     await expect(env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)')
       .bind('merchant-map', 'other', 1).run()).rejects.toThrow();
-    await expect(env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await expect(env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('decision-b', 'merchant-map', 'default', 2, 'revoked').run()).rejects.toThrow();
   });
 
@@ -117,14 +117,14 @@ describe('local merchant database', () => {
       .bind('merchant-lifecycle', 'scope-a', 3, 'category-a', 'accepted', 'policy', '{"category-a":5}').run();
     await env.DB.prepare('UPDATE current_mappings SET revision = ? WHERE merchant_id = ? AND scope = ?')
       .bind(3, 'merchant-lifecycle', 'scope-a').run();
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('stale-revoke', 'merchant-lifecycle', 'scope-a', 2, 'revoked').run();
     expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('merchant-lifecycle').first<{revision: number}>())?.revision).toBe(3);
     await expect(env.DB.prepare('UPDATE current_mappings SET revision = ? WHERE merchant_id = ?').bind(2, 'merchant-lifecycle').run()).rejects.toThrow();
     await expect(env.DB.prepare('DELETE FROM verification_decisions WHERE id = ?').bind('stale-revoke').run()).rejects.toThrow();
-    await expect(env.DB.prepare('INSERT OR REPLACE INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await expect(env.DB.prepare('INSERT OR REPLACE INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('stale-revoke', 'merchant-lifecycle', 'scope-a', 2, 'verified').run()).rejects.toThrow();
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('current-revoke', 'merchant-lifecycle', 'scope-a', 3, 'revoked').run();
     expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('merchant-lifecycle').first()).toBeNull();
     await expect(env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('merchant-lifecycle', 'scope-a', 3).run()).rejects.toThrow();
@@ -135,7 +135,7 @@ describe('local merchant database', () => {
     await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, candidate_revision, evidence_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind('merchant-lifecycle', 'scope-a', 5, 'category-a', 'verified', 4, 'evidence').run();
     await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('merchant-lifecycle', 'scope-a', 5).run();
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('verified-revoke', 'merchant-lifecycle', 'scope-a', 5, 'revoked').run();
     expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('merchant-lifecycle').first()).toBeNull();
     await expect(env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('merchant-lifecycle', 'scope-a', 5).run()).rejects.toThrow();
@@ -154,12 +154,12 @@ describe('local merchant database', () => {
     await expect(insert(3, 'verified', 1)).rejects.toThrow();
     await insert(3, 'verified', 2);
     await env.DB.prepare('UPDATE current_mappings SET revision = 3 WHERE merchant_id = ?').bind('merchant-candidate').run();
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('stale-candidate-revoke', 'merchant-candidate', 'scope', 2, 'revoked').run();
     expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('merchant-candidate').first<{revision: number}>())?.revision).toBe(3);
     await expect(insert(4, 'verified', 2)).rejects.toThrow();
     await insert(4, 'pending');
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+    await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
       .bind('pending-revoke', 'merchant-candidate', 'scope', 4, 'revoked').run();
     await expect(insert(5, 'verified', 4)).rejects.toThrow();
     await insert(5, 'pending');
@@ -187,7 +187,7 @@ describe('local merchant database', () => {
     await expect(env.DB.prepare('UPDATE current_mappings SET scope = ? WHERE merchant_id = ?').bind('other', 'merchant-promotion').run()).rejects.toThrow();
     await expect(env.DB.prepare('UPDATE current_mappings SET revision = 3 WHERE merchant_id = ?').bind('merchant-promotion').run()).rejects.toThrow();
     await expect(env.DB.prepare('INSERT OR REPLACE INTO current_mappings VALUES (?, ?, ?)').bind('merchant-promotion', 'scope', 3).run()).rejects.toThrow();
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)').bind('promotion-revoke', 'merchant-promotion', 'scope', 2, 'revoked').run();
+    await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)').bind('promotion-revoke', 'merchant-promotion', 'scope', 2, 'revoked').run();
     await expect(env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('merchant-promotion', 'scope', 1).run()).rejects.toThrow();
     await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('merchant-promotion', 'scope', 3).run();
     await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, candidate_revision, evidence_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')

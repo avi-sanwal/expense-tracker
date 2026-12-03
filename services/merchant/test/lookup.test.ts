@@ -49,10 +49,10 @@ it('reads the current committed revision and never writes', async () => {
   const ambiguous = await lookup(digest);
   expect(ambiguous.status).toBe(404);
   expect(await ambiguous.text()).toBe(await miss.text());
-  await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+  await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
     .bind('lookup-revoke-two', 'lookup-merchant', 'scope-two', 1, 'revoked').run();
   expect((await lookup(digest)).status).toBe(200);
-  await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+  await env.DB.prepare('INSERT INTO verification_decisions (id, merchant_id, scope, revision, decision) VALUES (?, ?, ?, ?, ?)')
     .bind('lookup-revoke-one', 'lookup-merchant', 'scope-one', 2, 'revoked').run();
   expect((await lookup(digest)).status).toBe(404);
 });
