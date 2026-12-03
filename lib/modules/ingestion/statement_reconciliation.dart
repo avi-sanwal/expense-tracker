@@ -18,7 +18,7 @@ Map<String, Set<String>> findPossibleStatementDuplicates(
     if (accountId != null) {
       for (final previous in existing) {
         if (previous.id != item.id && previous.userSelectedAccountId == accountId &&
-            _sameAmountAndDay(item, previous)) {
+            _sameAmountAndDay(item, previous) && !_conflictingEvidence(item, previous)) {
           (result[item.id] ??= <String>{}).add(previous.id);
         }
       }
@@ -51,6 +51,24 @@ Map<String, Set<String>> findPossibleStatementDuplicates(
     }
   }
   return result;
+}
+
+bool _conflictingEvidence(LedgerEntry first, LedgerEntry second) {
+  final a = first.observation;
+  final b = second.observation;
+  final refA = a.provenance.sourceReference;
+  final refB = b.provenance.sourceReference;
+  final kind = a.provenance.sourceReferenceKind;
+  if (kind != null && kind == b.provenance.sourceReferenceKind &&
+      refA != null && refB != null && refA != refB) {
+    return true;
+  }
+  return a.provenance.source == LedgerEntrySource.statement &&
+      b.provenance.source == LedgerEntrySource.statement &&
+      a.sourceDatePrecision == LedgerEntryDatePrecision.instant &&
+      b.sourceDatePrecision == LedgerEntryDatePrecision.instant &&
+      a.sourceDate != null && b.sourceDate != null &&
+      a.sourceDate!.microsecondsSinceEpoch != b.sourceDate!.microsecondsSinceEpoch;
 }
 
 bool _sameAmountAndDay(LedgerEntry first, LedgerEntry second) {

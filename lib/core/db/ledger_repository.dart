@@ -474,26 +474,37 @@ class LedgerRepository {
 
   Future<void> resolveDuplicateCandidate({
     required String candidateEntryId,
+    required String originalEntryId,
     required DuplicateReviewDecision decision,
   }) async {
+    const eligibleOriginal = ''' AND EXISTS (
+      SELECT 1 FROM ledger_entries AS original
+      LEFT JOIN ledger_duplicate_reviews AS original_review
+        ON original_review.candidate_entry_id = original.id
+      WHERE original.id = ledger_duplicate_reviews.original_entry_id
+        AND (original_review.decision = 'keepBoth'
+          OR (original_review.candidate_entry_id IS NULL AND original.possible_duplicate = 0))
+    )''';
     final changed = await _db.update(
       'ledger_duplicate_reviews',
       {'decision': decision.name},
-      where: 'candidate_entry_id = ? AND decision IS NULL',
-      whereArgs: [candidateEntryId],
+      where: 'candidate_entry_id = ? AND original_entry_id = ? AND decision IS NULL'
+          '${decision == DuplicateReviewDecision.duplicate ? eligibleOriginal : ''}',
+      whereArgs: [candidateEntryId, originalEntryId],
     );
     if (changed != 1) throw StateError('Duplicate review is no longer pending.');
   }
 
   Future<void> reopenDuplicateCandidate({
     required String candidateEntryId,
+    required String originalEntryId,
     required DuplicateReviewDecision decision,
   }) async {
     final changed = await _db.update(
       'ledger_duplicate_reviews',
       {'decision': null},
-      where: 'candidate_entry_id = ? AND decision = ?',
-      whereArgs: [candidateEntryId, decision.name],
+      where: 'candidate_entry_id = ? AND original_entry_id = ? AND decision = ?',
+      whereArgs: [candidateEntryId, originalEntryId, decision.name],
     );
     if (changed != 1) throw StateError('Duplicate review decision has changed.');
   }

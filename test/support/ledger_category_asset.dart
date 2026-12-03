@@ -18,14 +18,17 @@ BuiltInCategoryCatalog installLedgerCategoryAsset() {
   final response = ByteData.sublistView(bytes);
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  expect(messenger.checkMockMessageHandler(channel, null), isTrue);
+  final previous = messenger.allMessagesHandler;
   rootBundle.evict(assetPath);
-  messenger.setMockMessageHandler(channel, (message) {
-    final key = const StringCodec().decodeMessage(message);
-    return SynchronousFuture<ByteData?>(key == assetPath ? response : null);
-  });
+  messenger.allMessagesHandler = (name, handler, message) {
+    if (name == channel && const StringCodec().decodeMessage(message) == assetPath) {
+      return SynchronousFuture<ByteData?>(response);
+    }
+    if (previous != null) return previous(name, handler, message);
+    return handler == null ? messenger.delegate.send(name, message) : handler(message);
+  };
   addTearDown(() {
-    messenger.setMockMessageHandler(channel, null);
+    messenger.allMessagesHandler = previous;
     rootBundle.evict(assetPath);
   });
   return BuiltInCategoryCatalog.fromJsonString(json);
