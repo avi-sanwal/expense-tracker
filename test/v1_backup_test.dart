@@ -66,4 +66,36 @@ void main() {
     (number['entries'] as List).single['amount']['minor_units'] = -9007199254740993;
     await expectLater(readBackup(number), throwsFormatException);
   });
+
+  test('validates relationship targets and payment component evidence', () async {
+    final graph = sampleBackup();
+    final entries = graph['entries'] as List;
+    final second = Map<String, Object?>.from(entries.single as Map);
+    second['id'] = 'entry-2';
+    second['amount'] = {'minor_units': '25', 'currency_code': 'INR', 'currency_precision': 2};
+    second['selected_treatment'] = 'refund';
+    entries.add(second);
+    graph['refund_links'] = [{'refund_id': 'entry-2', 'expense_id': 'entry-1', 'component_kind': null}];
+    graph['payment_components'] = [
+      {'entry_id': 'entry-1', 'kind': 'principal', 'minor_units': '-9007199254740900'},
+      {'entry_id': 'entry-1', 'kind': 'fee', 'minor_units': '-50'},
+    ];
+    final backup = await readBackup(graph);
+    expect(backup.refunds.single.expenseId, 'entry-1');
+    expect(backup.splits['entry-1']!.unresolvedAmountMinorUnits, BigInt.from(-43));
+    (graph['payment_components'] as List).add(
+      {'entry_id': 'entry-1', 'kind': 'fee', 'minor_units': '-1'},
+    );
+    await expectLater(readBackup(graph), throwsFormatException);
+  });
+
+  test('rejects oversized streams and unsafe retained metadata', () async {
+    await expectLater(
+      V1Backup.read(Stream.value(List<int>.filled(V1Backup.maxBytes + 1, 32))),
+      throwsFormatException,
+    );
+    final value = sampleBackup();
+    (value['entries'] as List).single['merchant_label'] = 'Account 12345678';
+    await expectLater(readBackup(value), throwsFormatException);
+  });
 }
