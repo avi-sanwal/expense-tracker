@@ -33,6 +33,7 @@ export function createGoogleOAuthTokenSource(options: {
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let workStarted = false;
     try {
       if (!Number.isSafeInteger(started) || started < 0 || !Number.isInteger(timeout) || timeout < 1 || timeout > 30000 ||
           !/^[A-Za-z0-9._+-]{1,200}@[A-Za-z0-9.-]{1,200}$/.test(options.issuer)) throw new Error();
@@ -72,14 +73,16 @@ export function createGoogleOAuthTokenSource(options: {
         timer = setTimeout(abort, timeout);
       });
       if (signal?.aborted) abort();
-      return await Promise.race([work(), cancelled]);
+      const pending = work().finally(() => { refreshing = false; });
+      workStarted = true;
+      return await Promise.race([pending, cancelled]);
     } catch {
       throw new GoogleOAuthUnavailable();
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
       controller.abort();
-      refreshing = false;
+      if (!workStarted) refreshing = false;
     }
   };
 }
