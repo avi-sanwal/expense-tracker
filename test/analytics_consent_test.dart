@@ -125,6 +125,8 @@ void main() {
     }
 
     final sent = <http.Request>[];
+    Completer<void>? requestStarted;
+    Completer<void>? requestRelease;
     await http.runWithClient(() async {
       await correct(42);
       await AnalyticsService.syncPending();
@@ -168,23 +170,46 @@ void main() {
       queueReadStarted = started;
       final cancelledSync = AnalyticsService.syncPending();
       await started.future;
-      AnalyticsService.cancelPendingSync();
+      var drained = false;
+      final drain = AnalyticsService.cancelAndDrainPendingSync().then((_) => drained = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(drained, isFalse);
       release.complete();
+      await drain;
       await cancelledSync;
       expect(sent, hasLength(1), reason: 'a captured batch must not send after opt-out');
+
+      requestStarted = Completer<void>();
+      requestRelease = Completer<void>();
+      final sending = AnalyticsService.syncPending();
+      await requestStarted!.future;
+      var requestDrained = false;
+      final sendDrain = AnalyticsService.cancelAndDrainPendingSync().then((_) => requestDrained = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(requestDrained, isFalse);
+      requestRelease!.complete();
+      await sendDrain;
+      await sending;
+      expect(queued, isNotEmpty, reason: 'cancelled in-flight response must not delete the queue');
 
       await db.setTelemetryEnabled(false);
       expect(queued, isEmpty);
       await correct(46);
       await AnalyticsService.syncPending();
       expect(queued, isEmpty);
-      expect(sent, hasLength(1));
+      expect(sent, hasLength(2));
 
       await db.setTelemetryEnabled(true);
       await AnalyticsService.syncPending();
-      expect(sent, hasLength(1), reason: 'opting in again cannot send a discarded batch');
+      expect(sent, hasLength(2), reason: 'opting in again cannot send a discarded batch');
     }, () => MockClient((request) async {
       sent.add(request);
+      final gate = requestRelease;
+      if (gate != null) {
+        requestStarted!.complete();
+        await gate.future;
+        requestRelease = null;
+      }
       return http.Response('', 204);
     }));
   });

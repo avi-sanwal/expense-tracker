@@ -24,6 +24,14 @@ class AnalyticsService {
     client?.close();
   }
 
+  /// Cancels the current sync and waits for its pending work to finish.
+  /// Callers must prevent new sync requests until their operation completes.
+  static Future<void> cancelAndDrainPendingSync() async {
+    cancelPendingSync();
+    final pending = _syncing;
+    if (pending != null) await pending;
+  }
+
   static Future<void> syncPending() {
     final endpoint = TelemetryConfig.endpoint;
     if (endpoint == null) return Future.value();
