@@ -241,17 +241,13 @@ class _RefundDatabase {
         }
       case 'insert':
         if (sql.contains('INTO ledger_entries')) {
-          final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!.group(1)!
-              .split(',').map((column) => column.trim()).toList();
-          final row = {for (var i = 0; i < columns.length; i++) columns[i]: values[i]};
+          final row = _insertedRow(sql, values);
           entries[row['id'] as String] = row;
           return 1;
         }
         if (sql.contains('INTO ledger_refund_links')) {
           expect(transaction, isNotNull);
-          final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!.group(1)!
-              .split(',').map((column) => column.trim()).toList();
-          links.add({for (var i = 0; i < columns.length; i++) columns[i]: values[i]});
+          links.add(_insertedRow(sql, values));
           return 1;
         }
       case 'update':
@@ -281,4 +277,26 @@ class _RefundDatabase {
     }
     throw StateError('Unexpected database operation: ${call.method} $sql');
   }
+}
+
+Map<String, Object?> _insertedRow(String sql, List values) {
+  final match = RegExp(r'\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)',
+      caseSensitive: false).firstMatch(sql);
+  if (match == null) throw StateError('Unexpected insert: $sql');
+  final columns = match.group(1)!.split(',').map((column) => column.trim()).toList();
+  final placeholders = match.group(2)!.split(',').map((value) => value.trim()).toList();
+  if (columns.length != placeholders.length) throw StateError('Invalid insert: $sql');
+  var index = 0;
+  final row = <String, Object?>{};
+  for (var i = 0; i < columns.length; i++) {
+    if (placeholders[i] == '?') {
+      row[columns[i]] = values[index++];
+    } else if (placeholders[i].toUpperCase() == 'NULL') {
+      row[columns[i]] = null;
+    } else {
+      throw StateError('Unexpected insert value: ${placeholders[i]}');
+    }
+  }
+  if (index != values.length) throw StateError('Unexpected insert arguments: $sql');
+  return row;
 }
