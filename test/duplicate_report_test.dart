@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:expense_log_app/core/db/ledger_repository.dart'
     show DuplicateReview, TransferLink;
 import 'package:expense_log_app/models/ledger_entry.dart';
-import 'package:expense_log_app/modules/categories/built_in_category_catalog.dart';
 import 'package:expense_log_app/modules/reports/ledger_spending_report.dart';
 import 'package:expense_log_app/ui/format_ledger_money.dart';
 import 'package:expense_log_app/ui/screens/reports_screen.dart';
@@ -13,15 +12,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('screen and advisor use only confirmed ledger expenses', (
     tester,
   ) async {
-    final catalog = (await tester.runAsync(
-      BuiltInCategoryCatalog.loadFromAsset,
-    ))!;
+    final catalog = installLedgerCategoryAsset();
     FlutterSecureStorage.setMockInitialValues({
       'byok_api_key_gemini': 'sample-key',
     });

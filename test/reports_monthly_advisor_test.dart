@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:expense_log_app/models/ledger_entry.dart';
@@ -12,6 +13,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:intl/intl.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late BuiltInCategoryCatalog catalog;
@@ -19,8 +22,8 @@ void main() {
   late String groceryId;
   late String travelId;
 
-  setUpAll(() async {
-    catalog = await BuiltInCategoryCatalog.loadFromAsset();
+  setUp(() {
+    catalog = installLedgerCategoryAsset();
     foodId = catalog.categories
         .firstWhere((category) => category.primaryName == 'Food Delivery')
         .uuid;
@@ -68,7 +71,6 @@ void main() {
       ),
     ];
 
-    await tester.runAsync(BuiltInCategoryCatalog.loadFromAsset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
@@ -82,6 +84,11 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Confirmed expense categories · INR'), 120,
+    );
+    expect(find.text('Food Delivery: ₹900', skipOffstage: false), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('This month'), -180);
     await tester.tap(find.text('This month'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(previousLabel).last);
@@ -143,7 +150,6 @@ void main() {
       ),
     ];
 
-    await tester.runAsync(BuiltInCategoryCatalog.loadFromAsset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
@@ -178,6 +184,11 @@ void main() {
       findsOneWidget,
     );
     final category = find.text('Food Delivery: ${formatter(BigInt.from(20000))}');
+    await tester.scrollUntilVisible(
+      find.text('Confirmed expense categories · INR'), 120,
+    );
+    expect(find.text('Food Delivery: ${formatter(BigInt.from(20000))}',
+        skipOffstage: false), findsOneWidget);
     await tester.scrollUntilVisible(category, 120);
     await tester.tap(category.hitTestable());
     await tester.pumpAndSettle();
@@ -198,9 +209,9 @@ void main() {
     final previous = DateTime(now.year, now.month - 1, 10);
     final privateCategoryId = '2f49ea1c-3f8c-4b5b-bbc2-57d33cc58034';
     String? requestBody;
+    final requestReceived = Completer<void>();
 
     await http.runWithClient(() async {
-      await tester.runAsync(BuiltInCategoryCatalog.loadFromAsset);
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReportsScreen(
@@ -242,6 +253,11 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Confirmed expense categories · INR'), 120,
+      );
+      expect(find.text('Food Delivery: ₹101.23', skipOffstage: false), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('This month'), -180);
       await tester.tap(find.text('This month'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(DateFormat.yMMMM().format(previous)).last);
@@ -250,9 +266,11 @@ void main() {
       await tester.scrollUntilVisible(suggestions, 180);
       await tester.pumpAndSettle();
       await tester.tap(suggestions.hitTestable());
+      await tester.runAsync(() => requestReceived.future.timeout(const Duration(seconds: 10)));
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;
+      requestReceived.complete();
       return http.Response(jsonEncode({
         'candidates': [
           {'content': {'parts': [{'text': 'Sample advice'}]}}
