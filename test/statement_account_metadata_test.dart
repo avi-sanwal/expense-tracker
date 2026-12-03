@@ -28,6 +28,23 @@ void main() {
     expect(csvTable('Statement account ending,12345\n$data').accountSuffix, isNull);
   });
 
+  test('a unique card suffix selects the card holder account', () {
+    final table = csvTable('Statement account ending,0042\n$data');
+    final account = Account(id: 'bank', type: AccountType.bankSavings, currency: 'INR');
+    final card = PaymentInstrument(id: 'card', accountId: 'bank', kind: PaymentInstrumentKind.debitCard, suffix: '0042');
+    expect(resolveAccountSuffix(table.accountSuffix, [account], [card]).accountId, 'bank');
+  });
+
+  test('an account and another account card sharing a suffix stay ambiguous', () {
+    final table = csvTable('Statement account ending,0042\n$data');
+    final owner = Account(id: 'owner', type: AccountType.bankSavings, currency: 'INR');
+    final other = Account(id: 'other', type: AccountType.bankCurrent, currency: 'INR', suffix: '0042');
+    final card = PaymentInstrument(id: 'card', accountId: 'owner', kind: PaymentInstrumentKind.debitCard, suffix: '0042');
+    final match = resolveAccountSuffix(table.accountSuffix, [owner, other], [card]);
+    expect(match.status, AccountSuffixMatchStatus.ambiguous);
+    expect(match.accountId, isNull);
+  });
+
   test('duplicate, invalid and transaction-column values are not evidence', () {
     for (final prefix in [
       'Statement account number,12340042\nStatement account number,12340042\n',

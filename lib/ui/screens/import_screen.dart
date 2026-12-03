@@ -83,8 +83,11 @@ class _ImportScreenState extends State<ImportScreen> {
       final ext = (file.extension ?? 'csv').toLowerCase();
       final parsed = StatementImporter.parseFileBytes(bytes, ext);
       final guessed = StatementImporter.autoDetectTemplate(parsed.headers);
-      final accounts = await LedgerRepository(await AppDatabase.instance.database).accounts();
-      final accountMatch = resolveAccountSuffix(parsed.accountSuffix, accounts, const []);
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      final accounts = await repository.accounts();
+      final instruments = parsed.accountSuffix == null
+          ? <PaymentInstrument>[] : await repository.instruments();
+      final accountMatch = resolveAccountSuffix(parsed.accountSuffix, accounts, instruments);
       if (!mounted) return;
       setState(() {
         _table = parsed;

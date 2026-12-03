@@ -61,7 +61,7 @@ void main() {
     databaseFactory = databaseFactorySqflitePlugin;
     const channel = MethodChannel('com.tekartik.sqflite');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    var collision = false;
+    var mode = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map<Object?, Object?>?;
       final sql = args?['sql'] as String? ?? '';
@@ -71,8 +71,11 @@ void main() {
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM ledger_accounts')) return [
-            {'id': 'a', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Sample A', 'institution': null, 'suffix': '0042'},
-            if (collision) {'id': 'b', 'type': 'bankCurrent', 'currency': 'INR', 'alias': 'Sample B', 'institution': null, 'suffix': '0042'},
+            {'id': 'a', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Sample A', 'institution': null, 'suffix': mode < 2 ? '0042' : null},
+            if (mode == 1 || mode == 3) {'id': 'b', 'type': 'bankCurrent', 'currency': 'INR', 'alias': 'Sample B', 'institution': null, 'suffix': '0042'},
+          ];
+          if (sql.contains('FROM ledger_instruments') && mode >= 2) return [
+            {'id': 'card', 'account_id': 'a', 'kind': 'debitCard', 'alias': null, 'institution': null, 'suffix': '0042'},
           ];
           return <Map<String, Object?>>[];
         case 'execute': return null;
@@ -89,13 +92,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Statement account ending 0042'), 150);
     expect(find.text('Sample A · bankSavings'), findsOneWidget);
-    collision = true;
-    await tester.scrollUntilVisible(find.text('Choose CSV or Excel File'), -150);
-    await tester.tap(find.text('Choose CSV or Excel File'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Statement account ending 0042'), 150);
-    expect(find.text('Multiple accounts match. Choose an account or leave it unassigned.'), findsOneWidget);
-    expect(find.text('Unassigned'), findsOneWidget);
+    for (mode = 1; mode <= 3; mode++) {
+      await tester.scrollUntilVisible(find.text('Choose CSV or Excel File'), -150);
+      await tester.tap(find.text('Choose CSV or Excel File'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Statement account ending 0042'), 150);
+      if (mode == 2) {
+        expect(find.text('Sample A · bankSavings'), findsOneWidget);
+      } else {
+        expect(find.text('Multiple accounts match. Choose an account or leave it unassigned.'), findsOneWidget);
+        expect(find.text('Unassigned'), findsOneWidget);
+      }
+    }
   });
 
   testWidgets('statement preview displays exact paise beyond double precision', (tester) async {
