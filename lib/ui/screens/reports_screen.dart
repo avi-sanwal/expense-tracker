@@ -297,10 +297,32 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
         : first.currencyPrecision.compareTo(second.currencyPrecision);
   }
 
-  String _groupName(CategoryReportGroup group) =>
-      group.kind == CategoryReportGroupKind.label &&
-          (group.label == 'Uncategorized' || group.label == 'Category unavailable')
-      ? '${group.label} (reporting label)' : group.label;
+  Map<(CategoryReportGroupKind, String), String> _groupNames(
+    Iterable<CategoryReportGroup> groups,
+  ) {
+    final ordered = groups.toList()..sort((a, b) {
+      final kind = (a.kind == CategoryReportGroupKind.label ? 1 : 0)
+          .compareTo(b.kind == CategoryReportGroupKind.label ? 1 : 0);
+      if (kind != 0) return kind;
+      final label = a.label.compareTo(b.label);
+      return label != 0 ? label : a.kind.index.compareTo(b.kind.index);
+    });
+    final names = <(CategoryReportGroupKind, String), String>{};
+    final used = <String>{};
+    for (final group in ordered) {
+      var name = group.label;
+      if (group.kind == CategoryReportGroupKind.label &&
+          (name == 'Uncategorized' || name == 'Category unavailable')) {
+        name = '$name (reporting label)';
+      }
+      while (used.contains(name)) {
+        name = '$name (reporting label)';
+      }
+      used.add(name);
+      names[(group.kind, group.label)] = name;
+    }
+    return names;
+  }
 
   String _categoryDisplayName(CategoryReportCategory category, List<CategoryReportCategory> peers) {
     final status = category.isBuiltIn == null ? '' : category.isBuiltIn! ? ' (Built-in)' : ' (Private)';
@@ -439,7 +461,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
             ),
         if (selectedGroup != null) ...[
           const SizedBox(height: 16),
-          Text('Categories: ${_groupName(selectedGroup)}'),
+          Text('Categories: ${_groupNames(projections[_selectedCurrency]!.groups)[(selectedGroup.kind, selectedGroup.label)]}'),
           Wrap(children: [
             for (final category in (selectedGroup.categories.toList()..sort(_compareCategories)))
               ChoiceChip(
@@ -486,6 +508,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
     final currentAmount = current?.totalMinorUnits ?? BigInt.zero;
     final previousAmount = previous?.totalMinorUnits ?? BigInt.zero;
     final categories = (projection?.groups.toList() ?? <CategoryReportGroup>[])..sort(_compareGroups);
+    final groupNames = _groupNames(categories);
     final chartCategories = categories
         .where((entry) => entry.minorUnits > BigInt.zero)
         .toList();
@@ -559,7 +582,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                                   selectedCurrency
                               ? 64
                               : 54,
-                          title: _groupName(entry.$2),
+                          title: '',
                           titleStyle: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -581,7 +604,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                 _selectedGroup == (entry.kind, entry.label) && selectedCurrency;
             return ChoiceChip(
               label: Text(
-                '${_groupName(entry)}: ${_formatAmount(entry.minorUnits, currency)}',
+                '${groupNames[(entry.kind, entry.label)]}: ${_formatAmount(entry.minorUnits, currency)}',
               ),
               selected: selected,
               onSelected: (_) => setState(() {

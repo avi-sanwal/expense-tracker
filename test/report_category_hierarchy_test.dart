@@ -106,4 +106,48 @@ void main() {
       semantics.dispose();
     }
   });
+
+  testWidgets('marker-like reporting labels remain distinct and open their own entries', (tester) async {
+    installLedgerCategoryAsset();
+    final now = DateTime.now();
+    LedgerEntry entry(String id, String? category) => LedgerEntry(
+      id: id, userSelectedCategoryId: category, userSelectedTreatment: LedgerEntryTreatment.expense,
+      observation: LedgerEntryObservation(
+        amount: MinorUnitMoney(minorUnits: -500, currencyCode: 'INR', currencyPrecision: 2),
+        sourceDate: DateTime(now.year, now.month, 1), sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+        merchantLabel: id, provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual),
+      ),
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ReportsScreen(
+      categories: const [
+        (id: 'plain', name: 'Plain category', primaryLabel: 'Uncategorized', reportingLabelOverride: null, isBuiltIn: false),
+        (id: 'marker', name: 'Marker category', primaryLabel: 'Uncategorized (reporting label)', reportingLabelOverride: null, isBuiltIn: false),
+      ],
+      entries: [entry('plain entry', 'plain'), entry('marker entry', 'marker'), entry('special entry', null)],
+      duplicateReviews: const [], transferLinks: const [], monthlyLimit: 1000, onRefresh: () {},
+    ))));
+    await tester.pumpAndSettle();
+    final options = [
+      ('Uncategorized: ₹5', 'uncategorized', 'special entry'),
+      ('Uncategorized (reporting label): ₹5', 'plain', 'plain entry'),
+      ('Uncategorized (reporting label) (reporting label): ₹5', 'marker', 'marker entry'),
+    ];
+    for (final option in options) {
+      final group = find.text(option.$1);
+      await tester.ensureVisible(group);
+      await tester.pumpAndSettle();
+      expect(group, findsOneWidget);
+      await tester.tap(group);
+      await tester.pumpAndSettle();
+      final category = find.byKey(ValueKey('report-category-${option.$2}'));
+      await tester.ensureVisible(category);
+      await tester.pumpAndSettle();
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+      expect(find.text(option.$3), findsOneWidget);
+      for (final other in options.where((item) => item != option)) {
+        expect(find.text(other.$3), findsNothing);
+      }
+    }
+  });
 }
