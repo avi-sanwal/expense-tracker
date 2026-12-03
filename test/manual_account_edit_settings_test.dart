@@ -23,6 +23,7 @@ void main() {
         'institution': null, 'suffix': '0043'},
     ];
     var stale = false;
+    List<Object?>? lastUpdateValues;
     messenger.setMockMethodCallHandler(notificationChannel, (call) async {
       platformCalls.add(call.method);
       return null;
@@ -41,6 +42,7 @@ void main() {
           if (sql.contains('FROM ledger_instruments')) return cards.map(Map<String, Object?>.of).toList();
           return <Map<String, Object?>>[];
         case 'update':
+          lastUpdateValues = List<Object?>.of(values);
           if (stale) return 0;
           final rows = sql.startsWith('UPDATE ledger_accounts') ? accounts : cards;
           final assignments = RegExp(r'SET\s+(.+?)\s+WHERE', caseSensitive: false)
@@ -123,6 +125,20 @@ void main() {
     expect(find.text('Stale edit'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
     expect(cards.single['alias'], 'Renamed card');
+    cards.single['alias'] = 'Updated elsewhere';
+    stale = false;
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final refreshed = find.ancestor(of: find.textContaining('Updated elsewhere -'), matching: find.byType(ListTile));
+    await tester.tap(find.descendant(of: refreshed, matching: find.byTooltip('Edit card')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Alias (optional)'))
+        .controller!.text, 'Updated elsewhere');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Alias (optional)'), 'Fresh edit');
+    await save();
+    expect(cards.single['alias'], 'Fresh edit');
+    expect(lastUpdateValues, contains('Updated elsewhere'));
+    expect(cards.single['account_id'], 'bank');
     expect(platformCalls, isEmpty);
   });
 }

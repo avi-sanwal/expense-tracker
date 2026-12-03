@@ -64,11 +64,12 @@ class _AccountsScreenState extends State<AccountsScreen> {
   }
 
   Future<void> _openForm({required bool debitCard, Account? account, PaymentInstrument? instrument}) async {
+    final editing = account != null || instrument != null;
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => _AccountForm(accounts: _accounts, instruments: _instruments,
           debitCard: debitCard, account: account, instrument: instrument),
     ));
-    if (saved == true && mounted) {
+    if (mounted && (saved == true || editing)) {
       setState(() => _loading = true);
       await _load();
     }
