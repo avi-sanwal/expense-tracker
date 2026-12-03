@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/db/ledger_repository.dart'
-    show DuplicateReview, TransferLink;
+    show DuplicateReview, RefundLink, TransferLink;
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
@@ -19,6 +19,7 @@ class ReportsScreen extends StatefulWidget {
   final List<LedgerEntry> entries;
   final List<DuplicateReview> duplicateReviews;
   final List<TransferLink> transferLinks;
+  final List<RefundLink> refundLinks;
   final Map<String, LedgerPaymentSplit> paymentSplitsByEntryId;
   final double monthlyLimit;
   final VoidCallback onRefresh;
@@ -29,6 +30,7 @@ class ReportsScreen extends StatefulWidget {
     required this.entries,
     required this.duplicateReviews,
     required this.transferLinks,
+    this.refundLinks = const [],
     this.paymentSplitsByEntryId = const {},
     required this.monthlyLimit,
     required this.onRefresh,
@@ -122,6 +124,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         endDateExclusive: DateTime(month.year, month.month + 1),
         duplicateReviews: widget.duplicateReviews,
         transferLinks: widget.transferLinks,
+        refundLinks: widget.refundLinks,
         paymentSplitsByEntryId: widget.paymentSplitsByEntryId,
       );
 
@@ -454,6 +457,10 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
     final chartCategories = categories
         .where((entry) => entry.minorUnits > BigInt.zero)
         .toList();
+    final positiveChartTotal = chartCategories.fold(
+      BigInt.zero,
+      (total, entry) => total + entry.minorUnits,
+    );
     final selectedCurrency = _selectedCurrency == currency;
 
     return Column(
@@ -490,10 +497,12 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
         ),
         const SizedBox(height: 12),
         if (chartCategories.isEmpty)
-          const Card(
+          Card(
             child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('No confirmed expenses in this month.')),
+              padding: const EdgeInsets.all(24),
+              child: Center(child: Text(categories.isEmpty
+                  ? 'No confirmed expenses in this month.'
+                  : 'No positive category totals in this month.')),
             ),
           )
         else
@@ -511,7 +520,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                         PieChartSectionData(
                           value: _chartWeight(
                             entry.$2.minorUnits,
-                            currentAmount,
+                            positiveChartTotal,
                           ),
                           color: _palette[entry.$1 % _palette.length],
                           radius: _selectedCategory == entry.$2.label &&
@@ -564,6 +573,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
     DateFormat dateFormat,
   ) {
     final entry = expense.entry;
+    final isRefund = entry.userSelectedTreatment == LedgerEntryTreatment.refund;
     final observation = entry.observation;
     final displayDate = ledgerReportingDay(entry)!;
     final amount = entry.confirmedAmount ?? observation.amount!;
@@ -579,9 +589,11 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
     };
     return Card(
       child: ListTile(
-        title: Text(observation.merchantLabel ?? 'Unlabeled expense'),
+        title: Text(observation.merchantLabel ??
+            (isRefund ? 'Unlabeled refund' : 'Unlabeled expense')),
         subtitle: Text([
           dateFormat.format(displayDate),
+          if (isRefund) 'Refund',
           if (componentLabel != null) componentLabel,
         ].join(' · ')),
         trailing: Text(
