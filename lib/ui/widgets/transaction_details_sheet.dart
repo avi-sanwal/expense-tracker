@@ -12,13 +12,12 @@ import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../format_ledger_money.dart';
 import 'category_picker.dart';
+import 'payment_breakdown_dialog.dart';
 
 class _CategorySelection {
   const _CategorySelection(this.id);
   final String? id;
 }
-import 'payment_breakdown_dialog.dart';
-
 class TransactionDetailsResult {
   const TransactionDetailsResult({
     this.deletedEntry,
