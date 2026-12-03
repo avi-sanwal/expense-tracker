@@ -17,7 +17,7 @@ void main() {
     final first = entries.single as Map;
     entries.add(Map<String, Object?>.from(first)..['id'] = 'entry-2');
     entries.add(Map<String, Object?>.from(first)..['id'] = 'entry-3');
-    graph['duplicate_reviews'] = [
+    graph['duplicate_reviews'] = <Map<String, Object?>>[
       {'candidate_id': 'entry-1', 'original_id': 'entry-2', 'decision': 'duplicate'},
       {'candidate_id': 'entry-2', 'original_id': 'entry-3', 'decision': 'duplicate'},
       {'candidate_id': 'entry-3', 'original_id': 'entry-1', 'decision': 'duplicate'},
