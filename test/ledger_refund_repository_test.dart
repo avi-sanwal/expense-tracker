@@ -115,6 +115,43 @@ void main() {
       ]);
     });
   }
+
+  test('undo rejects a changed surviving refund without restoring the expense', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('credit', 300, 'refund');
+    await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+    final snapshot = await repository.deleteEntry(
+      id: 'expense',
+      expected: (accountId: null, treatment: LedgerEntryTreatment.expense,
+          categoryId: null, needsReview: false, possibleDuplicate: false),
+    );
+    fixture.entries['credit']!['selected_treatment'] = 'income';
+    await expectLater(repository.restoreDeletedEntry(snapshot), throwsStateError);
+    expect(fixture.entries.containsKey('expense'), isFalse);
+    expect(await repository.refundLinks(), isEmpty);
+  });
+
+  test('linked refund amount correction is rejected by the update guard', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('credit', 300, 'refund');
+    await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+    const selection = (accountId: null, treatment: LedgerEntryTreatment.refund,
+        categoryId: null, needsReview: false, possibleDuplicate: false);
+    await expectLater(repository.updateSelections(
+      id: 'credit', expected: selection, updated: selection,
+      expectedCorrections: (amount: null, reportDate: null),
+      updatedCorrections: (amount: MinorUnitMoney(
+        minorUnits: 400, currencyCode: 'INR', currencyPrecision: 2,
+      ), reportDate: null),
+    ), throwsStateError);
+    expect(fixture.lastUpdateSql, contains('FROM ledger_refund_links'));
+    expect(fixture.entries['credit']!['confirmed_amount_minor_units'], isNull);
+    expect(await repository.refundLinks(), hasLength(1));
+  });
 }
 
 class _RefundDatabase {
@@ -123,6 +160,9 @@ class _RefundDatabase {
   final components = <Map<String, Object?>>[];
   int? transaction;
   int nextTransaction = 0;
+  String? lastUpdateSql;
+  Map<String, Map<String, Object?>>? savedEntries;
+  List<Map<String, Object?>>? savedLinks;
 
   void add(String id, int amount, String treatment, {
     bool needsReview = false, bool dated = true,
@@ -163,9 +203,15 @@ class _RefundDatabase {
       case 'execute':
         if (sql.startsWith('BEGIN')) {
           expect(transaction, isNull);
+          savedEntries = entries.map((key, value) => MapEntry(key, Map.of(value)));
+          savedLinks = links.map(Map<String, Object?>.of).toList();
           return {'transactionId': transaction = ++nextTransaction};
         }
         expect(sql, anyOf('COMMIT', 'ROLLBACK'));
+        if (sql == 'ROLLBACK') {
+          entries..clear()..addAll(savedEntries!);
+          links..clear()..addAll(savedLinks!);
+        }
         transaction = null;
         return null;
       case 'query':
@@ -209,6 +255,11 @@ class _RefundDatabase {
           return 1;
         }
       case 'update':
+        if (sql.startsWith('UPDATE ledger_entries')) {
+          lastUpdateSql = sql;
+          if (sql.contains('FROM ledger_refund_links') && links.isNotEmpty) return 0;
+          throw StateError('Unexpected entry update: $sql');
+        }
         if (sql.startsWith('DELETE FROM ledger_duplicate_reviews') ||
             sql.startsWith('DELETE FROM ledger_transfers')) return 0;
         if (sql.startsWith('DELETE FROM ledger_entries')) {

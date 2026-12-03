@@ -15,6 +15,11 @@ typedef DuplicateReview = ({
 });
 
 typedef TransferLink = ({String outgoingEntryId, String incomingEntryId});
+typedef RefundLink = ({
+  String refundEntryId,
+  String expenseEntryId,
+  LedgerPaymentComponentKind? componentKind,
+});
 
 typedef LedgerSelections = ({
   String? accountId,
@@ -41,6 +46,7 @@ class DeletedLedgerEntry {
     this._duplicates,
     this._transfers,
     this._paymentComponents,
+    this._refundLinks,
     this._peers,
   );
 
@@ -48,6 +54,7 @@ class DeletedLedgerEntry {
   final List<Map<String, Object?>> _duplicates;
   final List<Map<String, Object?>> _transfers;
   final List<Map<String, Object?>> _paymentComponents;
+  final List<RefundLink> _refundLinks;
   final Map<String, _PeerState> _peers;
 }
 
@@ -151,6 +158,15 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
       CHECK(typeof(minor_units) = 'integer' AND minor_units <> 0),
     PRIMARY KEY (entry_id, kind)
   )''');
+  await db.execute('''CREATE TABLE ledger_refund_links (
+    refund_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id) ON DELETE CASCADE,
+    expense_entry_id TEXT NOT NULL REFERENCES ledger_entries(id) ON DELETE CASCADE,
+    component_kind TEXT CHECK(component_kind IN ('interest', 'fee')),
+    CHECK(refund_entry_id <> expense_entry_id)
+  )''');
+  await db.execute('''CREATE INDEX ledger_refund_targets
+    ON ledger_refund_links(expense_entry_id, component_kind)
+  ''');
   await db.execute('''CREATE TABLE ledger_duplicate_reviews (
     candidate_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
     original_entry_id TEXT NOT NULL REFERENCES ledger_entries(id),
@@ -277,6 +293,22 @@ class LedgerRepository {
         observedAmount: amount,
         components: replacement,
       );
+      final refundLinks = await _refundLinksForEntry(transaction, entryId);
+      if (split.components.isNotEmpty &&
+          refundLinks.any((link) => link.refundEntryId == entryId)) {
+        throw StateError('Unlink the refund before adding payment components.');
+      }
+      final refundedKinds = {
+        for (final link in refundLinks)
+          if (link.expenseEntryId == entryId) link.componentKind,
+      };
+      for (final kind in refundedKinds) {
+        final capacity = _refundCapacity(amount, split.components, kind);
+        final allocated = await _allocatedRefundUnits(transaction, entryId, kind);
+        if (allocated > capacity) {
+          throw StateError('Payment components would invalidate a linked refund.');
+        }
+      }
       if (rows.isNotEmpty) {
         await transaction.delete(
           'ledger_payment_components',
@@ -314,14 +346,23 @@ class LedgerRepository {
     final updatedAmount = updatedCorrections?.amount;
     final changesConfirmedAmount =
         _moneyValue(expectedCorrections?.amount) != _moneyValue(updatedAmount);
+    final sameEffectiveAmount = '''
+      ${updatedAmount == null ? 'minor_units' : '?'} IS COALESCE(confirmed_amount_minor_units, minor_units)
+      AND ${updatedAmount == null ? 'currency_code' : '?'} IS COALESCE(confirmed_currency_code, currency_code)
+      AND ${updatedAmount == null ? 'currency_precision' : '?'} IS COALESCE(confirmed_currency_precision, currency_precision)''';
+    const noRefundLinks = '''NOT EXISTS (
+      SELECT 1 FROM ledger_refund_links
+      WHERE refund_entry_id = ledger_entries.id OR expense_entry_id = ledger_entries.id
+    )''';
     final unchangedPaymentAmount = '''
-      AND (NOT EXISTS (
+      AND ((NOT EXISTS (
         SELECT 1 FROM ledger_payment_components WHERE entry_id = ledger_entries.id
-      ) OR (
-        ${updatedAmount == null ? 'minor_units' : '?'} IS COALESCE(confirmed_amount_minor_units, minor_units)
-        AND ${updatedAmount == null ? 'currency_code' : '?'} IS COALESCE(confirmed_currency_code, currency_code)
-        AND ${updatedAmount == null ? 'currency_precision' : '?'} IS COALESCE(confirmed_currency_precision, currency_precision)
-      ))''';
+      ) AND $noRefundLinks) OR ($sameEffectiveAmount))''';
+    final changesRefundStatus = expected.treatment != updated.treatment ||
+        (!expected.needsReview && updated.needsReview) ||
+        (!expected.possibleDuplicate && updated.possibleDuplicate);
+    final clearsConfirmedDate = expectedCorrections?.reportDate != null &&
+        updatedCorrections?.reportDate == null;
     final changed = await _db.update('ledger_entries', {
       'selected_account_id': updated.accountId,
       'selected_treatment': updated.treatment?.name,
@@ -334,6 +375,8 @@ class LedgerRepository {
         'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
         'AND needs_review = ? AND possible_duplicate = ?$correctionWhere'
         '${changesConfirmedAmount ? unchangedPaymentAmount : ''}'
+        '${changesRefundStatus ? ' AND $noRefundLinks' : ''}'
+        '${clearsConfirmedDate ? ' AND (source_date IS NOT NULL OR $noRefundLinks)' : ''}'
         '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
         '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
         whereArgs: [id, if (expected.accountId != null) expected.accountId,
@@ -374,6 +417,7 @@ class LedgerRepository {
     final transfers = await transaction.query('ledger_transfers',
         where: transferWhere, whereArgs: [id, id]);
     final paymentComponents = await _paymentComponentRows(transaction, id);
+    final refundLinks = await _refundLinksForEntry(transaction, id);
     final peerIds = <String>{
       for (final row in duplicates)
         if (row['decision'] != 'keepBoth') row['candidate_entry_id'] as String,
@@ -394,7 +438,9 @@ class LedgerRepository {
     for (final peerId in peerIds) {
       peers[peerId] = await _peerState(transaction, peerId, transferPeers.contains(peerId));
     }
-    return DeletedLedgerEntry._(entry, duplicates, transfers, paymentComponents, peers);
+    return DeletedLedgerEntry._(
+      entry, duplicates, transfers, paymentComponents, refundLinks, peers,
+    );
   });
 
   Future<void> restoreDeletedEntry(DeletedLedgerEntry snapshot) => _atomic((transaction) async {
@@ -415,6 +461,9 @@ class LedgerRepository {
     }
     for (final row in snapshot._paymentComponents) {
       await transaction.insert('ledger_payment_components', row);
+    }
+    for (final link in snapshot._refundLinks) {
+      await _addRefundLink(transaction, link);
     }
   });
 
@@ -674,6 +723,156 @@ class LedgerRepository {
     );
     if (changed != 1) throw StateError('Transfer link has changed.');
   }
+
+  Future<void> linkRefund({
+    required String refundEntryId,
+    required String expenseEntryId,
+    LedgerPaymentComponentKind? componentKind,
+  }) => _atomic((transaction) => _addRefundLink(transaction, (
+    refundEntryId: refundEntryId,
+    expenseEntryId: expenseEntryId,
+    componentKind: componentKind,
+  )));
+
+  Future<List<RefundLink>> refundLinks() async {
+    final rows = await _db.query('ledger_refund_links');
+    return List.unmodifiable(rows.map(_refundLink));
+  }
+
+  Future<void> unlinkRefund({
+    required String refundEntryId,
+    required String expenseEntryId,
+    LedgerPaymentComponentKind? componentKind,
+  }) async {
+    final changed = await _db.delete(
+      'ledger_refund_links',
+      where: 'refund_entry_id = ? AND expense_entry_id = ? AND '
+          'component_kind ${componentKind == null ? 'IS NULL' : '= ?'}',
+      whereArgs: [refundEntryId, expenseEntryId, if (componentKind != null) componentKind.name],
+    );
+    if (changed != 1) throw StateError('Refund link has changed.');
+  }
+}
+
+RefundLink _refundLink(Map<String, Object?> row) {
+  final kind = row['component_kind'] as String?;
+  return (
+    refundEntryId: row['refund_entry_id'] as String,
+    expenseEntryId: row['expense_entry_id'] as String,
+    componentKind: kind == null ? null : LedgerPaymentComponentKind.values.byName(kind),
+  );
+}
+
+Future<List<RefundLink>> _refundLinksForEntry(DatabaseExecutor db, String id) async {
+  final rows = await db.query(
+    'ledger_refund_links',
+    where: 'refund_entry_id = ? OR expense_entry_id = ?',
+    whereArgs: [id, id],
+  );
+  return rows.map(_refundLink).toList();
+}
+
+Future<void> _addRefundLink(DatabaseExecutor db, RefundLink link) async {
+  final (refundId, expenseId, kind) =
+      (link.refundEntryId, link.expenseEntryId, link.componentKind);
+  if (refundId == expenseId) throw StateError('A refund requires a separate expense.');
+  final existing = await db.query(
+    'ledger_refund_links', where: 'refund_entry_id = ?', whereArgs: [refundId],
+  );
+  if (existing.isNotEmpty) throw StateError('Refund is already linked.');
+
+  final refund = await _eligibleRefundEndpoint(db, refundId, allowTransfer: false);
+  final expense = await _eligibleRefundEndpoint(db, expenseId, allowTransfer: kind != null);
+  final refundAmount = _paymentAmountFromRow(refund);
+  final expenseAmount = _paymentAmountFromRow(expense);
+  final expenseTreatment = expense['selected_treatment'];
+  if (refund['selected_treatment'] != LedgerEntryTreatment.refund.name ||
+      refundAmount.minorUnits <= 0 ||
+      expenseAmount.minorUnits >= 0 ||
+      (expenseTreatment != LedgerEntryTreatment.expense.name &&
+          (kind == null || expenseTreatment != LedgerEntryTreatment.transfer.name)) ||
+      refundAmount.currencyCode != expenseAmount.currencyCode ||
+      refundAmount.currencyPrecision != expenseAmount.currencyPrecision) {
+    throw StateError('Refund and expense are incompatible.');
+  }
+  if ((await _paymentComponentRows(db, refundId)).isNotEmpty) {
+    throw StateError('A refund credit cannot have a payment split.');
+  }
+  final expenseComponents = _paymentComponents(
+    await _paymentComponentRows(db, expenseId), expenseAmount,
+  );
+  final capacity = _refundCapacity(expenseAmount, expenseComponents, kind);
+  final allocated = await _allocatedRefundUnits(db, expenseId, kind);
+  if (allocated + BigInt.from(refundAmount.minorUnits) > capacity) {
+    throw StateError('Refunds exceed the selected expense.');
+  }
+  await db.insert('ledger_refund_links', {
+    'refund_entry_id': refundId,
+    'expense_entry_id': expenseId,
+    'component_kind': kind?.name,
+  });
+}
+
+Future<Map<String, Object?>> _eligibleRefundEndpoint(
+  DatabaseExecutor db,
+  String id, {
+  required bool allowTransfer,
+}) async {
+  final row = await _paymentEntryRow(db, id);
+  final duplicates = await db.query(
+    'ledger_duplicate_reviews', where: 'candidate_entry_id = ?', whereArgs: [id],
+  );
+  final ineligibleDuplicate = duplicates.isEmpty
+      ? row['possible_duplicate'] == 1
+      : duplicates.single['decision'] != DuplicateReviewDecision.keepBoth.name;
+  if (row['needs_review'] == 1 || ineligibleDuplicate ||
+      (row['confirmed_report_date'] == null && row['source_date'] == null)) {
+    throw StateError('Refund and expense must be dated and reviewed.');
+  }
+  if (!allowTransfer) {
+    final transfers = await db.query(
+      'ledger_transfers',
+      where: 'outgoing_entry_id = ? OR incoming_entry_id = ?',
+      whereArgs: [id, id],
+    );
+    if (transfers.isNotEmpty) throw StateError('A transfer cannot be used as a whole expense or refund.');
+  }
+  return row;
+}
+
+BigInt _refundCapacity(
+  MinorUnitMoney expense,
+  List<LedgerPaymentComponent> components,
+  LedgerPaymentComponentKind? kind,
+) {
+  if (kind == null && components.isEmpty) return -BigInt.from(expense.minorUnits);
+  if (kind != null) {
+    for (final component in components) {
+      if (component.kind == kind && component.isExpense) {
+        return -BigInt.from(component.amount.minorUnits);
+      }
+    }
+  }
+  throw StateError('The selected expense or payment charge is not available.');
+}
+
+Future<BigInt> _allocatedRefundUnits(
+  DatabaseExecutor db,
+  String expenseId,
+  LedgerPaymentComponentKind? kind,
+) async {
+  final rows = await db.query(
+    'ledger_refund_links',
+    where: 'expense_entry_id = ? AND component_kind ${kind == null ? 'IS NULL' : '= ?'}',
+    whereArgs: [expenseId, if (kind != null) kind.name],
+  );
+  var allocated = BigInt.zero;
+  for (final row in rows) {
+    final refundId = row['refund_entry_id'] as String;
+    final amount = await _effectivePaymentAmount(db, refundId);
+    allocated += BigInt.from(amount.minorUnits);
+  }
+  return allocated;
 }
 
 Future<List<Map<String, Object?>>> _paymentComponentRows(
@@ -688,14 +887,19 @@ Future<List<Map<String, Object?>>> _paymentComponentRows(
 Future<MinorUnitMoney> _effectivePaymentAmount(
   DatabaseExecutor db,
   String entryId,
-) async {
+) async => _paymentAmountFromRow(await _paymentEntryRow(db, entryId));
+
+Future<Map<String, Object?>> _paymentEntryRow(DatabaseExecutor db, String entryId) async {
   final rows = await db.query(
     'ledger_entries',
     where: 'id = ?',
     whereArgs: [entryId],
   );
   if (rows.isEmpty) throw StateError('Ledger entry is no longer available.');
-  final row = rows.single;
+  return rows.single;
+}
+
+MinorUnitMoney _paymentAmountFromRow(Map<String, Object?> row) {
   final confirmed = row['confirmed_amount_minor_units'] != null;
   final units = row[confirmed ? 'confirmed_amount_minor_units' : 'minor_units'];
   if (units == null) throw StateError('Ledger entry has no payment amount.');
