@@ -34,7 +34,8 @@ void main() {
     final fixture = _RuleDatabase();
     final repository = LedgerRepository(await fixture.open());
     for (final key in ['', '   ', 'Card 123456789', 'Card 1234,5678,9012,3456',
-        'Card 1234:5678:9012:3456', 'Card ending in 1234,5678', 'x' * 257]) {
+        'Card 1234:5678:9012:3456', 'Card ending in 1234,5678',
+        '(1234);5678,9012\u20223456', 'x' * 257]) {
       expect(() => LedgerCategoryRule(
         key: key, accountId: null, categoryId: 'one', origin: LedgerCategoryRuleOrigin.userWritten,
       ), throwsArgumentError);
@@ -50,6 +51,7 @@ void main() {
         LedgerCategoryRule.normalizeKey('Cafe\u0301'));
     expect(LedgerCategoryRule.normalizeKey('Form 16 2025'), 'form 16 2025');
     expect(LedgerCategoryRule.normalizeKey('Shop 2025-26'), 'shop 2025-26');
+    expect(LedgerCategoryRule.normalizeKey('Card ending in 1234'), 'card ending in 1234');
     final repository = LedgerRepository(await _RuleDatabase().open());
     await repository.createCategoryRule(LedgerCategoryRule(
       key: 'Caf\u00e9', accountId: null, categoryId: 'one',

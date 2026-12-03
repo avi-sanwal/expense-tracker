@@ -15,7 +15,7 @@ final class LedgerCategoryRule {
 
   static String normalizeKey(String key) {
     final value = unorm.nfc(key.toLowerCase()).trim().replaceAll(RegExp(r'\s+'), ' ');
-    final validationValue = value.replaceAll(RegExp(r'[,:]'), ' ');
+    final validationValue = value.replaceAll(RegExp(r'[^\p{L}\p{Nd}/]+', unicode: true), ' ');
     if (value.isEmpty || value.length > 256 ||
         containsExternalNumberInCategoryText(validationValue)) {
       throw ArgumentError('Invalid category rule key.');
