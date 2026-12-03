@@ -162,6 +162,7 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     needs_review INTEGER NOT NULL DEFAULT 0 CHECK(needs_review IN (0, 1)),
     possible_duplicate INTEGER NOT NULL DEFAULT 0 CHECK(possible_duplicate IN (0, 1)),
     selected_account_id TEXT REFERENCES ledger_accounts(id),
+    confirmed_savings_counterparty_id TEXT REFERENCES ledger_accounts(id),
     selected_treatment TEXT,
     selected_category_id TEXT REFERENCES ledger_categories(id),
     confirmed_amount_minor_units INTEGER,
@@ -400,6 +401,11 @@ class LedgerRepository {
         (!expected.possibleDuplicate && updated.possibleDuplicate);
     final clearsConfirmedDate = expectedCorrections?.reportDate != null &&
         updatedCorrections?.reportDate == null;
+    final changesSavingsDate = expectedCorrections != null &&
+        _calendarDateOrNull(expectedCorrections.reportDate) !=
+            _calendarDateOrNull(updatedCorrections!.reportDate);
+    final changesSavingsEvidence = changesTransferEvidence || changesRefundStatus ||
+        changesConfirmedAmount || changesSavingsDate;
     final changed = await _db.update('ledger_entries', {
       'selected_account_id': updated.accountId,
       'selected_treatment': updated.treatment?.name,
@@ -414,6 +420,7 @@ class LedgerRepository {
         '${changesConfirmedAmount ? unchangedPaymentAmount : ''}'
         '${changesRefundStatus ? ' AND $noRefundLinks' : ''}'
         '${clearsConfirmedDate ? ' AND (source_date IS NOT NULL OR $noRefundLinks)' : ''}'
+        '${changesSavingsEvidence ? ' AND confirmed_savings_counterparty_id IS NULL' : ''}'
         '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
         '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
         whereArgs: [id, if (expected.accountId != null) expected.accountId,
@@ -495,6 +502,7 @@ class LedgerRepository {
         await _requireRefundUnlinkedForDuplicateReview(
           transaction, row['candidate_entry_id'] as String,
         );
+        await _requireSavingsUnconfirmed(transaction, row['candidate_entry_id'] as String);
       }
       await transaction.insert('ledger_duplicate_reviews', row);
     }
@@ -509,6 +517,10 @@ class LedgerRepository {
     }
     for (final link in snapshot._refundLinks) {
       await _addRefundLink(transaction, link);
+    }
+    final counterparty = snapshot._entry['confirmed_savings_counterparty_id'] as String?;
+    if (counterparty != null) {
+      await _validateSavingsCounterparty(transaction, snapshot._entry, counterparty);
     }
   });
 
@@ -797,6 +809,7 @@ class LedgerRepository {
     required String originalEntryId,
   }) => _atomic((transaction) async {
     await _requireRefundUnlinkedForDuplicateReview(transaction, candidateEntryId);
+    await _requireSavingsUnconfirmed(transaction, candidateEntryId);
     await transaction.insert('ledger_duplicate_reviews', {
       'candidate_entry_id': candidateEntryId,
       'original_entry_id': originalEntryId,
@@ -858,6 +871,7 @@ class LedgerRepository {
     required DuplicateReviewDecision decision,
   }) => _atomic((transaction) async {
     await _requireRefundUnlinkedForDuplicateReview(transaction, candidateEntryId);
+    await _requireSavingsUnconfirmed(transaction, candidateEntryId);
     final changed = await transaction.update(
       'ledger_duplicate_reviews',
       {'decision': null},
@@ -882,6 +896,48 @@ class LedgerRepository {
       outgoingEntryId: row['outgoing_entry_id'] as String,
       incomingEntryId: row['incoming_entry_id'] as String,
     )).toList();
+  }
+
+  Future<Map<String, String>> savingsCounterparties() async {
+    final rows = await _db.query('ledger_entries',
+      columns: ['id', 'confirmed_savings_counterparty_id'],
+      where: 'confirmed_savings_counterparty_id IS NOT NULL');
+    return Map.unmodifiable({for (final row in rows)
+      row['id'] as String: row['confirmed_savings_counterparty_id'] as String});
+  }
+
+  Future<void> confirmSavingsCounterparty({
+    required String entryId,
+    required String counterpartyAccountId,
+    required LedgerSelections expected,
+    required MinorUnitMoney expectedAmount,
+    required DateTime expectedReportDate,
+  }) => _atomic((db) async {
+    final row = await _paymentEntryRow(db, entryId);
+    if (row['selected_account_id'] != expected.accountId ||
+        row['selected_treatment'] != expected.treatment?.name ||
+        row['selected_category_id'] != expected.categoryId ||
+        row['needs_review'] != (expected.needsReview ? 1 : 0) ||
+        row['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0) ||
+        row['confirmed_savings_counterparty_id'] != null ||
+        _moneyValue(_paymentAmountFromRow(row)) != _moneyValue(expectedAmount) ||
+        _reportDateFromRow(row) != _calendarDate(expectedReportDate)) {
+      throw StateError('Savings entry has changed.');
+    }
+    await _validateSavingsCounterparty(db, row, counterpartyAccountId);
+    final changed = await db.update('ledger_entries',
+      {'confirmed_savings_counterparty_id': counterpartyAccountId},
+      where: 'id = ? AND confirmed_savings_counterparty_id IS NULL', whereArgs: [entryId]);
+    if (changed != 1) throw StateError('Savings entry has changed.');
+  });
+
+  Future<void> clearSavingsCounterparty({required String entryId,
+    required String expectedCounterpartyAccountId}) async {
+    final changed = await _db.update('ledger_entries',
+      {'confirmed_savings_counterparty_id': null},
+      where: 'id = ? AND confirmed_savings_counterparty_id = ?',
+      whereArgs: [entryId, expectedCounterpartyAccountId]);
+    if (changed != 1) throw StateError('Savings confirmation has changed.');
   }
 
   Future<void> unlinkTransfer({
@@ -1029,6 +1085,7 @@ Future<List<RefundLink>> _refundLinksForEntry(DatabaseExecutor db, String id) as
 
 Future<void> _addTransferLink(DatabaseExecutor db, TransferLink link) async {
   for (final id in [link.outgoingEntryId, link.incomingEntryId]) {
+    await _requireSavingsUnconfirmed(db, id);
     final refunds = await _refundLinksForEntry(db, id);
     if (refunds.any((refund) =>
         refund.refundEntryId == id || refund.componentKind == null)) {
@@ -1040,6 +1097,53 @@ Future<void> _addTransferLink(DatabaseExecutor db, TransferLink link) async {
     'incoming_entry_id': link.incomingEntryId,
   });
 }
+
+Future<void> _requireSavingsUnconfirmed(DatabaseExecutor db, String id) async {
+  final row = await _paymentEntryRow(db, id);
+  if (row['confirmed_savings_counterparty_id'] != null) {
+    throw StateError('Clear the savings confirmation first.');
+  }
+}
+
+Future<void> _validateSavingsCounterparty(DatabaseExecutor db, Map<String, Object?> row, String counterpartyId) async {
+  final id = row['id'] as String;
+  final accountId = row['selected_account_id'] as String?;
+  if (accountId == null || accountId == counterpartyId ||
+      row['selected_treatment'] != LedgerEntryTreatment.transfer.name || row['needs_review'] != 0 ||
+      _reportDateFromRow(row) == null) {
+    throw StateError('Savings entry is not eligible.');
+  }
+  final amount = _paymentAmountFromRow(row);
+  if (amount.minorUnits == 0) throw StateError('Savings entry is not eligible.');
+  final duplicates = await db.query('ledger_duplicate_reviews', where: 'candidate_entry_id = ?', whereArgs: [id]);
+  if (duplicates.isEmpty ? row['possible_duplicate'] == 1 : duplicates.single['decision'] != DuplicateReviewDecision.keepBoth.name) {
+    throw StateError('Savings entry is not eligible.');
+  }
+  final transfers = await db.query('ledger_transfers', where: 'outgoing_entry_id = ? OR incoming_entry_id = ?', whereArgs: [id, id]);
+  if (transfers.isNotEmpty) throw StateError('Savings entry already has a transfer link.');
+  final source = await db.query('ledger_accounts', where: 'id = ?', whereArgs: [accountId]);
+  final destination = await db.query('ledger_accounts', where: 'id = ?', whereArgs: [counterpartyId]);
+  if (source.length != 1 || destination.length != 1 ||
+      source.single['currency'] != amount.currencyCode || destination.single['currency'] != amount.currencyCode) {
+    throw StateError('Savings accounts are incompatible.');
+  }
+  bool savings(Map<String, Object?> account) => account['type'] == AccountType.fixedDeposit.name || account['type'] == AccountType.investment.name;
+  if (savings(source.single) == savings(destination.single)) {
+    throw StateError('Savings accounts are incompatible.');
+  }
+}
+
+String? _reportDateFromRow(Map<String, Object?> row) {
+  final confirmed = row['confirmed_report_date'] as String?;
+  if (confirmed != null) return confirmed;
+  final source = row['source_date'] as String?;
+  if (source == null) return null;
+  var date = DateTime.parse(source);
+  if (row['source_date_precision'] == LedgerEntryDatePrecision.instant.name) date = date.toLocal();
+  return _calendarDate(date);
+}
+
+String? _calendarDateOrNull(DateTime? date) => date == null ? null : _calendarDate(date);
 
 Future<void> _requireRefundUnlinkedForDuplicateReview(
   DatabaseExecutor db,

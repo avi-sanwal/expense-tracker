@@ -196,7 +196,7 @@ void main() {
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM ledger_entries')) {
-            if (sql.contains('WHERE id IN (')) {
+            if (sql.contains('WHERE id IN (') || sql.contains('WHERE id = ?')) {
               return rows.where((row) => values.contains(row['id'])).toList();
             }
             historicalReads.add(sql);
