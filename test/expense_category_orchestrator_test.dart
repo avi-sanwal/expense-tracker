@@ -101,8 +101,8 @@ void main() {
     final unknown = await resolveExpenseCategoryWithMerchant(
       treatment: LedgerEntryTreatment.expense, merchantKey: _merchant,
       merchantCatalog: catalog(mapping: _unknown),
-      sourceMcc: TrustedSourceMcc(mcc), mccMap: mccMap,
       savedProposalId: 'local-proposal',
+      mccMap: mccMap,
       lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
     );
     expect(unknown.categoryId, isNull);
@@ -130,13 +130,81 @@ void main() {
     expect(requests, isEmpty);
   });
 
+  test('missing MCC map keeps local results and prevents an otherwise eligible lookup', () async {
+    final requests = <String>[];
+    final lookup = fakeLookup(requests);
+    for (final code in [null, TrustedSourceMcc(mcc)]) {
+      final unresolved = await resolveExpenseCategoryWithMerchant(
+        treatment: LedgerEntryTreatment.expense,
+        merchantKey: _merchant,
+        merchantCatalog: catalog(),
+        sourceMcc: code,
+        lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
+      );
+      expect(unresolved.categoryId, isNull);
+      expect(unresolved.needsReview, isTrue);
+    }
+    final local = await resolveExpenseCategoryWithMerchant(
+      treatment: LedgerEntryTreatment.expense,
+      merchantKey: _merchant,
+      merchantCatalog: catalog(mapping: categoryId),
+      sourceMcc: TrustedSourceMcc(mcc),
+      lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
+    );
+    expect(local.categoryId, categoryId);
+    expect(local.needsReview, isFalse);
+    expect(requests, isEmpty);
+  });
+
+  test('unknown verified UUID keeps applicable bundled category in Review', () async {
+    final requests = <String>[];
+    final lookup = fakeLookup(requests);
+    final result = await resolveExpenseCategoryWithMerchant(
+      treatment: LedgerEntryTreatment.expense,
+      merchantKey: _merchant,
+      merchantCatalog: catalog(mapping: _unknown),
+      applicableBundledCategoryIds: [categoryId],
+      sourceMcc: TrustedSourceMcc(mcc), mccMap: mccMap,
+      lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
+    );
+    expect(result.categoryId, categoryId);
+    expect(result.localSource, ExpenseCategorySource.bundled);
+    expect(result.reviewReason, ExpenseCategoryReviewReason.unknownVerifiedCategory);
+    expect(requests, isEmpty);
+  });
+
+  test('unknown verified UUID keeps trusted MCC in Review unless explicitly resolved', () async {
+    final requests = <String>[];
+    final lookup = fakeLookup(requests);
+    final merchantCatalog = catalog(mapping: _unknown);
+    final result = await resolveExpenseCategoryWithMerchant(
+      treatment: LedgerEntryTreatment.expense,
+      merchantKey: _merchant, merchantCatalog: merchantCatalog,
+      sourceMcc: TrustedSourceMcc(mcc), mccMap: mccMap,
+      lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
+    );
+    expect(result.categoryId, mccMap.categoryUuidFor(mcc));
+    expect(result.localSource, ExpenseCategorySource.mcc);
+    expect(result.reviewReason, ExpenseCategoryReviewReason.unknownVerifiedCategory);
+    final explicit = await resolveExpenseCategoryWithMerchant(
+      treatment: LedgerEntryTreatment.expense,
+      merchantKey: _merchant, merchantCatalog: merchantCatalog,
+      selectedCategoryId: 'explicit-category',
+      sourceMcc: TrustedSourceMcc(mcc), mccMap: mccMap,
+      lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
+    );
+    expect(explicit.categoryId, 'explicit-category');
+    expect(explicit.needsReview, isFalse);
+    expect(requests, isEmpty);
+  });
+
   test('allowed known single merchants use accepted or verified results before a saved proposal', () async {
     final requests = <String>[];
     for (final mappingStatus in MerchantMappingStatus.values) {
       final lookup = fakeLookup(requests, status: mappingStatus.name);
       final result = await resolveExpenseCategoryWithMerchant(
         treatment: LedgerEntryTreatment.expense, merchantKey: _merchant,
-        merchantCatalog: catalog(), savedProposalId: 'local-proposal',
+        merchantCatalog: catalog(), savedProposalId: 'local-proposal', mccMap: mccMap,
         lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
       );
       expect(result.categoryId, categoryId);
@@ -153,7 +221,7 @@ void main() {
       final lookup = fakeLookup(requests, code: status, mappedCategory: _unknown);
       final result = await resolveExpenseCategoryWithMerchant(
         treatment: LedgerEntryTreatment.expense, merchantKey: _merchant,
-        merchantCatalog: catalog(), savedProposalId: 'local-proposal',
+        merchantCatalog: catalog(), savedProposalId: 'local-proposal', mccMap: mccMap,
         lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
       );
       expect(result.categoryId, isNull);
@@ -174,7 +242,7 @@ void main() {
     ]) {
       final result = await resolveExpenseCategoryWithMerchant(
         treatment: LedgerEntryTreatment.expense, merchantKey: alias,
-        merchantCatalog: catalog(mode: mode),
+        merchantCatalog: catalog(mode: mode), mccMap: mccMap,
         lookupOptedIn: optedIn, lookupAllowed: allowed, lookup: lookup.lookup,
       );
       expect(result.categoryId, isNull);

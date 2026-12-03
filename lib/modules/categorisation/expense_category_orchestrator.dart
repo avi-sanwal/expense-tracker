@@ -69,15 +69,29 @@ Future<ExpenseCategoryDecision> resolveExpenseCategoryWithMerchant({
     merchantKey: merchantKey,
     accountId: accountId,
     approvedRules: approvedRules,
-    applicableBundledCategoryIds: unknownVerifiedCategory
-        ? const []
-        : [
-            ...applicableBundledCategoryIds,
-            if (verifiedCategory != null) verifiedCategory,
-          ],
-    sourceMcc: unknownVerifiedCategory ? null : sourceMcc,
+    applicableBundledCategoryIds: [
+      ...applicableBundledCategoryIds,
+      if (verifiedCategory != null) verifiedCategory,
+    ],
+    sourceMcc: mccMap == null ? null : sourceMcc,
     mccMap: mccMap,
   );
+
+  final hasExplicitDecision = switch (local.source) {
+    ExpenseCategorySource.correction ||
+    ExpenseCategorySource.scopedRule ||
+    ExpenseCategorySource.globalRule => true,
+    _ => false,
+  };
+  if (unknownVerifiedCategory && !hasExplicitDecision &&
+      local.source != ExpenseCategorySource.ambiguous) {
+    return ExpenseCategoryDecision._(
+      categoryId: local.categoryId,
+      localSource: local.source,
+      proposalId: local.categoryId == null ? savedProposalId : null,
+      reviewReason: ExpenseCategoryReviewReason.unknownVerifiedCategory,
+    );
+  }
 
   if (local.source != ExpenseCategorySource.unresolved) {
     return ExpenseCategoryDecision._(
@@ -89,15 +103,7 @@ Future<ExpenseCategoryDecision> resolveExpenseCategoryWithMerchant({
     );
   }
 
-  if (unknownVerifiedCategory) {
-    return ExpenseCategoryDecision._(
-      localSource: local.source,
-      proposalId: savedProposalId,
-      reviewReason: ExpenseCategoryReviewReason.unknownVerifiedCategory,
-    );
-  }
-
-  if (lookupOptedIn && lookupAllowed && lookup != null && merchant != null &&
+  if (mccMap != null && lookupOptedIn && lookupAllowed && lookup != null && merchant != null &&
       merchant.mode == MerchantCategoryMode.single) {
     final result = await lookup(merchant, optedIn: true);
     if (result.status == MerchantLookupStatus.found && result.categoryId != null &&
