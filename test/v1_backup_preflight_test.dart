@@ -102,7 +102,8 @@ void main() {
       'id': 'account-2', 'type': 'bankSavings', 'currency': 'INR',
       'institution': null, 'alias': 'Savings', 'suffix': '5678',
     });
-    final entries = graph['entries'] as List;
+    final entries = List<Object?>.of(graph['entries'] as List);
+    graph['entries'] = entries;
     final outgoing = entries.single as Map;
     outgoing['amount'] = {'minor_units': '-1000', 'currency_code': 'INR', 'currency_precision': 2};
     outgoing['selected_treatment'] = 'transfer';
