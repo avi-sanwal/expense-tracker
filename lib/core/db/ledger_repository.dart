@@ -375,6 +375,7 @@ class LedgerRepository {
     LedgerCorrections? updatedCorrections,
     bool? expectedCategoryOverride,
     bool? updatedCategoryOverride,
+    ({String? categoryId})? expectedAutomaticCategory,
   }) async {
     if ((expectedCorrections == null) != (updatedCorrections == null)) {
       throw ArgumentError('Expected and updated corrections must be supplied together.');
@@ -433,6 +434,7 @@ class LedgerRepository {
         'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
         'AND needs_review = ? AND possible_duplicate = ?'
         '${expectedCategoryOverride == null ? '' : ' AND category_override = ?'}$correctionWhere'
+        '${expectedAutomaticCategory == null ? '' : expectedAutomaticCategory.categoryId == null ? ' AND automatic_category_id IS NULL' : ' AND automatic_category_id = ?'}'
         '${changesConfirmedAmount ? unchangedPaymentAmount : ''}'
         '${changesRefundStatus ? ' AND $noRefundLinks' : ''}'
         '${clearsConfirmedDate ? ' AND (source_date IS NOT NULL OR $noRefundLinks)' : ''}'
@@ -446,6 +448,7 @@ class LedgerRepository {
           expected.possibleDuplicate ? 1 : 0,
           if (expectedCategoryOverride != null) expectedCategoryOverride ? 1 : 0,
           ...expectedValues.values.where((value) => value != null),
+          if (expectedAutomaticCategory?.categoryId != null) expectedAutomaticCategory!.categoryId,
           if (changesConfirmedAmount && updatedAmount != null) ...[
             updatedAmount.minorUnits,
             updatedAmount.currencyCode,

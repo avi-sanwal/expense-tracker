@@ -66,6 +66,39 @@ void main() {
         expectedCategoryOverride: true, updatedCategoryOverride: false);
     expect((await repository.entries()).single.hasCategoryOverride, isFalse);
   });
+
+  test('suggestion acceptance rejects stale automatic category and treatment', () async {
+    final fixture = _CategoryDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    const expected = (accountId: null, treatment: LedgerEntryTreatment.expense,
+      categoryId: null, needsReview: false, possibleDuplicate: false);
+    const updated = (accountId: null, treatment: LedgerEntryTreatment.expense,
+      categoryId: 'suggested', needsReview: false, possibleDuplicate: false);
+    Future<void> apply(String? automatic) => repository.updateSelections(
+      id: 'entry', expected: expected, updated: updated,
+      expectedCategoryOverride: false, updatedCategoryOverride: true,
+      expectedAutomaticCategory: (categoryId: automatic));
+
+    fixture.row['automatic_category_id'] = 'new automatic';
+    await expectLater(apply(null), throwsStateError);
+    expect(fixture.row['category_override'], 0);
+    await expectLater(apply('old automatic'), throwsStateError);
+    fixture.row['selected_treatment'] = 'income';
+    await expectLater(apply('new automatic'), throwsStateError);
+    fixture.row['selected_treatment'] = 'expense';
+    fixture.row['category_override'] = 1;
+    await expectLater(apply('new automatic'), throwsStateError);
+    fixture.row['category_override'] = 0;
+    await apply('new automatic');
+    expect(fixture.row['selected_category_id'], 'suggested');
+    expect(fixture.row['automatic_category_id'], 'new automatic');
+    expect(fixture.row['category_override'], 1);
+    fixture.row['selected_category_id'] = null;
+    fixture.row['category_override'] = 0;
+    fixture.row['automatic_category_id'] = null;
+    await apply(null);
+    expect(fixture.row['selected_category_id'], 'suggested');
+  });
 }
 
 class _CategoryDatabase {
@@ -106,6 +139,8 @@ class _CategoryDatabase {
               if (row['selected_category_id'] != null || row['needs_review'] != values[index++] ||
                   row['possible_duplicate'] != values[index++]) return 0;
               if (sql.contains('AND category_override = ?') && row['category_override'] != values[index++]) return 0;
+              if (sql.contains('AND automatic_category_id IS NULL') && row['automatic_category_id'] != null) return 0;
+              if (sql.contains('AND automatic_category_id = ?') && row['automatic_category_id'] != values[index++]) return 0;
             } else if (sql.contains("selected_treatment = 'expense'")) {
               if (row['selected_treatment'] != 'expense') return 0;
               final old = sql.contains('automatic_category_id IS NULL') ? null : values[index++];
