@@ -141,7 +141,9 @@ class AlertParser {
 
     final hasSingleAmount = amountMatches.length == 1;
     final exactInrAmount = hasSingleAmount ? _exactInrAmount(text, amtMatch) : null;
-    final direction = hasSingleAmount ? _movementDirection(text, amtMatch) : null;
+    final direction = exactInrAmount == null
+        ? null
+        : _movementDirection(text, amtMatch);
     final evidence = exactInrAmount == null && direction == null
         ? null
         : ParsedAlertEvidence(

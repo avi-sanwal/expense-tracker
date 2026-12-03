@@ -56,13 +56,12 @@ void main() {
     expect(alert?.evidence?.direction, isNull);
   });
 
-  test('alert evidence does not trust an amount truncated at fractional paise', () {
+  test('alert evidence stays unresolved for fractional paise', () {
     final alert = AlertParser.parseText('Rs. 1.234 debited towards HOTEL');
 
     expect(alert, isNotNull);
     expect(alert!.amount, 1.23);
-    expect(alert.evidence?.exactInrAmount, isNull);
-    expect(alert.evidence?.direction, AlertMovementDirection.debit);
+    expect(alert.evidence, isNull);
   });
 
   test('alert evidence leaves conflicting debit and credit direction unresolved', () {
