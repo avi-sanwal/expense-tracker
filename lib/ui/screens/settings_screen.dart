@@ -4,6 +4,7 @@ import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../widgets/notification_setup.dart';
+import '../widgets/merchant_choices.dart';
 import '../widgets/offline_model_card.dart';
 import 'category_rules_screen.dart';
 import 'accounts_screen.dart';
@@ -16,6 +17,7 @@ class SettingsScreen extends StatefulWidget {
   final String? telemetryRecipient;
   final Future<void> Function(bool enabled)? onTelemetryChanged;
   final VoidCallback onUpdated;
+  final MerchantFeaturesAvailability merchantAvailability;
 
   const SettingsScreen({
     super.key,
@@ -25,6 +27,7 @@ class SettingsScreen extends StatefulWidget {
     this.telemetryEnabled = false,
     this.telemetryRecipient,
     this.onTelemetryChanged,
+    this.merchantAvailability = const MerchantFeaturesAvailability(),
   });
 
   @override
@@ -150,6 +153,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (widget.merchantAvailability.available) ...[
+          MerchantChoices(availability: widget.merchantAvailability),
+          const SizedBox(height: 16),
+        ],
         const Text('Expense Targets', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         Card(
