@@ -56,6 +56,7 @@ void main() {
     expect(find.text('Share merchant corrections'), findsOneWidget);
     expect(find.textContaining('example.invalid'), findsWidgets);
     expect(find.textContaining('preview'), findsWidgets);
+    expect(find.text('When enough reports agree, the category may appear in live lookups before a maintainer verifies it.'), findsOneWidget);
     final radio = tester.widgetList<RadioListTile<MerchantChoice>>(find.byType(RadioListTile<MerchantChoice>));
     expect(radio.every((tile) => tile.groupValue == null), isTrue);
     await tester.tap(find.text('Allow').first);

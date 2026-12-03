@@ -109,13 +109,14 @@ final class _MerchantChoicesState extends State<MerchantChoices> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const Text('These choices are optional. You can change them in Settings.'),
       if (widget.availability.lookup) ...[
-        const Semantics(header: true, child: Text('Live merchant lookup')),
+        Semantics(header: true, child: const Text('Live merchant lookup')),
         Text('When an eligible merchant is unresolved, send its public catalog identifier to $recipient to look up a category. No transaction details or private names are sent. The service can see your network address.'),
         _choices(_lookup, lookup: true),
       ],
       if (widget.availability.sharing) ...[
-        const Semantics(header: true, child: Text('Share merchant corrections')),
+        Semantics(header: true, child: const Text('Share merchant corrections')),
         Text('Preview and choose whether to share a public merchant identifier and built-in category with $recipient each time. Reports are recorded immediately. No private categories or transaction details are sent.'),
+        const Text('When enough reports agree, the category may appear in live lookups before a maintainer verifies it.'),
         _choices(_sharing, lookup: false),
       ],
       if (_loading) const LinearProgressIndicator(semanticsLabel: 'Loading merchant choices'),
