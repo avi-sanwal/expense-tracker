@@ -44,8 +44,8 @@ void main() {
     expect(find.text('Set up accounts'), findsOneWidget);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Set spending targets'), findsOneWidget);
-    expect(savedStep, SetupStep.targets);
+    expect(find.text('Import a statement'), findsOneWidget);
+    expect(savedStep, SetupStep.statement);
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
     expect(savedStep, SetupStep.accounts);
@@ -54,6 +54,6 @@ void main() {
     expect(find.text('Set up accounts'), findsOneWidget);
     await tester.tap(find.text('Skip accounts'));
     await tester.pumpAndSettle();
-    expect(savedStep, SetupStep.targets);
+    expect(savedStep, SetupStep.statement);
   });
 }

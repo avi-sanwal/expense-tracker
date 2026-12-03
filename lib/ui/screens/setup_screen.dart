@@ -9,6 +9,7 @@ import '../../modules/ingestion/alert_parser.dart';
 import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
 import 'accounts_screen.dart';
+import 'import_screen.dart';
 
 typedef SetupCompletion = Future<void> Function({
   required double monthlyLimit,
@@ -317,6 +318,22 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     ],
   );
 
+  Widget _statement() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('Optionally import a statement from this device. You can preview transactions before importing and review them in Recent Activity after setup.'),
+      OutlinedButton(
+        onPressed: _saving ? null : () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Import statement')),
+            body: ImportScreen(onImported: () {}),
+          )),
+        ),
+        child: const Text('Choose statement'),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -334,7 +351,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Step ${_step.index + 1} of 6', style: theme.textTheme.labelMedium),
+                    Text('Step ${_step.index + 1} of 7', style: theme.textTheme.labelMedium),
                     const SizedBox(height: 8),
                     Semantics(
                       header: true,
@@ -345,6 +362,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                           SetupStep.notifications => 'Notification access',
                           SetupStep.assistance => 'Choose assistance',
                           SetupStep.accounts => 'Set up accounts',
+                          SetupStep.statement => 'Import a statement',
                           SetupStep.targets => 'Set spending targets',
                           SetupStep.options => 'Choose optional features',
                         },
@@ -357,6 +375,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       SetupStep.notifications => _notifications(),
                       SetupStep.assistance => _assistance(),
                       SetupStep.accounts => _accounts(),
+                      SetupStep.statement => _statement(),
                       SetupStep.targets => _budgetFields(),
                       SetupStep.options => _options(context),
                     },
@@ -376,7 +395,8 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                         SetupStep.welcome => () => _move(SetupStep.notifications),
                         SetupStep.notifications => () => _move(SetupStep.assistance),
                         SetupStep.assistance => _assistanceChoice == null ? null : () => _move(SetupStep.accounts),
-                        SetupStep.accounts => () => _move(SetupStep.targets),
+                        SetupStep.accounts => () => _move(SetupStep.statement),
+                        SetupStep.statement => () => _move(SetupStep.targets),
                         SetupStep.targets => () => _move(SetupStep.options, saveTargets: true),
                         SetupStep.options => () => _finish(useExistingLimits: false),
                       },
@@ -395,8 +415,13 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       ),
                     if (_step == SetupStep.accounts)
                       TextButton(
-                        onPressed: _saving ? null : () => _move(SetupStep.targets),
+                        onPressed: _saving ? null : () => _move(SetupStep.statement),
                         child: const Text('Skip accounts'),
+                      ),
+                    if (_step == SetupStep.statement)
+                      TextButton(
+                        onPressed: _saving ? null : () => _move(SetupStep.targets),
+                        child: const Text('Skip statement'),
                       ),
                     TextButton(
                       onPressed: _saving ? null : () => _finish(useExistingLimits: true),
