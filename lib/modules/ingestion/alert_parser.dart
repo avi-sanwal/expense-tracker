@@ -91,6 +91,18 @@ class AlertParser {
   static Future<void> setNotificationApps(Set<String> packages) =>
       _controlChannel.invokeMethod<void>('setNotificationApps', packages.toList());
 
+  static Future<List<String>> getSelectedNotificationAppLabels() async {
+    final labels = await _controlChannel.invokeListMethod<String>('getSelectedNotificationAppLabels');
+    if (labels == null) throw PlatformException(code: 'invalid_response');
+    return labels;
+  }
+
+  static Future<bool> hasNotificationAccess() async {
+    final granted = await _controlChannel.invokeMethod<bool>('hasNotificationAccess');
+    if (granted == null) throw PlatformException(code: 'invalid_response');
+    return granted;
+  }
+
   static Future<String?> openNotificationSettings() async {
     try {
       await _controlChannel.invokeMethod('openNotificationSettings');

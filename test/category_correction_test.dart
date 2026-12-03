@@ -31,7 +31,7 @@ void main() {
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM app_preferences')) {
-            return [{'setup_completed': 1, 'telemetry_endpoint': receiver}];
+            return [{'setup_completed': 1, 'setup_step': 'welcome', 'telemetry_endpoint': receiver}];
           }
           if (sql.contains('FROM transactions')) {
             throw StateError('Unexpected transaction query: $sql');

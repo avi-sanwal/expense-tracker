@@ -114,6 +114,7 @@ class AppDatabase {
       CREATE TABLE app_preferences (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         setup_completed INTEGER NOT NULL CHECK (setup_completed IN (0, 1)),
+        setup_step TEXT NOT NULL DEFAULT 'welcome' CHECK (setup_step IN ('welcome', 'notifications', 'targets', 'options')),
         telemetry_endpoint TEXT
       )
     ''');
@@ -131,7 +132,33 @@ class AppDatabase {
     return AppPreferences(
       setupCompleted: row['setup_completed'] == 1,
       telemetryEnabled: endpoint != null && row['telemetry_endpoint'] == endpoint.toString(),
+      setupStep: SetupStep.values.byName(row['setup_step'] as String),
     );
+  }
+
+  Future<void> saveSetupProgress({
+    required SetupStep step,
+    double? monthlyLimit,
+    double? yearlyLimit,
+  }) async {
+    if ((monthlyLimit == null) != (yearlyLimit == null) ||
+        (monthlyLimit != null && (!monthlyLimit.isFinite || monthlyLimit <= 0 ||
+            !yearlyLimit!.isFinite || yearlyLimit <= 0))) {
+      throw ArgumentError('Spending limits must be finite positive amounts.');
+    }
+    final db = await database;
+    await db.transaction((transaction) async {
+      if (monthlyLimit != null) {
+        await transaction.update('targets', {
+          'monthly_limit': monthlyLimit,
+          'yearly_limit': yearlyLimit,
+        }, where: 'id = 1');
+      }
+      final changed = await transaction.update('app_preferences', {
+        'setup_step': step.name,
+      }, where: 'id = 1 AND setup_completed = 0');
+      if (changed != 1) throw StateError('Setup is no longer in progress.');
+    });
   }
 
   String? _requestedTelemetryEndpoint(bool enabled) {

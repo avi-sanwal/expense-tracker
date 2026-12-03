@@ -1,7 +1,12 @@
 package com.expenselog
 
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -14,13 +19,34 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.expenselog/notifications_control")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "hasNotificationAccess" -> {
+                        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                            manager.isNotificationListenerAccessGranted(
+                                ComponentName(this, NotificationCaptureService::class.java),
+                            )
+                        } else {
+                            packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+                        }
+                        result.success(granted)
+                    }
                     "openNotificationSettings" -> {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         result.success(true)
                     }
+                    "getSelectedNotificationAppLabels" -> {
+                        val labels = selectedNotificationPackages().map { packageName ->
+                            try {
+                                val application = packageManager.getApplicationInfo(packageName, 0)
+                                packageManager.getApplicationLabel(application).toString()
+                            } catch (_: PackageManager.NameNotFoundException) {
+                                packageName
+                            }
+                        }.sortedBy { it.lowercase() }
+                        result.success(labels)
+                    }
                     "getNotificationApps" -> {
-                        val selected = getSharedPreferences(NotificationCaptureService.PREFERENCES, MODE_PRIVATE)
-                            .getStringSet(NotificationCaptureService.ALLOWED_PACKAGES, emptySet()) ?: emptySet()
+                        val selected = selectedNotificationPackages()
                         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                         val apps = packageManager.queryIntentActivities(launcherIntent, 0)
                             .distinctBy { it.activityInfo.packageName }
@@ -65,4 +91,8 @@ class MainActivity : FlutterActivity() {
                 }
             })
     }
+
+    private fun selectedNotificationPackages(): Set<String> =
+        getSharedPreferences(NotificationCaptureService.PREFERENCES, MODE_PRIVATE)
+            .getStringSet(NotificationCaptureService.ALLOWED_PACKAGES, emptySet())?.toSet() ?: emptySet()
 }
