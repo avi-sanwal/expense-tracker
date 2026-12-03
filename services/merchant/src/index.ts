@@ -10,10 +10,26 @@ export default {
     if (!url.pathname.startsWith('/v1/merchants/')) {
       return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
     }
-    const match = /^\/v1\/merchants\/([0-9a-f]{64})$/.exec(url.pathname);
-    if (request.method !== 'GET' || !match || url.search || request.body !== null) {
+    if (request.method !== 'POST' || url.pathname !== '/v1/merchants/lookup' || url.search ||
+        request.headers.get('content-type')?.trim().toLowerCase() !== 'text/plain' || request.body === null) {
       return response('{"error":"invalid request"}', 400);
     }
+    const reader = request.body.getReader();
+    let digest = '';
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        if (digest.length + chunk.value.length > 64) {
+          await reader.cancel();
+          return response('{"error":"invalid request"}', 400);
+        }
+        for (const byte of chunk.value) digest += String.fromCharCode(byte);
+      }
+    } catch {
+      return response('{"error":"invalid request"}', 400);
+    }
+    if (!/^[0-9a-f]{64}$/.test(digest)) return response('{"error":"invalid request"}', 400);
     try {
       const result = await env.DB.prepare(`
         SELECT r.category_id, r.state, r.revision
@@ -23,7 +39,7 @@ export default {
           AND r.scope = c.scope AND r.revision = c.revision
         WHERE m.digest = ?
         LIMIT 2
-      `).bind(match[1]).all<Mapping>();
+      `).bind(digest).all<Mapping>();
       if (result.results.length !== 1) return response('{"error":"not found"}', 404);
       const row = result.results[0];
       if ((row.state !== 'accepted' && row.state !== 'verified') ||

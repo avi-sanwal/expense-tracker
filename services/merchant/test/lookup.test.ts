@@ -3,7 +3,8 @@ import { beforeAll, expect, it } from 'vitest';
 import worker from '../src/index';
 
 const digest = 'a'.repeat(64);
-const endpoint = `https://example.invalid/v1/merchants/${digest}`;
+const endpoint = 'https://example.invalid/v1/merchants/lookup';
+const lookup = (value: string) => SELF.fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: value });
 const categoryA = '11111111-1111-4111-8111-111111111111';
 const categoryB = '22222222-2222-4222-8222-222222222222';
 
@@ -19,10 +20,10 @@ beforeAll(async () => {
 
 it('reads the current committed revision and never writes', async () => {
   const before = await counts();
-  const miss = await SELF.fetch(endpoint);
+  const miss = await lookup(digest);
   expect(miss.status).toBe(404);
   expect(miss.headers.get('cache-control')).toBe('no-store');
-  const unknown = await SELF.fetch(`https://example.invalid/v1/merchants/${'b'.repeat(64)}`);
+  const unknown = await lookup('b'.repeat(64));
   expect(unknown.status).toBe(404);
   expect(await unknown.text()).toBe(await miss.clone().text());
   expect(await counts()).toEqual(before);
@@ -30,7 +31,7 @@ it('reads the current committed revision and never writes', async () => {
     .bind('lookup-merchant', 'scope-one', 1, categoryA, 'accepted', 'policy', JSON.stringify({ [categoryA]: 5 })).run();
   await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('lookup-merchant', 'scope-one', 1).run();
   const beforeHit = await counts();
-  const hit = await SELF.fetch(endpoint);
+  const hit = await lookup(digest);
   expect(hit.status).toBe(200);
   expect(hit.headers.get('cache-control')).toBe('no-store');
   expect(await hit.json()).toEqual({ categoryId: categoryA, status: 'accepted', revision: 1 });
@@ -38,29 +39,46 @@ it('reads the current committed revision and never writes', async () => {
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, candidate_revision, evidence_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind('lookup-merchant', 'scope-one', 2, categoryA, 'verified', 1, 'evidence').run();
   await env.DB.prepare('UPDATE current_mappings SET revision = ? WHERE merchant_id = ? AND scope = ?').bind(2, 'lookup-merchant', 'scope-one').run();
-  expect(await (await SELF.fetch(endpoint)).json()).toEqual({ categoryId: categoryA, status: 'verified', revision: 2 });
+  expect(await (await lookup(digest)).json()).toEqual({ categoryId: categoryA, status: 'verified', revision: 2 });
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind('lookup-merchant', 'scope-two', 1, categoryB, 'accepted', 'policy', JSON.stringify({ [categoryB]: 5 })).run();
   await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('lookup-merchant', 'scope-two', 1).run();
-  const ambiguous = await SELF.fetch(endpoint);
+  const ambiguous = await lookup(digest);
   expect(ambiguous.status).toBe(404);
   expect(await ambiguous.text()).toBe(await miss.text());
   await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
     .bind('lookup-revoke-two', 'lookup-merchant', 'scope-two', 1, 'revoked').run();
-  expect((await SELF.fetch(endpoint)).status).toBe(200);
+  expect((await lookup(digest)).status).toBe(200);
   await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
     .bind('lookup-revoke-one', 'lookup-merchant', 'scope-one', 2, 'revoked').run();
-  expect((await SELF.fetch(endpoint)).status).toBe(404);
+  expect((await lookup(digest)).status).toBe(404);
 });
 
 it('rejects malformed requests without exposing details', async () => {
-  for (const path of ['/v1/merchants/ABC', `/v1/merchants/${digest}?x=1`, `/v1/merchants/${digest}/extra`]) {
-    const response = await SELF.fetch(`https://example.invalid${path}`);
-    expect(response.status).toBe(400);
-    expect(response.headers.get('cache-control')).toBe('no-store');
+  const before = await counts();
+  for (const value of ['', 'A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 'é'.repeat(64)]) {
+    expect((await lookup(value)).status).toBe(400);
   }
-  const response = await SELF.fetch(endpoint, { method: 'POST', body: 'private' });
+  expect((await SELF.fetch(endpoint)).status).toBe(400);
+  expect((await SELF.fetch(`${endpoint}?x=1`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: digest })).status).toBe(400);
+  expect((await SELF.fetch(`https://example.invalid/v1/merchants/${digest}`)).status).not.toBe(200);
+  expect((await SELF.fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: digest })).status).toBe(400);
+  expect(await counts()).toEqual(before);
+});
+
+it('rejects an oversized stream before accessing the database', async () => {
+  let accessed = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('a'.repeat(64)));
+      controller.enqueue(new TextEncoder().encode('a'));
+      controller.close();
+    },
+  });
+  const response = await worker.fetch(new Request(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body }),
+    { DB: { prepare() { accessed = true; throw new Error('unexpected'); } } });
   expect(response.status).toBe(400);
+  expect(accessed).toBe(false);
 });
 
 it('does not return a malformed stored category', async () => {
@@ -70,14 +88,14 @@ it('does not return a malformed stored category', async () => {
     .bind('lookup-corrupt', 'scope', 1, 'not-a-uuid', 'accepted', 'policy', '{"not-a-uuid":5}').run();
   await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('lookup-corrupt', 'scope', 1).run();
   const before = await counts();
-  const response = await SELF.fetch(`https://example.invalid/v1/merchants/${corruptDigest}`);
+  const response = await lookup(corruptDigest);
   expect(response.status).toBe(404);
   expect(await response.json()).toEqual({ error: 'not found' });
   expect(await counts()).toEqual(before);
 });
 
 it('returns a bounded unavailable response on database error', async () => {
-  const response = await worker.fetch(new Request(endpoint), { DB: { prepare() { throw new Error('private'); } } });
+  const response = await worker.fetch(new Request(endpoint, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: digest }), { DB: { prepare() { throw new Error('private'); } } });
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain('private');
   expect(response.headers.get('cache-control')).toBe('no-store');
