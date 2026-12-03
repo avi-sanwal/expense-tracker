@@ -48,7 +48,7 @@ void main() {
     messenger.setMockMethodCallHandler(notificationChannel, (call) async {
       calls.add(call.method);
       if (call.method == 'hasNotificationAccess') return false;
-      if (call.method == 'getNotificationApps') return [];
+      if (call.method == 'getSelectedNotificationAppLabels') return <String>[];
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(notificationChannel, null));
@@ -67,6 +67,7 @@ void main() {
     expect(calls, isEmpty);
     await _reachTargets(tester);
     expect(calls, isNot(contains('openNotificationSettings')));
+    expect(calls, isNot(contains('getNotificationApps')));
     expect(find.text('Set spending targets'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextFormField, 'Monthly limit (\u20b9)'), '22500');
     await _tap(tester, 'Continue');
@@ -89,6 +90,15 @@ void main() {
   testWidgets('failed progress stays on the current step and global skip finishes', (tester) async {
     var attempts = 0;
     var finished = false;
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(notificationChannel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'hasNotificationAccess') return false;
+      if (call.method == 'getSelectedNotificationAppLabels') return <String>[];
+      throw StateError('Unexpected call ${call.method}');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(notificationChannel, null));
     await tester.pumpWidget(_setup(onProgress: ({required step, monthlyLimit, yearlyLimit}) async {
       if (attempts++ == 0) throw StateError('Setup is no longer in progress.');
     }, onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {
@@ -101,6 +111,7 @@ void main() {
     await _tap(tester, 'Continue');
     await _tap(tester, 'Skip setup');
     expect(finished, isTrue);
+    expect(calls, isNot(contains('getNotificationApps')));
   });
 
   testWidgets('setup defaults keep offline AI and telemetry off', (tester) async {
@@ -111,7 +122,7 @@ void main() {
     messenger.setMockMethodCallHandler(notificationChannel, (call) async {
       platformCalls.add(call.method);
       if (call.method == 'hasNotificationAccess') return false;
-      if (call.method == 'getNotificationApps') return [];
+      if (call.method == 'getSelectedNotificationAppLabels') return <String>[];
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(notificationChannel, null));
@@ -218,11 +229,18 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var granted = false;
     var opened = 0;
+    var enumerations = 0;
     final selected = <String>{'sample.bank'};
     messenger.setMockMethodCallHandler(notificationChannel, (call) async {
       switch (call.method) {
         case 'hasNotificationAccess': return granted;
-        case 'getNotificationApps': return [
+        case 'getSelectedNotificationAppLabels': return [
+          if (selected.contains('sample.bank')) 'Bank',
+          if (selected.contains('sample.chat')) 'Chat',
+        ];
+        case 'getNotificationApps':
+          enumerations++;
+          return [
           {'packageName': 'sample.bank', 'label': 'Bank', 'selected': selected.contains('sample.bank')},
           {'packageName': 'sample.chat', 'label': 'Chat', 'selected': selected.contains('sample.chat')},
         ];
@@ -240,8 +258,10 @@ void main() {
     await _tap(tester, 'Continue');
     expect(find.text('Notification access: Not granted'), findsOneWidget);
     expect(find.text('Selected apps: Bank'), findsOneWidget);
+    expect(enumerations, 0);
     expect(find.text('Notifications can be processed after setup if access is granted and apps are selected.'), findsOneWidget);
     await _tap(tester, 'Select notification apps');
+    expect(enumerations, 1);
     await _tap(tester, 'Chat');
     await _tap(tester, 'Save');
     expect(find.text('Selected apps: Bank, Chat'), findsOneWidget);
@@ -257,20 +277,25 @@ void main() {
     expect(find.text('Notification access: Not granted'), findsOneWidget);
     await _tap(tester, 'Continue');
     expect(find.text('Set spending targets'), findsOneWidget);
+    expect(enumerations, 1);
   });
 
   testWidgets('notification setup asks for access and selected apps only when requested', (tester) async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var platformSettingsOpened = false;
+    var enumerations = 0;
     List<String>? savedApps;
     messenger.setMockMethodCallHandler(notificationChannel, (call) async {
       switch (call.method) {
         case 'hasNotificationAccess':
           return false;
+        case 'getSelectedNotificationAppLabels':
+          return savedApps?.map((id) => id == 'sample.bank' ? 'Bank' : 'Chat').toList() ?? <String>[];
         case 'openNotificationSettings':
           platformSettingsOpened = true;
           return null;
         case 'getNotificationApps':
+          enumerations++;
           return [
             {'packageName': 'sample.bank', 'label': 'Bank', 'selected': false},
             {'packageName': 'sample.chat', 'label': 'Chat', 'selected': false},
@@ -289,7 +314,9 @@ void main() {
     }) async {}));
     await _tap(tester, 'Continue');
     expect(platformSettingsOpened, isFalse);
+    expect(enumerations, 0);
     await _tap(tester, 'Select notification apps');
+    expect(enumerations, 1);
     await _tap(tester, 'Bank');
     await _tap(tester, 'Save');
     expect(savedApps, ['sample.bank']);
