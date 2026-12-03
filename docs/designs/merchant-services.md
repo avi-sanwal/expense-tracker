@@ -30,6 +30,8 @@ There is no bulk refresh endpoint. A bundle update ships only with an app releas
 
 The service and its edge provider can still observe request timing and transport metadata such as source IP. Minimize retention of this metadata, do not join it to transaction records, and document any infrastructure retention that cannot be disabled.
 
+The local Worker configuration disables observability. Before activation, verify the deployed Worker observability settings, Logpush destinations and fields, and WAF payload inspection and logging controls. Worker invocation logs can include request URLs and HTTP logs can include request URIs. The provider may still observe or retain transport data. Check [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), [log datasets and retention](https://developers.cloudflare.com/observability/logs/datasets/), and [HTTP request Logpush fields](https://developers.cloudflare.com/logs/logpush/logpush-job/datasets/account/http_requests/).
+
 ## Optional contribution types
 
 ### Merchant correction
