@@ -22,7 +22,8 @@ void main() {
       'id': id, 'minor_units': amount, 'currency_code': 'INR', 'currency_precision': 2,
       'source_date': day(date), 'source_date_precision': 'calendarDate', 'source': 'manual',
       'merchant_label': name, 'selected_treatment': treatment,
-      'selected_category_id': category, 'needs_review': 0, 'possible_duplicate': 0,
+      'selected_category_id': category, 'category_override': category == null ? 0 : 1,
+      'needs_review': 0, 'possible_duplicate': 0,
     };
     final entries = [
       entry('purchase', -10000, DateTime(now.year, now.month - 1), 'expense', 'Previous purchase', categoryA.uuid),

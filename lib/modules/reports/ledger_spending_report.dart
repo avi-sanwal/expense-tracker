@@ -155,7 +155,7 @@ final class LedgerSpendingReport {
             entry: entry,
             minorUnits: -BigInt.from(component.amount.minorUnits),
             categoryId: treatment == LedgerEntryTreatment.expense
-                ? entry.userSelectedCategoryId
+                ? entry.effectiveCategoryId
                 : null,
             componentKind: component.kind,
           ));
@@ -175,7 +175,7 @@ final class LedgerSpendingReport {
       (groupedExpenses[currency] ??= []).add((
         entry: entry,
         minorUnits: -BigInt.from(amount.minorUnits),
-        categoryId: entry.userSelectedCategoryId,
+        categoryId: entry.effectiveCategoryId,
         componentKind: null,
       ));
     }
@@ -253,7 +253,7 @@ Map<String, LedgerReportedExpense> _refundAdjustments(
       entry: refund,
       minorUnits: -BigInt.from(refundAmount.minorUnits),
       categoryId: expense.userSelectedTreatment == LedgerEntryTreatment.expense
-          ? expense.userSelectedCategoryId
+          ? expense.effectiveCategoryId
           : null,
       componentKind: link.componentKind,
     ));

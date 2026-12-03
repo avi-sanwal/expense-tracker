@@ -106,17 +106,23 @@ final class LedgerEntry {
     this.userSelectedAccountId,
     this.userSelectedTreatment,
     this.userSelectedCategoryId,
+    this.automaticCategoryId,
+    bool? hasCategoryOverride,
     this.needsReview = false,
     this.possibleDuplicate = false,
     this.confirmedAmount,
     this.confirmedReportDate,
-  });
+  }) : hasCategoryOverride = hasCategoryOverride ?? (userSelectedCategoryId != null);
 
   final String id;
   final LedgerEntryObservation observation;
   final String? userSelectedAccountId;
   final LedgerEntryTreatment? userSelectedTreatment;
   final String? userSelectedCategoryId;
+  final String? automaticCategoryId;
+  final bool hasCategoryOverride;
+  String? get effectiveCategoryId =>
+      hasCategoryOverride ? userSelectedCategoryId : automaticCategoryId;
   final bool needsReview;
   final bool possibleDuplicate;
   final MinorUnitMoney? confirmedAmount;
