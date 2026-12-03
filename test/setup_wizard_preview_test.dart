@@ -22,6 +22,18 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    const channel = MethodChannel('com.expenselog/notifications_control');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'hasNotificationAccess': return false;
+        case 'getNotificationApps': return [
+          {'packageName': 'sample.bank', 'label': 'Sample bank', 'selected': true},
+        ];
+        default: throw StateError('Unexpected notification operation');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(MaterialApp(
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF059669)),
@@ -43,6 +55,8 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Notification access'), findsOneWidget);
+    expect(find.text('Notification access: Not granted'), findsOneWidget);
+    expect(find.text('Selected apps: Sample bank'), findsOneWidget);
     await expectLater(find.byType(Scaffold), matchesGoldenFile('goldens/setup-notifications.png'));
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();

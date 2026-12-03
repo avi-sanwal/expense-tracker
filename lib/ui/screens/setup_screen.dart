@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../core/logging/app_logger.dart';
 import '../../models/app_preferences.dart';
 import '../../modules/ai_advisor/offline_model_service.dart';
+import '../../modules/ingestion/alert_parser.dart';
 import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
 
@@ -40,7 +42,7 @@ class SetupScreen extends StatefulWidget {
   State<SetupScreen> createState() => _SetupScreenState();
 }
 
-class _SetupScreenState extends State<SetupScreen> {
+class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   final _budgetForm = GlobalKey<FormState>();
   late final _monthly = TextEditingController(text: _limitText(widget.monthlyLimit));
   late final _yearly = TextEditingController(text: _limitText(widget.yearlyLimit));
@@ -50,11 +52,32 @@ class _SetupScreenState extends State<SetupScreen> {
   bool _telemetryEnabled = false;
   bool _saving = false;
   bool _saveFailed = false;
+  bool? _notificationAccess;
+  List<String>? _selectedApps;
+  bool _statusLoading = true;
+  bool _hasNotificationStatus = false;
+  int _statusGeneration = 0;
 
   String _limitText(double limit) => limit % 1 == 0 ? limit.toStringAsFixed(0) : limit.toString();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (_step == SetupStep.notifications) _refreshNotificationStatus();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _step == SetupStep.notifications) {
+      _refreshNotificationStatus();
+    }
+  }
+
+  @override
   void dispose() {
+    _statusGeneration++;
+    WidgetsBinding.instance.removeObserver(this);
     _monthly.dispose();
     _yearly.dispose();
     super.dispose();
@@ -84,6 +107,11 @@ class _SetupScreenState extends State<SetupScreen> {
           _savedYearly = yearly;
         }
       });
+      if (next == SetupStep.notifications) {
+        _refreshNotificationStatus();
+      } else {
+        _statusGeneration++;
+      }
     } on DatabaseException {
       _showSaveFailure('Could not save setup progress');
     } on StateError {
@@ -93,6 +121,40 @@ class _SetupScreenState extends State<SetupScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _refreshNotificationStatus() async {
+    final generation = ++_statusGeneration;
+    if (!_hasNotificationStatus) setState(() => _statusLoading = true);
+    bool? access;
+    List<String>? labels;
+    try {
+      access = await AlertParser.hasNotificationAccess();
+    } on PlatformException {
+      AppLogger.error('SetupScreen', 'Could not check notification access');
+    } on MissingPluginException {
+      AppLogger.error('SetupScreen', 'Notification access status unavailable');
+    }
+    try {
+      final apps = await AlertParser.getNotificationApps();
+      labels = [for (final app in apps) if (app.selected) app.label];
+    } on PlatformException {
+      AppLogger.error('SetupScreen', 'Could not load notification apps');
+    } on MissingPluginException {
+      AppLogger.error('SetupScreen', 'Notification app selection unavailable');
+    }
+    if (!mounted || generation != _statusGeneration || _step != SetupStep.notifications) return;
+    setState(() {
+      _notificationAccess = access;
+      _selectedApps = labels;
+      _statusLoading = false;
+      _hasNotificationStatus = true;
+    });
+  }
+
+  Future<void> _chooseNotificationApps() async {
+    await selectNotificationApps(context);
+    if (mounted && _step == SetupStep.notifications) _refreshNotificationStatus();
   }
 
   Future<void> _finish({required bool useExistingLimits}) async {
@@ -175,8 +237,21 @@ class _SetupScreenState extends State<SetupScreen> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const Text('Optional. Android notification access applies broadly. The app processes only notifications from apps you select. This does not read SMS history. You can enter expenses manually.'),
+      Semantics(
+        liveRegion: true,
+        child: _statusLoading
+            ? const Text('Checking notification status...')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Notification access: ${_notificationAccess == null ? 'Unavailable' : _notificationAccess! ? 'Granted' : 'Not granted'}'),
+                  Text('Selected apps: ${_selectedApps == null ? 'Unavailable' : _selectedApps!.isEmpty ? 'None' : _selectedApps!.join(', ')}'),
+                ],
+              ),
+      ),
+      const Text('Notifications can be processed after setup if access is granted and apps are selected.'),
       OutlinedButton(
-        onPressed: _saving ? null : () => selectNotificationApps(context),
+        onPressed: _saving ? null : _chooseNotificationApps,
         child: const Text('Select notification apps'),
       ),
       TextButton(
