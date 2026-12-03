@@ -34,14 +34,23 @@ void main() {
           return null;
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 0}];
-          if (sql.contains('FROM ledger_categories')) return categories.values.toList();
+          if (sql.contains('FROM ledger_categories')) {
+            if (sql.contains('WHERE id = ?')) {
+              final category = categories[values.single];
+              return category == null ? [] : [category];
+            }
+            return categories.values.toList();
+          }
           throw StateError('Unexpected query operation');
         case 'insert':
           if (sql.contains('INTO ledger_categories')) {
             categoryWrites.add(sql);
             final id = values[0] as String;
             if (!categories.containsKey(id) || sql.toUpperCase().contains('DO UPDATE')) {
-              categories[id] = {'id': id, 'name': values[1], 'primary_label': values[2]};
+              categories[id] = {
+                'id': id, 'name': values[1], 'primary_label': values[2],
+                'is_builtin': values.length > 3 ? values[3] : 1,
+              };
             }
           } else if (sql.contains('INTO ledger_entries')) {
             final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!
@@ -65,7 +74,8 @@ void main() {
             categoryWrites.add(sql);
             final id = values.last as String;
             final current = categories[id];
-            if (current == null) return 0;
+            if (current == null ||
+                (sql.contains('is_builtin = 1') && current['is_builtin'] != 1)) return 0;
             final assignments = RegExp(r'SET\s+(.+?)\s+WHERE', caseSensitive: false)
                 .firstMatch(sql)!.group(1)!.split(',');
             var index = 0;

@@ -4,6 +4,7 @@ import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
+import '../local_id.dart';
 import '../privacy/metadata.dart';
 
 enum DuplicateReviewDecision { duplicate, keepBoth }
@@ -15,6 +16,14 @@ typedef DuplicateReview = ({
 });
 
 typedef TransferLink = ({String outgoingEntryId, String incomingEntryId});
+
+typedef LedgerCategory = ({
+  String id,
+  String name,
+  String primaryLabel,
+  String? reportingLabelOverride,
+  bool isBuiltIn,
+});
 
 typedef LedgerSelections = ({
   String? accountId,
@@ -72,14 +81,19 @@ Future<void> seedLedgerCategories(
     final updated = await executor.update(
       'ledger_categories',
       {'name': category.primaryName, 'primary_label': category.primaryLabel},
-      where: 'id = ?',
+      where: 'id = ? AND is_builtin = 1',
       whereArgs: [category.uuid],
     );
     if (updated == 0) {
+      final existing = await executor.query(
+        'ledger_categories', columns: ['id'], where: 'id = ?', whereArgs: [category.uuid],
+      );
+      if (existing.isNotEmpty) throw StateError('Category ID conflicts with a built-in category.');
       await executor.insert('ledger_categories', {
         'id': category.uuid,
         'name': category.primaryName,
         'primary_label': category.primaryLabel,
+        'is_builtin': 1,
       });
     }
   }
@@ -89,7 +103,9 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
   await db.execute('''CREATE TABLE ledger_categories (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    primary_label TEXT NOT NULL
+    primary_label TEXT NOT NULL,
+    is_builtin INTEGER NOT NULL DEFAULT 1 CHECK(is_builtin IN (0, 1)),
+    reporting_label_override TEXT
   )''');
   await db.execute('''CREATE TABLE ledger_accounts (
     id TEXT PRIMARY KEY NOT NULL,
@@ -390,6 +406,50 @@ class LedgerRepository {
   Future<int> categoryCount() async =>
       Sqflite.firstIntValue(await _db.rawQuery('SELECT COUNT(*) FROM ledger_categories'))!;
 
+  Future<List<LedgerCategory>> categories() async {
+    final rows = await _db.query('ledger_categories');
+    return rows.map((row) => (
+      id: row['id'] as String,
+      name: row['name'] as String,
+      primaryLabel: row['primary_label'] as String,
+      reportingLabelOverride: row['reporting_label_override'] as String?,
+      isBuiltIn: row['is_builtin'] == 1,
+    )).toList();
+  }
+
+  Future<String> createCustomCategory({required String name, required String primaryLabel}) async {
+    final cleanName = _categoryText(name);
+    final cleanLabel = _categoryText(primaryLabel);
+    final id = newLocalId();
+    await _db.insert('ledger_categories', {
+      'id': id, 'name': cleanName, 'primary_label': cleanLabel, 'is_builtin': 0,
+    });
+    return id;
+  }
+
+  Future<void> updateCustomCategory({
+    required String id, required String name, required String primaryLabel,
+  }) async {
+    final changed = await _db.update('ledger_categories', {
+      'name': _categoryText(name), 'primary_label': _categoryText(primaryLabel),
+    }, where: 'id = ? AND is_builtin = 0', whereArgs: [id]);
+    if (changed != 1) throw StateError('Custom category not found.');
+  }
+
+  Future<void> deleteCustomCategory(String id) async {
+    final changed = await _db.delete(
+      'ledger_categories', where: 'id = ? AND is_builtin = 0', whereArgs: [id],
+    );
+    if (changed != 1) throw StateError('Custom category not found.');
+  }
+
+  Future<void> setCategoryReportingLabelOverride({required String id, required String? label}) async {
+    final changed = await _db.update('ledger_categories', {
+      'reporting_label_override': label == null ? null : _categoryText(label),
+    }, where: 'id = ?', whereArgs: [id]);
+    if (changed != 1) throw StateError('Category not found.');
+  }
+
   Future<void> insertAccount(Account account) async {
     _validateMetadata(account.institution);
     _validateMetadata(account.alias);
@@ -685,6 +745,13 @@ List<LedgerPaymentComponent> _paymentComponents(
 (int, String, int)? _moneyValue(MinorUnitMoney? amount) => amount == null
     ? null
     : (amount.minorUnits, amount.currencyCode, amount.currencyPrecision);
+
+String _categoryText(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) throw ArgumentError('Category text must not be blank.');
+  _validateMetadata(trimmed);
+  return trimmed;
+}
 
 void _validateMetadata(String? value) {
   if (value != null && containsExternalNumber(value)) {

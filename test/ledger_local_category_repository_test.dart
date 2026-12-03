@@ -66,10 +66,11 @@ void main() {
 
     await expectLater(repository.createCustomCategory(name: '  ', primaryLabel: 'Personal'), throwsArgumentError);
     await expectLater(repository.createCustomCategory(name: 'Sample', primaryLabel: '  '), throwsArgumentError);
+    await expectLater(repository.createCustomCategory(name: 'Card 12345', primaryLabel: 'Personal'), throwsArgumentError);
     await expectLater(repository.updateCustomCategory(id: id, name: ' ', primaryLabel: 'Personal'), throwsArgumentError);
     await expectLater(repository.setCategoryReportingLabelOverride(id: id, label: '  '), throwsArgumentError);
-    await expectLater(repository.updateCustomCategory(id: builtinId, name: 'Changed', primaryLabel: 'Personal'), throwsA(isA<Exception>()));
-    await expectLater(repository.deleteCustomCategory(builtinId), throwsA(isA<Exception>()));
+    await expectLater(repository.updateCustomCategory(id: builtinId, name: 'Changed', primaryLabel: 'Personal'), throwsStateError);
+    await expectLater(repository.deleteCustomCategory(builtinId), throwsStateError);
     await expectLater(repository.deleteCustomCategory(id), throwsA(isA<Exception>()));
     expect((await repository.categories()).any((category) => category.id == id), isTrue);
     fixture.referencedIds.clear();
@@ -136,8 +137,9 @@ class _CategoryDatabase {
           final id = values[assignments.length] as String;
           final row = rows[id];
           if (row == null) return 0;
-          if (sql.contains('is_builtin') && sql.contains('WHERE') &&
-              sql.substring(sql.indexOf('WHERE')).contains('is_builtin') && row['is_builtin'] != 0) return 0;
+          final predicate = sql.substring(sql.indexOf('WHERE'));
+          if (predicate.contains('is_builtin = 0') && row['is_builtin'] != 0) return 0;
+          if (predicate.contains('is_builtin = 1') && row['is_builtin'] != 1) return 0;
           for (var i = 0; i < assignments.length; i++) {
             row[assignments[i].split('=').first.trim()] = values[i];
           }
@@ -145,6 +147,8 @@ class _CategoryDatabase {
         }
         if (sql.startsWith('DELETE FROM ledger_categories')) {
           final id = values.first as String;
+          final row = rows[id];
+          if (row == null || (sql.contains('is_builtin = 0') && row['is_builtin'] != 0)) return 0;
           if (referencedIds.contains(id)) throw PlatformException(code: 'sqlite_error', message: 'FOREIGN KEY constraint failed');
           return rows.remove(id) == null ? 0 : 1;
         }
