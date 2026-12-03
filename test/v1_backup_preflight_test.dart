@@ -56,7 +56,7 @@ void main() {
     await expectLater(() async => validateV1BackupForRestore(await readBackup(graph), catalog), throwsFormatException);
   });
 
-  test('validates refund eligibility, component capacity and cumulative totals', () async {
+  test('validates refund eligibility, component capacity, cumulative totals and incompatible transfer treatment', () async {
     final graph = sampleBackup();
     final entries = graph['entries'] as List;
     final expense = entries.single as Map;
@@ -94,5 +94,33 @@ void main() {
       {'outgoing_id': 'entry-1', 'incoming_id': 'refund-1'},
     ];
     await expectLater(() async => validateV1BackupForRestore(await readBackup(graph), catalog), throwsFormatException);
+  });
+
+  test('accepts a named fee refund on an otherwise valid transfer', () async {
+    final graph = sampleBackup();
+    (graph['accounts'] as List).add({
+      'id': 'account-2', 'type': 'bankSavings', 'currency': 'INR',
+      'institution': null, 'alias': 'Savings', 'suffix': '5678',
+    });
+    final entries = graph['entries'] as List;
+    final outgoing = entries.single as Map;
+    outgoing['amount'] = {'minor_units': '-1000', 'currency_code': 'INR', 'currency_precision': 2};
+    outgoing['selected_treatment'] = 'transfer';
+    final incoming = Map<String, Object?>.from(outgoing)
+      ..['id'] = 'incoming'
+      ..['selected_account_id'] = 'account-2'
+      ..['amount'] = {'minor_units': '1000', 'currency_code': 'INR', 'currency_precision': 2};
+    final refund = Map<String, Object?>.from(outgoing)
+      ..['id'] = 'refund'
+      ..['amount'] = {'minor_units': '300', 'currency_code': 'INR', 'currency_precision': 2}
+      ..['selected_treatment'] = 'refund';
+    entries.addAll([incoming, refund]);
+    graph['transfers'] = [{'outgoing_id': 'entry-1', 'incoming_id': 'incoming'}];
+    graph['payment_components'] = [
+      {'entry_id': 'entry-1', 'kind': 'principal', 'minor_units': '-500'},
+      {'entry_id': 'entry-1', 'kind': 'fee', 'minor_units': '-500'},
+    ];
+    graph['refund_links'] = [{'refund_id': 'refund', 'expense_id': 'entry-1', 'component_kind': 'fee'}];
+    validateV1BackupForRestore(await readBackup(graph), catalog);
   });
 }
