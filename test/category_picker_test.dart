@@ -77,7 +77,9 @@ void main() {
 
     await tester.enterText(search, first.primaryName);
     await tester.pumpAndSettle();
-    final sameNames = find.text(first.primaryName);
+    final sameNames = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.data == first.primaryName,
+    );
     expect(sameNames, findsNWidgets(2));
     Finder rowWithSubtitle(String subtitle) {
       final rows = find.ancestor(of: sameNames, matching: find.byType(ListTile));
