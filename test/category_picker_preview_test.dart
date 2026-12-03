@@ -15,6 +15,10 @@ void main() {
       final loader = FontLoader('PreviewSans')
         ..addFont(Future.value(font.buffer.asByteData()));
       await loader.load();
+      final icons = await File(Platform.environment['MATERIAL_ICON_FONT']!).readAsBytes();
+      final iconLoader = FontLoader('MaterialIcons')
+        ..addFont(Future.value(icons.buffer.asByteData()));
+      await iconLoader.load();
       final json = await File(BuiltInCategoryCatalog.assetPath).readAsString();
       catalog = BuiltInCategoryCatalog.fromJsonString(json);
     });
@@ -52,6 +56,15 @@ void main() {
     await expectLater(
       find.byType(Scaffold),
       matchesGoldenFile('goldens/category-picker-preview.png'),
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Search categories'), 'unmatched category sample');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('No categories found.'), findsOneWidget);
+    expect(find.text('Clear search'), findsOneWidget);
+    await expectLater(
+      find.byType(Scaffold),
+      matchesGoldenFile('goldens/category-picker-empty.png'),
     );
   });
 }

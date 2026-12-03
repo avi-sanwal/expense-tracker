@@ -23,7 +23,14 @@ class CategoryPicker extends StatefulWidget {
 }
 
 class _CategoryPickerState extends State<CategoryPicker> {
+  final _search = TextEditingController();
   String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   String _normalize(String text) =>
       text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
@@ -44,6 +51,12 @@ class _CategoryPickerState extends State<CategoryPicker> {
     };
     final privateCategories = widget.categories.where((category) => !category.isBuiltIn).toList();
     final query = _normalize(_query);
+    final matchingBuiltIns = query.isEmpty ? <LedgerCategory>[] : [
+      for (final category in widget.catalog.searchCategories(query))
+        if (builtIns[category.uuid] case final saved?) saved,
+    ];
+    final matchingPrivate = query.isEmpty ? <LedgerCategory>[] : privateCategories
+        .where((category) => _normalize(category.name).contains(query)).toList();
     final selectedKnown = widget.selectedId == null ||
         widget.categories.any((category) => category.id == widget.selectedId);
 
@@ -52,6 +65,7 @@ class _CategoryPickerState extends State<CategoryPicker> {
         Padding(
           padding: const EdgeInsets.all(16),
           child: TextField(
+            controller: _search,
             decoration: const InputDecoration(
               labelText: 'Search categories',
               prefixIcon: Icon(Icons.search),
@@ -86,10 +100,15 @@ class _CategoryPickerState extends State<CategoryPicker> {
             ],
           ),
         ] else ...[
-          for (final category in widget.catalog.searchCategories(query))
-            if (builtIns[category.uuid] case final saved?) _categoryRow(saved),
-          for (final category in privateCategories)
-            if (_normalize(category.name).contains(query)) _categoryRow(category),
+          if (matchingBuiltIns.isEmpty && matchingPrivate.isEmpty) ...[
+            const Semantics(liveRegion: true, child: ListTile(title: Text('No categories found.'))),
+            TextButton(
+              onPressed: () => setState(() { _search.clear(); _query = ''; }),
+              child: const Text('Clear search'),
+            ),
+          ],
+          for (final category in matchingBuiltIns) _categoryRow(category),
+          for (final category in matchingPrivate) _categoryRow(category),
         ],
       ],
     );
