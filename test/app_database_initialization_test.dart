@@ -86,6 +86,8 @@ void main() {
       'ledger_accounts',
       'ledger_instruments',
       'ledger_entries',
+      'ledger_duplicate_reviews',
+      'ledger_transfers',
     ]));
     expect(preferences.setupCompleted, isFalse);
     expect(preferences.telemetryEnabled, isFalse);
