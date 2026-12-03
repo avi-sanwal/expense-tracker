@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "mappings": [
+    {
+      "mcc": "5411",
+      "category_uuid": "1f20ac9a-55b0-5f79-8b0f-bf7deeb36784"
+    },
+    {
+      "mcc": "5812",
+      "category_uuid": "b6dae96c-ead9-5340-8357-4a2d5aa04275"
+    },
+    {
+      "mcc": "5912",
+      "category_uuid": "a620f1d5-3a82-5bc9-96ff-152fad906b0e"
+    }
+  ]
+}
