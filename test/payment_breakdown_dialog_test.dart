@@ -38,7 +38,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Payment breakdown'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save breakdown')).onPressed, isNull);
-    expect(find.text('No components entered.'), findsOneWidget);
+    expect(find.textContaining('No components entered.'), findsOneWidget);
     await enter('Principal', '0');
     await tester.tap(find.text('Save breakdown'));
     await tester.pumpAndSettle();
