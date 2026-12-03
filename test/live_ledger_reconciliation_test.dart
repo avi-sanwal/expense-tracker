@@ -99,7 +99,9 @@ void main() {
             ];
           }
           if (sql.contains('FROM ledger_entries')) {
-            final rows = sql.contains('WHERE id = ?')
+            final rows = sql.contains('confirmed_savings_counterparty_id IS NOT NULL')
+                ? entries.where((row) => row['confirmed_savings_counterparty_id'] != null)
+                : sql.contains('WHERE id = ?')
                 ? entries.where((row) => row['id'] == values.first)
                 : entries;
             entryIdsRead.addAll(rows.map((row) => row['id']));
