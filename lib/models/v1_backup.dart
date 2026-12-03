@@ -18,7 +18,8 @@ typedef BackupRefund = ({String refundId, String expenseId, String? componentKin
 final class V1Backup {
   V1Backup._(this._data, this.monthlyTarget, this.yearlyTarget, this.categoryRules,
       this.categories, this.accounts, this.instruments,
-      this.entries, this.duplicates, this.transfers, this.refunds, this.splits);
+      this.entries, this.duplicates, this.transfers, this.refunds, this.splits,
+      this.savingsCounterparties);
 
   static const maxBytes = 32 * 1024 * 1024;
   final String _data;
@@ -33,6 +34,7 @@ final class V1Backup {
   final List<BackupTransfer> transfers;
   final List<BackupRefund> refunds;
   final Map<String, LedgerPaymentSplit> splits;
+  final Map<String, String> savingsCounterparties;
 
   static Future<V1Backup> read(Stream<List<int>> chunks) async {
     final buffer = BytesBuilder(copy: false);
@@ -114,18 +116,27 @@ final class V1Backup {
 
     final entries = <LedgerEntry>[];
     final entriesById = <String, LedgerEntry>{};
+    final savingsCounterparties = <String, String>{};
     for (final value in _list(root['entries'])) {
       final row = _object(value, {'id', 'amount', 'source_date', 'source_date_precision',
         'source_civil_date', 'source', 'source_reference', 'source_reference_kind',
         'captured_at', 'merchant_label', 'selected_account_id', 'selected_treatment',
-        'selected_category_id', 'needs_review', 'possible_duplicate', 'confirmed_amount',
+        'selected_category_id', 'automatic_category_id', 'category_override',
+        'confirmed_savings_counterparty_id', 'needs_review', 'possible_duplicate', 'confirmed_amount',
         'confirmed_report_date'});
       final id = _id(row['id']);
       if (entriesById.containsKey(id)) _invalid();
       final account = _nullableString(row['selected_account_id']);
       final category = _nullableString(row['selected_category_id']);
+      final automaticCategory = _nullableString(row['automatic_category_id']);
+      final override = _bool(row['category_override']);
+      final counterparty = _nullableString(row['confirmed_savings_counterparty_id']);
       if ((account != null && !accountIds.contains(account)) ||
-          (category != null && !categoryIds.contains(category))) _invalid();
+          (category != null && !categoryIds.contains(category)) ||
+          (automaticCategory != null && !categoryIds.contains(automaticCategory)) ||
+          (!override && category != null) ||
+          (counterparty != null && !accountIds.contains(counterparty))) _invalid();
+      if (counterparty != null) savingsCounterparties[id] = counterparty;
       final source = LedgerEntrySource.values.byName(_string(row['source']));
       final reference = _nullableString(row['source_reference']);
       final kindName = _nullableString(row['source_reference_kind']);
@@ -145,6 +156,7 @@ final class V1Backup {
           capturedAt: _instant(row['captured_at']), merchantLabel: _metadata(row['merchant_label']),
           provenance: LedgerEntryProvenance(source: source, sourceReference: reference, sourceReferenceKind: kind)),
         userSelectedAccountId: account, userSelectedCategoryId: category,
+        automaticCategoryId: automaticCategory, hasCategoryOverride: override,
         userSelectedTreatment: treatment == null ? null : LedgerEntryTreatment.values.byName(treatment),
         needsReview: _bool(row['needs_review']), possibleDuplicate: _bool(row['possible_duplicate']),
         confirmedAmount: _money(row['confirmed_amount']), confirmedReportDate: _date(row['confirmed_report_date']));
@@ -173,6 +185,24 @@ final class V1Backup {
       if (!entriesById.containsKey(outgoing) || !entriesById.containsKey(incoming) ||
           outgoing == incoming || !linkedEntries.add(outgoing) || !linkedEntries.add(incoming)) _invalid();
       transfers.add((outgoingId: outgoing, incomingId: incoming));
+    }
+    final accountsById = {for (final account in accounts) account.id: account};
+    final decisions = {for (final duplicate in duplicates) duplicate.candidateId: duplicate.decision};
+    for (final evidence in savingsCounterparties.entries) {
+      final entry = entriesById[evidence.key]!;
+      final source = accountsById[entry.userSelectedAccountId];
+      final destination = accountsById[evidence.value];
+      final amount = entry.confirmedAmount ?? entry.observation.amount;
+      final duplicate = decisions.containsKey(entry.id)
+          ? decisions[entry.id] != 'keepBoth' : entry.possibleDuplicate;
+      bool isSavings(Account account) => account.type == AccountType.fixedDeposit ||
+          account.type == AccountType.investment;
+      if (source == null || destination == null || source.id == destination.id ||
+          entry.userSelectedTreatment != LedgerEntryTreatment.transfer || entry.needsReview ||
+          (entry.confirmedReportDate == null && entry.observation.sourceDate == null) ||
+          amount == null || amount.minorUnits == 0 || duplicate || linkedEntries.contains(entry.id) ||
+          source.currency != amount.currencyCode || destination.currency != amount.currencyCode ||
+          isSavings(source) == isSavings(destination)) _invalid();
     }
     final refunds = <BackupRefund>[];
     final refundIds = <String>{};
@@ -221,7 +251,8 @@ final class V1Backup {
       (targets['yearly'] as num).toDouble(), List.unmodifiable(rules),
       List.unmodifiable(categories), List.unmodifiable(accounts),
       List.unmodifiable(instruments), List.unmodifiable(entries), List.unmodifiable(duplicates),
-      List.unmodifiable(transfers), List.unmodifiable(refunds), Map.unmodifiable(splits));
+      List.unmodifiable(transfers), List.unmodifiable(refunds), Map.unmodifiable(splits),
+      Map.unmodifiable(savingsCounterparties));
   }
 }
 

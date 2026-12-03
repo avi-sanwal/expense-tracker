@@ -29,6 +29,11 @@ Future<V1Backup> readV1BackupSnapshot(Database db) async {
   final entries = await repository.entries();
   final duplicates = await repository.duplicateCandidates();
   final transfers = await repository.transferLinks();
+  final savingsCounterparties = await repository.savingsCounterparties();
+  final entryIds = entries.map((entry) => entry.id).toSet();
+  if (savingsCounterparties.keys.any((id) => !entryIds.contains(id))) {
+    throw StateError('Savings evidence has no entry.');
+  }
   final refunds = await repository.refundLinks();
   final splits = await repository.paymentSplitsByEntryId();
   final rules = await repository.categoryRules();
@@ -48,7 +53,7 @@ Future<V1Backup> readV1BackupSnapshot(Database db) async {
       'id': instrument.id, 'account_id': instrument.accountId, 'kind': instrument.kind.name,
       'institution': instrument.institution, 'alias': instrument.alias, 'suffix': instrument.suffix,
     }],
-    'entries': [for (final entry in entries) _entry(entry)],
+    'entries': [for (final entry in entries) _entry(entry, savingsCounterparties[entry.id])],
     'duplicate_reviews': [for (final duplicate in duplicates) {
       'candidate_id': duplicate.candidateEntryId, 'original_id': duplicate.originalEntryId,
       'decision': duplicate.decision?.name,
@@ -102,7 +107,7 @@ final class _BoundedBytes implements Sink<List<int>> {
   Uint8List takeBytes() => _bytes.takeBytes();
 }
 
-Map<String, Object?> _entry(LedgerEntry entry) {
+Map<String, Object?> _entry(LedgerEntry entry, String? savingsCounterpartyId) {
   final observation = entry.observation;
   final provenance = observation.provenance;
   final trustedReference = provenance.sourceReferenceKind == LedgerReferenceKind.impsRrn;
@@ -121,6 +126,9 @@ Map<String, Object?> _entry(LedgerEntry entry) {
     'selected_account_id': entry.userSelectedAccountId,
     'selected_treatment': entry.userSelectedTreatment?.name,
     'selected_category_id': entry.userSelectedCategoryId,
+    'automatic_category_id': entry.automaticCategoryId,
+    'category_override': entry.hasCategoryOverride,
+    'confirmed_savings_counterparty_id': savingsCounterpartyId,
     'needs_review': entry.needsReview, 'possible_duplicate': entry.possibleDuplicate,
     'confirmed_amount': _money(entry.confirmedAmount),
     'confirmed_report_date': entry.confirmedReportDate == null ? null : _date(entry.confirmedReportDate!),

@@ -1,0 +1,27 @@
+name: Temporary backup SQLite verification
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/preview-v1-backup-sqlite
+permissions:
+  contents: read
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
+        with:
+          version: '3.50.0'
+          channel: stable
+      - name: Verify Flutter revision
+        run: test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
+      - run: flutter pub get --enforce-lockfile
+      - name: Install temporary SQLite test dependency
+        run: flutter pub add --dev sqflite_common_ffi:2.4.0+3
+      - name: Test backup on SQLite
+        run: timeout 180s flutter test test/v1_backup_native_sqlite_test.dart
