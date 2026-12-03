@@ -68,17 +68,30 @@ final class LedgerEntryProvenance {
 
 /// The captured facts about a movement, before user classification choices.
 final class LedgerEntryObservation {
-  const LedgerEntryObservation({
-    required this.amount,
-    required this.sourceDate,
-    required this.sourceDatePrecision,
+  LedgerEntryObservation({
+    this.amount,
+    this.sourceDate,
+    this.sourceDatePrecision,
+    this.sourceCivilDate,
     required this.provenance,
-  });
+    this.capturedAt,
+    this.merchantLabel,
+  }) {
+    if ((sourceDate == null) != (sourceDatePrecision == null)) {
+      throw ArgumentError('Source date and precision must be supplied together.');
+    }
+    if (sourceCivilDate != null && sourceDatePrecision != LedgerEntryDatePrecision.instant) {
+      throw ArgumentError('A separate source civil date requires an instant.');
+    }
+  }
 
-  final MinorUnitMoney amount;
-  final DateTime sourceDate;
-  final LedgerEntryDatePrecision sourceDatePrecision;
+  final MinorUnitMoney? amount;
+  final DateTime? sourceDate;
+  final LedgerEntryDatePrecision? sourceDatePrecision;
+  final DateTime? sourceCivilDate;
   final LedgerEntryProvenance provenance;
+  final DateTime? capturedAt;
+  final String? merchantLabel;
 }
 
 /// An observed movement and any choices a user has made about how to treat it.
@@ -89,6 +102,8 @@ final class LedgerEntry {
     this.userSelectedAccountId,
     this.userSelectedTreatment,
     this.userSelectedCategoryId,
+    this.needsReview = false,
+    this.possibleDuplicate = false,
   });
 
   final String id;
@@ -96,4 +111,6 @@ final class LedgerEntry {
   final String? userSelectedAccountId;
   final LedgerEntryTreatment? userSelectedTreatment;
   final String? userSelectedCategoryId;
+  final bool needsReview;
+  final bool possibleDuplicate;
 }

@@ -40,6 +40,28 @@ ReconciliationEvidence evidence(
 );
 
 void main() {
+  test('missing amount or event date cannot confirm a match', () {
+    final reference = ReconciliationReference(namespace: 'bank-network', value: 'sample-ref');
+    ReconciliationEvidence incomplete(String id, {MinorUnitMoney? amount, DateTime? date}) =>
+        ReconciliationEvidence(
+          entry: LedgerEntry(id: id, userSelectedAccountId: 'bank',
+            observation: LedgerEntryObservation(
+              amount: amount,
+              sourceDate: date,
+              sourceDatePrecision: date == null ? null : LedgerEntryDatePrecision.calendarDate,
+              capturedAt: DateTime.utc(2026, 1, 2),
+              provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+            )),
+          sourceDateIsReliable: true,
+          transactionReference: reference,
+          transferReference: reference,
+        );
+    final existing = evidence('existing', 'bank', -100, transaction: true);
+    expect(findDuplicateCandidates([existing, incomplete('missing-amount', date: DateTime.utc(2026, 1, 2))]), isEmpty);
+    expect(findDuplicateCandidates([existing, incomplete('missing-date', amount: MinorUnitMoney(
+      minorUnits: -100, currencyCode: 'INR', currencyPrecision: 2))]), isEmpty);
+    expect(findTransferCandidates([evidence('credit', 'wallet', 100), incomplete('missing')]), isEmpty);
+  });
   test('an observed transfer leg can also match a duplicate observation', () {
     final debit = evidence('debit', 'bank', -100, both: true);
     final duplicate = evidence('alert', 'bank', -100, transaction: true);

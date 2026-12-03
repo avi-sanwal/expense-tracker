@@ -6,6 +6,18 @@ import '../../core/logging/app_logger.dart';
 import '../../models/transaction_item.dart';
 import '../../modules/ingestion/statement_importer.dart';
 
+const _safeFileErrorMessages = <String>{
+  'Selected file is empty (0 bytes).',
+  'Excel workbook contains no sheets.',
+  'Excel sheet must contain a header row and at least one data row.',
+  'CSV file must contain a header row and at least one data row.',
+};
+
+const _safePreviewErrorMessages = <String>{
+  'Selected Date, Description, or Debit column not found in headers.',
+  'Choose a different statement column for each field.',
+};
+
 class ImportScreen extends StatefulWidget {
   final VoidCallback onImported;
 
@@ -71,11 +83,15 @@ class _ImportScreenState extends State<ImportScreen> {
         _errorBanner = null;
       });
       await _buildPreview();
-    } catch (e, st) {
-      AppLogger.error('ImportScreen', 'Statement file load failed', error: e, stackTrace: st);
+    } on Exception catch (error) {
+      AppLogger.error('ImportScreen', 'Statement file load failed');
       if (!mounted) return;
       setState(() {
-        _errorBanner = 'Import failed: $e';
+        _errorBanner = 'Import failed. ${_safeFailureMessage(
+          error,
+          _safeFileErrorMessages,
+          'Could not open or read the selected file. Check the file and try again.',
+        )}';
         _table = null;
         _preview = [];
         _skippedReasons = [];
@@ -114,11 +130,15 @@ class _ImportScreenState extends State<ImportScreen> {
         _errorBanner = null;
         _buildingPreview = false;
       });
-    } catch (e, st) {
-      AppLogger.error('ImportScreen', 'Preview generation failed', error: e, stackTrace: st);
+    } on Exception catch (error) {
+      AppLogger.error('ImportScreen', 'Preview generation failed');
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
-        _errorBanner = 'Preview error: $e';
+        _errorBanner = 'Preview error: ${_safeFailureMessage(
+          error,
+          _safePreviewErrorMessages,
+          'Could not build the preview. Check your column choices or try another file.',
+        )}';
         _buildingPreview = false;
       });
     }
@@ -143,8 +163,8 @@ class _ImportScreenState extends State<ImportScreen> {
         content: Text('New possible duplicates were found. Review the refreshed preview before importing.'),
       ));
       return;
-    } on Exception catch (error, stackTrace) {
-      AppLogger.error('ImportScreen', 'Statement import failed', error: error, stackTrace: stackTrace);
+    } on Exception {
+      AppLogger.error('ImportScreen', 'Statement import failed');
       if (!mounted) return;
       setState(() {
         _importing = false;
@@ -163,6 +183,18 @@ class _ImportScreenState extends State<ImportScreen> {
       _skippedReasons = [];
       _importing = false;
     });
+  }
+
+  String _safeFailureMessage(
+    Object error,
+    Set<String> safeFormatMessages,
+    String fallback,
+  ) {
+    if (error is FormatException &&
+        safeFormatMessages.contains(error.message)) {
+      return error.message;
+    }
+    return fallback;
   }
 
   @override

@@ -107,34 +107,41 @@ bool _sameEvidence(
   }
   final a = first.entry.observation;
   final b = second.entry.observation;
+  final amountA = a.amount;
+  final amountB = b.amount;
+  final sourceDateA = a.sourceDate;
+  final sourceDateB = b.sourceDate;
+  if (amountA == null || amountB == null || sourceDateA == null || sourceDateB == null) {
+    return false;
+  }
   // Different date precisions need manual review, even on the same day.
-  if (a.amount.currencyCode != b.amount.currencyCode ||
-      a.amount.currencyPrecision != b.amount.currencyPrecision ||
+  if (amountA.currencyCode != amountB.currencyCode ||
+      amountA.currencyPrecision != amountB.currencyPrecision ||
       a.sourceDatePrecision != b.sourceDatePrecision) {
     return false;
   }
   final dateA = a.sourceDatePrecision == LedgerEntryDatePrecision.instant
-      ? a.sourceDate.toUtc() : a.sourceDate;
+      ? sourceDateA.toUtc() : sourceDateA;
   final dateB = b.sourceDatePrecision == LedgerEntryDatePrecision.instant
-      ? b.sourceDate.toUtc() : b.sourceDate;
+      ? sourceDateB.toUtc() : sourceDateB;
   return dateA.year == dateB.year && dateA.month == dateB.month &&
       dateA.day == dateB.day;
 }
 
 bool _isDuplicate(ReconciliationEvidence first, ReconciliationEvidence second) {
   final account = first.entry.userSelectedAccountId;
-  final amount = first.entry.observation.amount.minorUnits;
+  final amount = first.entry.observation.amount?.minorUnits;
   return account != null && account.trim().isNotEmpty &&
-      account == second.entry.userSelectedAccountId && amount != 0 &&
-      amount == second.entry.observation.amount.minorUnits &&
+      account == second.entry.userSelectedAccountId && amount != null && amount != 0 &&
+      amount == second.entry.observation.amount?.minorUnits &&
       _sameEvidence(first, second, first.transactionReference, second.transactionReference);
 }
 
 bool _isTransfer(ReconciliationEvidence first, ReconciliationEvidence second) {
   final accountA = first.entry.userSelectedAccountId;
   final accountB = second.entry.userSelectedAccountId;
-  final amountA = first.entry.observation.amount.minorUnits;
-  final amountB = second.entry.observation.amount.minorUnits;
+  final amountA = first.entry.observation.amount?.minorUnits;
+  final amountB = second.entry.observation.amount?.minorUnits;
   const excluded = {
     LedgerEntryTreatment.expense,
     LedgerEntryTreatment.income,
@@ -146,6 +153,7 @@ bool _isTransfer(ReconciliationEvidence first, ReconciliationEvidence second) {
       accountB != null && accountB.trim().isNotEmpty && accountA != accountB &&
       !excluded.contains(first.entry.userSelectedTreatment) &&
       !excluded.contains(second.entry.userSelectedTreatment) &&
+      amountA != null && amountB != null &&
       ((amountA < 0 && amountB > 0) || (amountA > 0 && amountB < 0)) &&
       amountA + amountB == 0 &&
       _sameEvidence(first, second, first.transferReference, second.transferReference);

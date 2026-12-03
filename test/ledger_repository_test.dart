@@ -62,7 +62,7 @@ void main() {
     });
 
     final repository = LedgerRepository(await AppDatabase.instance.database);
-    final localInstant = DateTime(2026, 1, 2, 3, 4, 5);
+    final localInstant = DateTime.utc(2025, 12, 31, 19);
     await repository.insertEntry(LedgerEntry(
       id: 'entry',
       observation: LedgerEntryObservation(
@@ -73,6 +73,7 @@ void main() {
         ),
         sourceDate: localInstant,
         sourceDatePrecision: LedgerEntryDatePrecision.instant,
+        sourceCivilDate: DateTime.utc(2026, 1, 1),
         provenance: const LedgerEntryProvenance(
           source: LedgerEntrySource.statement,
           sourceReference: '987654321012345',
@@ -89,9 +90,12 @@ void main() {
     final saved = (await repository.entries()).single;
     expect(saved.observation.provenance.sourceReference, '987654321012345');
     expect(saved.observation.sourceDate, localInstant.toUtc());
+    expect(saved.observation.sourceCivilDate, DateTime(2026, 1, 1));
+    expect(writes.first['arguments'], contains('2026-01-01'));
 
     await repository.insertEntry(LedgerEntry(
       id: 'calendar',
+      needsReview: true,
       observation: LedgerEntryObservation(
         amount: MinorUnitMoney(
           minorUnits: 1,
@@ -106,6 +110,46 @@ void main() {
     expect(writes.last['arguments'], contains('2026-01-02'));
     expect((await repository.entries()).last.observation.sourceDate,
         DateTime(2026, 1, 2));
+    expect((await repository.entries()).last.needsReview, isTrue);
+    expect((await repository.entries()).last.possibleDuplicate, isFalse);
+
+    final capture = DateTime(2026, 1, 3, 12);
+    await repository.insertEntry(LedgerEntry(
+      id: 'capture-only',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+        capturedAt: capture,
+        merchantLabel: 'Sample Store',
+      ),
+      needsReview: true,
+      possibleDuplicate: true,
+    ));
+    final captured = (await repository.entries()).last;
+    expect(captured.observation.amount, isNull);
+    expect(captured.observation.sourceDate, isNull);
+    expect(captured.observation.sourceDatePrecision, isNull);
+    expect(captured.observation.capturedAt, capture.toUtc());
+    expect(captured.observation.merchantLabel, 'Sample Store');
+    expect(captured.needsReview, isTrue);
+    expect(captured.possibleDuplicate, isTrue);
+    expect(writes.last['arguments'], contains(capture.toUtc().toIso8601String()));
+    await expectLater(repository.insertEntry(LedgerEntry(
+      id: 'unsafe',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+        merchantLabel: 'Account 123456789',
+      ),
+    )), throwsArgumentError);
+
+    for (final label in ['Account １２３４５６', 'Account 1234\u00a05678', 'Account 1234..--5678']) {
+      await expectLater(repository.insertEntry(LedgerEntry(
+        id: 'unsafe-variant',
+        observation: LedgerEntryObservation(
+          provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+          merchantLabel: label,
+        ),
+      )), throwsArgumentError);
+    }
 
     await expectLater(
       repository.insertAccount(Account(
@@ -116,6 +160,6 @@ void main() {
       )),
       throwsArgumentError,
     );
-    expect(writes, hasLength(2));
+    expect(writes, hasLength(3));
   });
 }

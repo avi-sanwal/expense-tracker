@@ -16,6 +16,13 @@ void main() {
       expect(parseRupeesToPaise('1.001'), isNull);
     });
 
+    test('bounds raw amount text while allowing ordinary zero padding', () {
+      expect(parseRupeesToPaise('${'0' * 253}1.2'), 120);
+      expect(parseRupeesToPaise('${'0' * 254}1.2'), isNull);
+      expect(parseRupeesToPaise('${' ' * 256}1'), isNull);
+      expect(parseRupeesToPaise('0001.2300'), 123);
+    });
+
     test('rejects non-decimal or ambiguous input', () {
       for (final input in ['', '.', 'Infinity', '1e2', '1,000.00']) {
         expect(parseRupeesToPaise(input), isNull, reason: input);
