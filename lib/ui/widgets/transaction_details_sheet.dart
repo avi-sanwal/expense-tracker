@@ -294,8 +294,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         expectedComponents: widget.paymentSplit?.components ?? const [],
         components: components,
       );
-      if (mounted) Navigator.pop(context, const TransactionDetailsResult(
-        message: 'Payment breakdown saved.',
+      if (mounted) Navigator.pop(context, TransactionDetailsResult(
+        message: components.isEmpty
+            ? 'Payment breakdown removed.'
+            : 'Payment breakdown saved.',
       ));
     } on StateError {
       if (mounted) setState(() {
