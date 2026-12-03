@@ -33,6 +33,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/rules/categorisation_rules.json
+    - assets/categories/built_in_categories.json
     - assets/licenses/llama_cpp.txt
     - assets/licenses/qwen3_5.txt
 
