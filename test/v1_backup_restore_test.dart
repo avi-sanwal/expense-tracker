@@ -157,11 +157,11 @@ void main() {
     expect(entryRow!['category_override'], 1);
     expect(entryRow!['selected_category_id'], isNull);
     expect(counterpartyWrites, 1);
-    expect(preferenceSql, contains('telemetry_endpoint'));
-    expect(preferenceSql, contains('merchant_lookup_choice'));
-    expect(preferenceSql, contains('merchant_share_choice'));
+    for (final column in ['telemetry_endpoint', 'merchant_lookup_choice', 'merchant_share_choice']) {
+      expect(preferenceSql, matches(RegExp('"?$column"?\\s*=\\s*NULL\\b', caseSensitive: false)));
+    }
     expect(preferenceSql, isNot(contains('setup_completed')));
     expect(preferenceSql, isNot(contains('assistance_choice')));
-    expect(preferenceValues, [null, null, null]);
+    expect(preferenceValues, isEmpty);
   });
 }
