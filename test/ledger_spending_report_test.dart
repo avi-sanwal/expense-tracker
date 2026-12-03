@@ -152,6 +152,8 @@ void main() {
     ]!;
     expect(rupees.totalMinorUnits, BigInt.from(10));
     expect(rupees.expenses.single.entry.id, expense.id);
+    expect(rupees.expenses.single.categoryId, parentCategory);
+    expect(rupees.categoryTotals, {parentCategory: BigInt.from(10)});
     expect(report.reviewEntries.map((entry) => entry.id), ['outgoing', 'pending']);
     expect(report.unresolvedPaymentMinorUnitsByEntryId, {
       'outgoing': BigInt.from(-101),
