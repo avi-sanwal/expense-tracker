@@ -7,6 +7,7 @@ import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
 import 'category_rules_screen.dart';
 import 'accounts_screen.dart';
+import 'categories_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final double monthlyLimit;
@@ -219,6 +220,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const OfflineModelCard(),
+        Card(
+          child: ListTile(
+            title: const Text('Categories'),
+            subtitle: const Text('Manage categories on this device.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const CategoriesScreen()),
+            ),
+          ),
+        ),
         Card(
           child: ListTile(
             title: const Text('Category rules'),
