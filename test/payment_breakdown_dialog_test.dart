@@ -8,8 +8,6 @@ void main() {
   testWidgets('partial payment is exact, validates, saves, and reopens', (
     tester,
   ) async {
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     final amount = MinorUnitMoney(
       minorUnits: -1123,
       currencyCode: 'USD',
@@ -48,18 +46,23 @@ void main() {
     expect(saved, isNull);
     expect(find.textContaining('Enter positive amounts'), findsOneWidget);
     await enter('Principal', '');
-    await enter('Principal', '0.100');
-    expect(find.ancestor(
-      of: find.textContaining('1.023'),
-      matching: find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true),
-    ), findsWidgets);
-    await enter('Interest', '0.200');
-    expect(find.textContaining('Unresolved'), findsOneWidget);
-    expect(find.textContaining('0.823'), findsOneWidget);
-    expect(find.ancestor(
-      of: find.textContaining('0.823'),
-      matching: find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true),
-    ), findsWidgets);
+    final semantics = tester.ensureSemantics();
+    try {
+      await enter('Principal', '0.100');
+      expect(find.ancestor(
+        of: find.textContaining('1.023'),
+        matching: find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true),
+      ), findsWidgets);
+      await enter('Interest', '0.200');
+      expect(find.textContaining('Unresolved'), findsOneWidget);
+      expect(find.textContaining('0.823'), findsOneWidget);
+      expect(find.ancestor(
+        of: find.textContaining('0.823'),
+        matching: find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true),
+      ), findsWidgets);
+    } finally {
+      semantics.dispose();
+    }
 
     await enter('Fees', '0.0001');
     await tester.tap(find.text('Save breakdown'));
