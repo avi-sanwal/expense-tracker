@@ -84,7 +84,7 @@ CREATE TABLE verification_decisions (
   merchant_id TEXT NOT NULL,
   scope TEXT NOT NULL,
   revision INTEGER NOT NULL,
-  decision TEXT NOT NULL CHECK(decision IN ('verified', 'rejected', 'revoked')),
+  decision TEXT NOT NULL CHECK(decision IN ('rejected', 'revoked')),
   FOREIGN KEY (merchant_id, scope, revision) REFERENCES mapping_revisions(merchant_id, scope, revision)
 );
 CREATE INDEX verification_decisions_target ON verification_decisions(merchant_id, scope, revision, decision);

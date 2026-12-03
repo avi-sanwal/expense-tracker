@@ -49,12 +49,12 @@ describe('local merchant database', () => {
       .bind('merchant-map', 'default', 1, 'category-a', 'accepted', 'policy', '{"category-a":5}').run();
     await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)')
       .bind('merchant-map', 'default', 1).run();
-    await env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
-      .bind('decision-a', 'merchant-map', 'default', 1, 'verified').run();
+    await expect(env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
+      .bind('decision-a', 'merchant-map', 'default', 1, 'verified').run()).rejects.toThrow();
     await expect(env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)')
       .bind('merchant-map', 'other', 1).run()).rejects.toThrow();
     await expect(env.DB.prepare('INSERT INTO verification_decisions VALUES (?, ?, ?, ?, ?)')
-      .bind('decision-b', 'merchant-map', 'default', 2, 'verified').run()).rejects.toThrow();
+      .bind('decision-b', 'merchant-map', 'default', 2, 'revoked').run()).rejects.toThrow();
   });
 
   it('keeps standalone revisions immutable and requires integer revisions', async () => {
