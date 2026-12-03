@@ -13,6 +13,12 @@ import '../../ui/format_ledger_money.dart';
 
 enum AiProvider { gemini, openai }
 
+class PreparedSpendingAdvice {
+  const PreparedSpendingAdvice._(this.prompt);
+
+  final String prompt;
+}
+
 class AiAdvisorService {
   static const _storage = FlutterSecureStorage();
   static const _keyPrefix = 'byok_api_key_';
@@ -84,31 +90,22 @@ class AiAdvisorService {
     }
   }
 
-  /// Sends exact aggregate totals and public built-in category labels only.
-  static Future<String> getSpendingSuggestions({
-    required AiProvider provider,
+  /// Prepares the exact prompt without reading a provider key or sending data.
+  static Future<PreparedSpendingAdvice> prepareSpendingSuggestions({
     required Map<LedgerReportCurrency, BigInt> monthlyExpensesByCurrency,
     required Map<LedgerReportCurrency, Map<String, BigInt>>
         categoryTotalsByCurrency,
     required BigInt? monthlyTargetPaise,
   }) async {
-    final apiKey = await getApiKey(provider);
-    if (apiKey == null || apiKey.isEmpty) {
-      AppLogger.warn('AiAdvisorService', 'AI suggestion requested without API key for ${provider.name}');
-      return 'No API key configured. Add an optional Gemini or OpenAI key in Settings to enable AI suggestions.';
-    }
-
-    late final Set<String> publicCategoryLabels;
+    late final BuiltInCategoryCatalog catalog;
     try {
-      final catalog = await BuiltInCategoryCatalog.loadFromAsset();
-      publicCategoryLabels = catalog.groups.map((group) => group.name).toSet();
+      catalog = await BuiltInCategoryCatalog.loadFromAsset();
     } on FlutterError {
-      AppLogger.error('AiAdvisorService', 'Could not load report category labels');
-      return 'AI request failed because report labels could not load. Try again.';
-    } on Exception {
-      AppLogger.error('AiAdvisorService', 'Could not load report category labels');
-      return 'AI request failed because report labels could not load. Try again.';
+      throw const FormatException('Could not load report category labels.');
+    } on FormatException {
+      throw const FormatException('Could not load report category labels.');
     }
+    final publicCategoryLabels = catalog.groups.map((group) => group.name).toSet();
     final sharedTotals = <LedgerReportCurrency, Map<String, BigInt>>{};
     for (final currencyEntry in categoryTotalsByCurrency.entries) {
       final currencyTotals = sharedTotals.putIfAbsent(
@@ -131,6 +128,13 @@ class AiAdvisorService {
       ...sharedTotals.keys,
     }.toList()
       ..sort(_compareCurrency);
+    for (final currency in currencies) {
+      if (currency.currencyCode.length != 3 ||
+          !RegExp(r'^[A-Z]{3}$').hasMatch(currency.currencyCode) ||
+          currency.currencyPrecision < 0 || currency.currencyPrecision > 4) {
+        throw const FormatException('Invalid report currency.');
+      }
+    }
     final expenseLines = currencies.map((currency) {
       final total = monthlyExpensesByCurrency[currency] ?? BigInt.zero;
       return '- ${_currencyLabel(currency)}: '
@@ -154,6 +158,7 @@ class AiAdvisorService {
 
     final prompt = '''
 You are a concise personal finance coach. Use only these aggregated facts and do not infer missing amounts, categories, or periods.
+Amounts are net of linked refunds.
 Confirmed expenses:
 ${expenseLines.isEmpty ? '- No confirmed expenses recorded' : expenseLines.join('\n')}$targetLine
 Confirmed expenses by public category:
@@ -161,6 +166,52 @@ ${categoryLines.isEmpty ? '- No confirmed expense categories recorded' : categor
 
 Give 3 short, actionable expense tips based on these numbers.
 ''';
+
+    return PreparedSpendingAdvice._(prompt);
+  }
+
+  /// Sends exact aggregate totals and public built-in category labels only.
+  static Future<String> getSpendingSuggestions({
+    required AiProvider provider,
+    required Map<LedgerReportCurrency, BigInt> monthlyExpensesByCurrency,
+    required Map<LedgerReportCurrency, Map<String, BigInt>> categoryTotalsByCurrency,
+    required BigInt? monthlyTargetPaise,
+  }) async {
+    final apiKey = await getApiKey(provider);
+    if (apiKey == null || apiKey.isEmpty) return _missingKey(provider);
+    late final PreparedSpendingAdvice prepared;
+    try {
+      prepared = await prepareSpendingSuggestions(
+        monthlyExpensesByCurrency: monthlyExpensesByCurrency,
+        categoryTotalsByCurrency: categoryTotalsByCurrency,
+        monthlyTargetPaise: monthlyTargetPaise,
+      );
+    } on FormatException {
+      AppLogger.error('AiAdvisorService', 'Could not prepare spending advice');
+      return 'Could not prepare spending advice. Try again.';
+    }
+    return _sendPrepared(provider, prepared, apiKey);
+  }
+
+  /// Sends the previously prepared prompt after the caller obtains consent.
+  static Future<String> sendPreparedSpendingSuggestions({
+    required AiProvider provider,
+    required PreparedSpendingAdvice prepared,
+  }) async {
+    final apiKey = await getApiKey(provider);
+    if (apiKey == null || apiKey.isEmpty) return _missingKey(provider);
+    return _sendPrepared(provider, prepared, apiKey);
+  }
+
+  static String _missingKey(AiProvider provider) {
+    AppLogger.warn('AiAdvisorService', 'AI suggestion requested without API key for ${provider.name}');
+    return 'No API key configured. Add an optional Gemini or OpenAI key in Settings to enable AI suggestions.';
+  }
+
+  static Future<String> _sendPrepared(
+    AiProvider provider, PreparedSpendingAdvice prepared, String apiKey,
+  ) async {
+    final prompt = prepared.prompt;
 
     try {
       if (provider == AiProvider.gemini) {
