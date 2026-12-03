@@ -66,8 +66,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
-    await AppDatabase.instance.updateTargets(m, y);
-    AppLogger.info('SettingsScreen', 'Updated targets (monthly: $m, yearly: $y)');
+    try {
+      await AppDatabase.instance.updateTargets(m, y);
+    } on DatabaseException {
+      AppLogger.error('SettingsScreen', 'Could not save targets.');
+      _showSettingsMessage('Could not save targets. Please try again.');
+      return;
+    }
+    AppLogger.info('SettingsScreen', 'Updated targets.');
     widget.onUpdated();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Targets saved locally.')));
