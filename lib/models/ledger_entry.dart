@@ -1,0 +1,99 @@
+/// The source from which an observed entry was captured.
+enum LedgerEntrySource { manual, notification, statement, restore }
+
+/// A user's treatment of an observed movement for reporting.
+enum LedgerEntryTreatment {
+  expense,
+  income,
+  transfer,
+  refund,
+  cashback,
+  ignored,
+}
+
+/// Whether a source date represents a calendar date or a specific instant.
+enum LedgerEntryDatePrecision { calendarDate, instant }
+
+/// A signed amount stored as integer minor units with explicit currency scale.
+final class MinorUnitMoney {
+  const MinorUnitMoney._({
+    required this.minorUnits,
+    required this.currencyCode,
+    required this.currencyPrecision,
+  });
+
+  factory MinorUnitMoney({
+    required int minorUnits,
+    required String currencyCode,
+    required int currencyPrecision,
+  }) {
+    if (currencyCode.length != 3 ||
+        currencyCode.codeUnits.any((unit) => unit < 0x41 || unit > 0x5a)) {
+      throw ArgumentError.value(
+        currencyCode,
+        'currencyCode',
+        'Must be a three-letter uppercase currency code.',
+      );
+    }
+    if (currencyPrecision < 0 || currencyPrecision > 4) {
+      throw ArgumentError.value(
+        currencyPrecision,
+        'currencyPrecision',
+        'Must be between 0 and 4 for v1.',
+      );
+    }
+
+    return MinorUnitMoney._(
+      minorUnits: minorUnits,
+      currencyCode: currencyCode,
+      currencyPrecision: currencyPrecision,
+    );
+  }
+
+  final int minorUnits;
+  final String currencyCode;
+  final int currencyPrecision;
+}
+
+/// Source kind and an optional source-provided reference for an observation.
+final class LedgerEntryProvenance {
+  const LedgerEntryProvenance({
+    required this.source,
+    this.sourceReference,
+  });
+
+  final LedgerEntrySource source;
+  final String? sourceReference;
+}
+
+/// The captured facts about a movement, before user classification choices.
+final class LedgerEntryObservation {
+  const LedgerEntryObservation({
+    required this.amount,
+    required this.sourceDate,
+    required this.sourceDatePrecision,
+    required this.provenance,
+  });
+
+  final MinorUnitMoney amount;
+  final DateTime sourceDate;
+  final LedgerEntryDatePrecision sourceDatePrecision;
+  final LedgerEntryProvenance provenance;
+}
+
+/// An observed movement and any choices a user has made about how to treat it.
+final class LedgerEntry {
+  const LedgerEntry({
+    required this.id,
+    required this.observation,
+    this.userSelectedAccountId,
+    this.userSelectedTreatment,
+    this.userSelectedCategoryId,
+  });
+
+  final String id;
+  final LedgerEntryObservation observation;
+  final String? userSelectedAccountId;
+  final LedgerEntryTreatment? userSelectedTreatment;
+  final String? userSelectedCategoryId;
+}
