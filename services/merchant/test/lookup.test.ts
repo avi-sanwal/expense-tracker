@@ -1,6 +1,7 @@
 import { env, applyD1Migrations, SELF } from 'cloudflare:test';
 import { beforeAll, expect, it } from 'vitest';
 import worker from '../src/index';
+import { setSuppression } from '../src/suppression';
 
 const digest = 'a'.repeat(64);
 const endpoint = 'https://example.invalid/v1/merchants/lookup';
@@ -9,14 +10,20 @@ const categoryA = '11111111-1111-4111-8111-111111111111';
 const categoryB = '22222222-2222-4222-8222-222222222222';
 
 async function counts() {
-  const tables = ['merchants', 'mapping_revisions', 'current_mappings', 'tallies', 'receipts', 'verification_decisions'];
+  const tables = ['merchants', 'mapping_revisions', 'current_mappings', 'tallies',
+    'receipts', 'verification_decisions', 'merchant_suppression_events'];
   return Promise.all(tables.map((table) => env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first()));
 }
 
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind('lookup-merchant', digest).run();
+  await register('lookup-merchant', 'single');
 });
+
+async function register(id: string, mode: 'single' | 'multi') {
+  await env.DB.prepare('INSERT INTO merchant_registry_metadata VALUES (?, 1, ?)').bind(id, mode).run();
+}
 
 it('reads the current committed revision and never writes', async () => {
   const before = await counts();
@@ -43,6 +50,15 @@ it('reads the current committed revision and never writes', async () => {
     .bind('lookup-merchant', 'lookup-merchant', 2, categoryA, 'verified', 1, 'evidence').run();
   await env.DB.prepare('UPDATE current_mappings SET revision = ? WHERE merchant_id = ? AND scope = ?').bind(2, 'lookup-merchant', 'lookup-merchant').run();
   expect(await (await lookup(digest)).json()).toEqual({ categoryId: categoryA, status: 'verified', revision: 2 });
+  const suppression = { merchantId: 'lookup-merchant', scope: 'lookup-merchant', categoryId: categoryA };
+  await setSuppression(env.DB, { ...suppression, categoryId: categoryB }, 'suppress');
+  expect((await lookup(digest)).status).toBe(200);
+  await setSuppression(env.DB, suppression, 'suppress');
+  const beforeSuppressedRead = await counts();
+  expect((await lookup(digest)).status).toBe(404);
+  expect(await counts()).toEqual(beforeSuppressedRead);
+  await setSuppression(env.DB, suppression, 'release');
+  expect((await lookup(digest)).status).toBe(200);
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind('lookup-merchant', 'scope-two', 1, categoryB, 'accepted', 'policy', JSON.stringify({ [categoryB]: 5 })).run();
   await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('lookup-merchant', 'scope-two', 1).run();
@@ -72,6 +88,7 @@ it('rejects malformed requests without exposing details', async () => {
 it('does not serve a lone foreign scope for a canonical merchant digest', async () => {
   const foreignDigest = 'd'.repeat(64);
   await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind('scope-merchant', foreignDigest).run();
+  await register('scope-merchant', 'single');
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind('scope-merchant', 'foreign-scope', 1, categoryA, 'accepted', 'policy', JSON.stringify({ [categoryA]: 5 })).run();
   await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('scope-merchant', 'foreign-scope', 1).run();
@@ -100,6 +117,7 @@ it('rejects an oversized stream before accessing the database', async () => {
 it('does not return a malformed stored category', async () => {
   const corruptDigest = 'c'.repeat(64);
   await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind('lookup-corrupt', corruptDigest).run();
+  await register('lookup-corrupt', 'single');
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind('lookup-corrupt', 'lookup-corrupt', 1, 'not-a-uuid', 'accepted', 'policy', '{"not-a-uuid":5}').run();
   await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind('lookup-corrupt', 'lookup-corrupt', 1).run();
@@ -108,6 +126,25 @@ it('does not return a malformed stored category', async () => {
   expect(response.status).toBe(404);
   expect(await response.json()).toEqual({ error: 'not found' });
   expect(await counts()).toEqual(before);
+});
+
+it('does not serve multi-category or unregistered canonical merchants', async () => {
+  for (const [merchantId, token, mode] of [
+    ['lookup-multi', 'e'.repeat(64), 'multi'],
+    ['lookup-no-metadata', 'f'.repeat(64), null],
+  ] as const) {
+    await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind(merchantId, token).run();
+    if (mode !== null) await register(merchantId, mode);
+    await env.DB.prepare(`INSERT INTO mapping_revisions
+      (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot)
+      VALUES (?, ?, 1, ?, 'accepted', 'policy', ?)`)
+      .bind(merchantId, merchantId, categoryA, JSON.stringify({ [categoryA]: 5 })).run();
+    await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, 1)')
+      .bind(merchantId, merchantId).run();
+    const result = await lookup(token);
+    expect(result.status).toBe(404);
+    expect(await result.json()).toEqual({ error: 'not found' });
+  }
 });
 
 it('returns a bounded unavailable response on database error', async () => {

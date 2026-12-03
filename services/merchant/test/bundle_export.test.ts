@@ -2,6 +2,7 @@ import { env, applyD1Migrations } from 'cloudflare:test';
 import { beforeAll, expect, it } from 'vitest';
 
 import { exportVerifiedMerchantMappings } from '../src/bundle_export';
+import { setSuppression } from '../src/suppression';
 
 const category = '11111111-1111-4111-8111-111111111111';
 const unlisted = '22222222-2222-4222-8222-222222222222';
@@ -46,6 +47,14 @@ it('exports only deterministic public fields from current eligible verified mapp
   expect(await exportVerifiedMerchantMappings(env.DB, allowedCategories)).toEqual(expected);
   expect(await tableCounts()).toEqual(before);
 
+  const suppression = { merchantId: 'second-verified', scope: 'second-verified', categoryId: category };
+  await setSuppression(env.DB, suppression, 'suppress');
+  const beforeSuppressedRead = await tableCounts();
+  expect(await exportVerifiedMerchantMappings(env.DB, allowedCategories)).toEqual([expected[0]]);
+  expect(await tableCounts()).toEqual(beforeSuppressedRead);
+  await setSuppression(env.DB, suppression, 'release');
+  expect(await exportVerifiedMerchantMappings(env.DB, allowedCategories)).toEqual(expected);
+
   await addMerchant('outside-catalog', '6');
   await addCurrent('outside-catalog', { categoryId: unlisted });
   await expect(exportVerifiedMerchantMappings(env.DB, allowedCategories))
@@ -86,7 +95,8 @@ async function addCurrent(merchantId: string, {
 
 async function tableCounts() {
   const tables = ['merchants', 'mapping_revisions', 'current_mappings',
-    'verification_decisions', 'receipts', 'tallies', 'merchant_registry_metadata'];
+    'verification_decisions', 'receipts', 'tallies', 'merchant_registry_metadata',
+    'merchant_suppression_events'];
   return Promise.all(tables.map((table) =>
     env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first(),
   ));
