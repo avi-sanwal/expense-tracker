@@ -153,7 +153,14 @@ void main() {
     failCommit = true;
     await tester.tap(importButton);
     await tester.pumpAndSettle();
-    expect(find.text('Import failed. No transactions were saved.'), findsOneWidget);
+    final failureBanner = find.text('Import failed. No transactions were saved.');
+    await tester.scrollUntilVisible(
+      failureBanner,
+      -250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(failureBanner, findsOneWidget);
     expect(find.textContaining(_privateFailure), findsNothing);
     expect(
       AppLogger.entries.map((entry) => entry.formatLine()).join('\n'),
