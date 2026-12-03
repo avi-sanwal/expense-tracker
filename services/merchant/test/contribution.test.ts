@@ -116,17 +116,6 @@ it('sets finite receipt expiry and recounts only after expiry cleanup', async ()
     .bind('expiry-merchant').first<{count:number}>())?.count).toBe(2);
 });
 
-it('accepts an independent fifth agreeing report', async () => {
-  const fifthDigest = '6'.repeat(64);
-  await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind('fifth-merchant', fifthDigest).run();
-  for (let i = 1; i <= 4; i++) {
-    expect(JSON.parse(await contribute(env.DB, {digest: fifthDigest, categoryId: category,
-      requestId: `fifth-${i}`, requestHash: 'a'.repeat(64)}, allowlist)).status).toBe('pending');
-  }
-  expect(JSON.parse(await contribute(env.DB, {digest: fifthDigest, categoryId: category,
-    requestId: 'fifth-5', requestHash: 'a'.repeat(64)}, allowlist)).status).toBe('accepted');
-});
-
 it('invalidates a competing accepted revision when its consensus is lost', async () => {
   const driftDigest = '5'.repeat(64);
   const merchantId = 'verified-drift';
@@ -176,15 +165,23 @@ it('rejects malformed or unallowlisted input without writes', async () => {
 });
 
 it('accepts on the fifth agreeing report and invalidates a drifted result', async () => {
-  for (const id of ['two', 'three', 'four']) await send(id);
-  expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('contribution-merchant').first()).toBeNull();
-  await send('five');
-  expect((await env.DB.prepare('SELECT r.state FROM current_mappings c JOIN mapping_revisions r ON r.merchant_id = c.merchant_id AND r.scope = c.scope AND r.revision = c.revision WHERE c.merchant_id = ?').bind('contribution-merchant').first<{state:string}>())?.state).toBe('accepted');
-  await send('six', other);
-  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('contribution-merchant').first<{revision:number}>())?.revision).toBe(1);
-  await send('seven', other);
-  expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('contribution-merchant').first()).toBeNull();
-  expect((await env.DB.prepare('SELECT count(*) AS n FROM verification_decisions WHERE merchant_id = ? AND decision = ? AND source = ?').bind('contribution-merchant', 'rejected', 'consensus').first<{n:number}>())?.n).toBe(1);
-  await send('eight');
-  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind('contribution-merchant').first<{revision:number}>())?.revision).toBe(2);
+  const merchantId = 'independent-drift';
+  const ownDigest = '6'.repeat(64);
+  await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind(merchantId, ownDigest).run();
+  const report = (requestId: string, categoryId = category) => contribute(env.DB, {
+    digest: ownDigest, categoryId, requestId, requestHash: 'a'.repeat(64),
+  }, allowlist);
+  for (const id of ['one', 'two', 'three', 'four']) {
+    expect(JSON.parse(await report(id)).status).toBe('pending');
+  }
+  expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(merchantId).first()).toBeNull();
+  expect(JSON.parse(await report('five')).status).toBe('accepted');
+  expect((await env.DB.prepare('SELECT r.state FROM current_mappings c JOIN mapping_revisions r ON r.merchant_id = c.merchant_id AND r.scope = c.scope AND r.revision = c.revision WHERE c.merchant_id = ?').bind(merchantId).first<{state:string}>())?.state).toBe('accepted');
+  await report('six', other);
+  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(merchantId).first<{revision:number}>())?.revision).toBe(1);
+  await report('seven', other);
+  expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(merchantId).first()).toBeNull();
+  expect((await env.DB.prepare('SELECT count(*) AS n FROM verification_decisions WHERE merchant_id = ? AND decision = ? AND source = ?').bind(merchantId, 'rejected', 'consensus').first<{n:number}>())?.n).toBe(1);
+  await report('eight');
+  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(merchantId).first<{revision:number}>())?.revision).toBe(2);
 });
