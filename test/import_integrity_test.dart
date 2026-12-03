@@ -309,22 +309,34 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ImportScreen(onImported: () {}))));
     await tester.tap(find.text('Choose CSV or Excel File'));
     await tester.pumpAndSettle();
+
+    final screen = find.byType(ImportScreen);
+    final importScrollable = find.descendant(
+      of: screen, matching: find.byType(Scrollable),
+    ).first;
+    Future<void> scrollTo(Finder target, double delta) async {
+      await tester.scrollUntilVisible(target, delta, scrollable: importScrollable);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+    }
+
     final account = find.text('Unassigned');
-    await tester.scrollUntilVisible(account, 150);
-    await tester.pumpAndSettle();
+    await scrollTo(account, 150);
     await tester.tap(account.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sample Bank · bankSavings').last.hitTestable());
     await tester.pumpAndSettle();
     matchingEntryArrived = true;
     final button = find.text('Import 2 transactions');
-    await tester.scrollUntilVisible(button, 150);
-    await tester.tap(button);
+    await scrollTo(button, 150);
+    await tester.tap(button.hitTestable());
     await tester.pumpAndSettle();
     expect(inserts, 0);
     expect(find.textContaining('Review the refreshed preview'), findsOneWidget);
-    await tester.scrollUntilVisible(find.textContaining('possible duplicate'), -150);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('possible duplicate'), findsWidgets);
+    final duplicateSummary = find.descendant(
+      of: screen, matching: find.textContaining('possible duplicate entries require Review.'),
+    );
+    await scrollTo(duplicateSummary, -150);
+    expect(duplicateSummary, findsOneWidget);
   });
 }

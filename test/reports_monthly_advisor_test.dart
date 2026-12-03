@@ -68,6 +68,7 @@ void main() {
       ),
     ];
 
+    await tester.runAsync(BuiltInCategoryCatalog.loadFromAsset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
@@ -142,6 +143,7 @@ void main() {
       ),
     ];
 
+    await tester.runAsync(BuiltInCategoryCatalog.loadFromAsset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
@@ -155,13 +157,6 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Confirmed expenses · INR'), findsOneWidget);
-    expect(find.text(formatter(BigInt.from(20000))), findsOneWidget);
-    expect(
-      find.text('${formatter(BigInt.from(10000))} more than '
-          '${DateFormat.yMMMM().format(previousMonth)}'),
-      findsOneWidget,
-    );
     expect(find.text(formatLedgerMinorUnits(
       BigInt.from(7),
       (currencyCode: 'INR', currencyPrecision: 0),
@@ -173,6 +168,14 @@ void main() {
       )} more than ${DateFormat.yMMMM().format(previousMonth)}'),
       findsOneWidget,
       reason: 'precision-zero INR must not compare with the prior INR 2 report',
+    );
+    await tester.scrollUntilVisible(find.text('Confirmed expenses · INR'), 120);
+    expect(find.text('Confirmed expenses · INR'), findsOneWidget);
+    expect(find.text(formatter(BigInt.from(20000))), findsOneWidget);
+    expect(
+      find.text('${formatter(BigInt.from(10000))} more than '
+          '${DateFormat.yMMMM().format(previousMonth)}'),
+      findsOneWidget,
     );
     final category = find.text('Food Delivery: ${formatter(BigInt.from(20000))}');
     await tester.scrollUntilVisible(category, 120);
@@ -197,13 +200,14 @@ void main() {
     String? requestBody;
 
     await http.runWithClient(() async {
+      await tester.runAsync(BuiltInCategoryCatalog.loadFromAsset);
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReportsScreen(
             entries: [
               _entry(
                 id: 'food',
-                minorUnits: -10000,
+                minorUnits: -10123,
                 date: current,
                 categoryId: foodId,
                 merchant: 'Private food merchant',
@@ -238,8 +242,13 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('This month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(DateFormat.yMMMM().format(previous)).last);
+      await tester.pumpAndSettle();
       final suggestions = find.text('Get AI Suggestions');
       await tester.scrollUntilVisible(suggestions, 180);
+      await tester.pumpAndSettle();
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
@@ -252,7 +261,7 @@ void main() {
     }));
 
     expect(requestBody, isNotNull);
-    expect(requestBody, contains('INR / Food & Dining: ₹100'));
+    expect(requestBody, contains('INR / Food & Dining: ₹101.23'));
     expect(requestBody, contains('INR / Travel & Commute: ₹25'));
     expect(requestBody, contains('INR / Other: ₹5'));
     expect(requestBody, isNot(contains(privateCategoryId)));

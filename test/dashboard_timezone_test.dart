@@ -1,4 +1,5 @@
 import 'package:expense_log_app/main.dart';
+import 'package:expense_log_app/modules/categories/built_in_category_catalog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('dashboard uses local calendar periods for UTC transaction timestamps', (tester) async {
+    // Large asset strings are decoded in an isolate outside widget fake time.
+    await tester.runAsync(
+      () => rootBundle.loadString(BuiltInCategoryCatalog.assetPath),
+    );
     final now = DateTime.now();
     final monthStart = DateTime(now.year, now.month, 1).toUtc();
     final yearStart = DateTime(now.year, 1, 1).toUtc();

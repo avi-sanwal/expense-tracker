@@ -19,7 +19,9 @@ void main() {
   testWidgets('screen and advisor use only confirmed ledger expenses', (
     tester,
   ) async {
-    final catalog = await BuiltInCategoryCatalog.loadFromAsset();
+    final catalog = (await tester.runAsync(
+      BuiltInCategoryCatalog.loadFromAsset,
+    ))!;
     FlutterSecureStorage.setMockInitialValues({
       'byok_api_key_gemini': 'sample-key',
     });

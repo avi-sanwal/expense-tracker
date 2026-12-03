@@ -78,7 +78,11 @@ void main() {
           return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
-          if (sql.contains('FROM learned_rules') && failPreview) {
+          if (sql.contains('FROM ledger_accounts')) return [{
+            'id': 'bank', 'type': 'bankSavings', 'currency': 'INR',
+            'institution': 'Sample Bank', 'alias': null, 'suffix': null,
+          }];
+          if (sql.contains('FROM ledger_entries') && failPreview) {
             throw PlatformException(code: 'sqlite_error', message: _privateFailure);
           }
           return <Map<String, Object?>>[];
@@ -120,9 +124,23 @@ void main() {
     );
 
     picker.file = _StatementFile();
-    failPreview = true;
     AppLogger.clear();
     await tester.tap(find.text('Choose CSV or Excel File'));
+    await tester.pumpAndSettle();
+    final account = find.text('Unassigned');
+    await tester.scrollUntilVisible(account, 150, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(account.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample Bank · bankSavings').last.hitTestable());
+    await tester.pumpAndSettle();
+    failPreview = true;
+    final currency = find.text('Amounts are in INR');
+    await tester.scrollUntilVisible(currency, -150, scrollable: find.byType(Scrollable).first);
+    await tester.tap(currency.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Choose CSV or Excel File'), -150,
+        scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(
       find.text('Preview error: Could not build the preview. Check your column choices or try another file.'),

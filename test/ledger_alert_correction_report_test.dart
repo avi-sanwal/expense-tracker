@@ -1,5 +1,6 @@
 import 'package:expense_log_app/core/db/app_database.dart';
 import 'package:expense_log_app/core/db/ledger_repository.dart';
+import 'package:expense_log_app/modules/categories/built_in_category_catalog.dart';
 import 'package:expense_log_app/modules/reports/ledger_spending_report.dart';
 import 'package:expense_log_app/ui/widgets/transaction_details_sheet.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,10 @@ void main() {
   testWidgets('notification correction counts only in the confirmed month', (
     tester,
   ) async {
+    // Large asset strings are decoded in an isolate outside widget fake time.
+    await tester.runAsync(
+      () => rootBundle.loadString(BuiltInCategoryCatalog.assetPath),
+    );
     const channel = MethodChannel('com.tekartik.sqflite');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

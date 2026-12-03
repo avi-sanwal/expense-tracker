@@ -10,25 +10,58 @@ Map<String, Set<String>> findPossibleStatementDuplicates(
   List<LedgerEntry> existing,
   String? accountId,
 ) {
-  if (accountId == null) return {};
   final result = <String, Set<String>>{};
+  final canonical = <
+      (int, int, int, int, String, int, int?, String?, LedgerReferenceKind?, String?),
+      String>{};
   for (final item in items) {
-    final amount = item.observation.amount;
+    if (accountId != null) {
+      for (final previous in existing) {
+        if (previous.id != item.id && previous.userSelectedAccountId == accountId &&
+            _sameAmountAndDay(item, previous)) {
+          (result[item.id] ??= <String>{}).add(previous.id);
+        }
+      }
+    }
+    if (result.containsKey(item.id)) continue;
+    final observation = item.observation;
+    final amount = observation.amount;
     final day = _sourceDay(item);
     if (amount == null || day == null) continue;
-    for (final previous in existing) {
-      final other = previous.observation.amount;
-      final otherDay = _sourceDay(previous);
-      if (previous.id != item.id && previous.userSelectedAccountId == accountId &&
-          other != null && otherDay != null &&
-          amount.minorUnits == other.minorUnits && amount.currencyCode == other.currencyCode &&
-          amount.currencyPrecision == other.currencyPrecision &&
-          day.year == otherDay.year && day.month == otherDay.month && day.day == otherDay.day) {
-        (result[item.id] ??= <String>{}).add(previous.id);
-      }
+    final instant = observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+        ? observation.sourceDate?.microsecondsSinceEpoch
+        : null;
+    final key = (
+      amount.minorUnits,
+      day.year,
+      day.month,
+      day.day,
+      amount.currencyCode,
+      amount.currencyPrecision,
+      instant,
+      observation.merchantLabel,
+      observation.provenance.sourceReferenceKind,
+      observation.provenance.sourceReference,
+    );
+    final previousId = canonical[key];
+    if (previousId == null) {
+      canonical[key] = item.id;
+    } else if (previousId != item.id) {
+      result[item.id] = {previousId};
     }
   }
   return result;
+}
+
+bool _sameAmountAndDay(LedgerEntry first, LedgerEntry second) {
+  final amount = first.observation.amount;
+  final other = second.observation.amount;
+  final day = _sourceDay(first);
+  final otherDay = _sourceDay(second);
+  return amount != null && other != null && day != null && otherDay != null &&
+      amount.minorUnits == other.minorUnits && amount.currencyCode == other.currencyCode &&
+      amount.currencyPrecision == other.currencyPrecision &&
+      day.year == otherDay.year && day.month == otherDay.month && day.day == otherDay.day;
 }
 
 DateTime? _sourceDay(LedgerEntry entry) {
