@@ -185,6 +185,25 @@ void main() {
     expect(report.unresolvedPaymentMinorUnitsByEntryId, isEmpty);
   });
 
+  test('keeps the exact remainder of an undated payment out of period totals', () {
+    final payment = _entry('undated-payment', units: -100, precisionOfDate: null);
+    final report = LedgerSpendingReport.forPeriod(
+      [payment],
+      startDate: start,
+      endDateExclusive: end,
+      paymentSplitsByEntryId: {
+        payment.id: _split(payment, {LedgerPaymentComponentKind.fee: -17}),
+      },
+    );
+
+    expect(report.expensesByCurrency, isEmpty);
+    expect(report.reviewEntries, isEmpty);
+    expect(report.undatedReviewEntries, [payment]);
+    expect(report.unresolvedPaymentMinorUnitsByEntryId, {
+      payment.id: BigInt.from(-83),
+    });
+  });
+
   test('uses civil dates and projected instants, never capture time', () {
     final report = LedgerSpendingReport.forPeriod([
       _entry('civil-start', sourceDate: DateTime.utc(2026, 2, 1, 23, 59)),
