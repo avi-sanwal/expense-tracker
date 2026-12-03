@@ -1,11 +1,19 @@
+import 'dart:io';
+
 import 'package:expense_log_app/models/account_identity.dart';
 import 'package:expense_log_app/models/ledger_entry.dart';
+import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/modules/ingestion/alert_parser.dart';
 import 'package:expense_log_app/modules/ingestion/ledger_intake.dart';
 import 'package:expense_log_app/modules/ingestion/statement_importer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  setUpAll(() {
+    final rules = File('assets/rules/categorisation_rules.json').readAsStringSync();
+    HeuristicCategoriser.loadFromJsonString(rules);
+  });
+
   test('manual entry uses explicit direction and user treatment', () {
     final entry = manualLedgerEntry(
       id: 'opaque', amountPaise: 125, direction: LedgerIntakeDirection.debit,
