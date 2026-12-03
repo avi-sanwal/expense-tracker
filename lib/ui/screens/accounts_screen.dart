@@ -63,11 +63,13 @@ class _AccountsScreenState extends State<AccountsScreen> {
     if (mounted) setState(() { _loading = false; _error = 'Could not load accounts. Please try again.'; });
   }
 
-  Future<void> _add({required bool debitCard}) async {
+  Future<void> _openForm({required bool debitCard, Account? account, PaymentInstrument? instrument}) async {
+    final editing = account != null || instrument != null;
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => _AccountForm(accounts: _accounts, instruments: _instruments, debitCard: debitCard),
+      builder: (_) => _AccountForm(accounts: _accounts, instruments: _instruments,
+          debitCard: debitCard, account: account, instrument: instrument),
     ));
-    if (saved == true && mounted) {
+    if (mounted && (saved == true || editing)) {
       setState(() => _loading = true);
       await _load();
     }
@@ -91,14 +93,18 @@ class _AccountsScreenState extends State<AccountsScreen> {
               ListTile(
                 title: Text(_accountLabel(account)),
                 subtitle: Text('${account.currency}${account.suffix == null ? '' : ' - ending ${account.suffix}'}'),
+                trailing: IconButton(tooltip: 'Edit account', icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => _openForm(debitCard: false, account: account)),
               ),
             for (final instrument in _instruments)
               ListTile(
                 title: Text('${instrument.alias ?? instrument.institution ?? 'Debit card'} - ${instrument.kind == PaymentInstrumentKind.debitCard ? 'Debit card' : 'Credit card'}'),
                 subtitle: Text('${_accounts.where((account) => account.id == instrument.accountId).map(_accountLabel).firstOrNull ?? 'Account unavailable'}${instrument.suffix == null ? '' : ' - ending ${instrument.suffix}'}'),
+                trailing: IconButton(tooltip: 'Edit card', icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => _openForm(debitCard: true, instrument: instrument)),
               ),
-            FilledButton(onPressed: () => _add(debitCard: false), child: const Text('Add account')),
-            OutlinedButton(onPressed: hasBank ? () => _add(debitCard: true) : null, child: const Text('Add debit card')),
+            FilledButton(onPressed: () => _openForm(debitCard: false), child: const Text('Add account')),
+            OutlinedButton(onPressed: hasBank ? () => _openForm(debitCard: true) : null, child: const Text('Add debit card')),
             if (!hasBank) const Text('Add a bank account before adding a debit card.'),
           ],
         ],
@@ -108,10 +114,13 @@ class _AccountsScreenState extends State<AccountsScreen> {
 }
 
 class _AccountForm extends StatefulWidget {
-  const _AccountForm({required this.accounts, required this.instruments, required this.debitCard});
+  const _AccountForm({required this.accounts, required this.instruments, required this.debitCard,
+    this.account, this.instrument});
   final List<Account> accounts;
   final List<PaymentInstrument> instruments;
   final bool debitCard;
+  final Account? account;
+  final PaymentInstrument? instrument;
 
   @override
   State<_AccountForm> createState() => _AccountFormState();
@@ -127,7 +136,16 @@ class _AccountFormState extends State<_AccountForm> {
   String? _bankId;
   bool _saving = false;
   bool _saved = false;
+  bool _stale = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _alias.text = widget.account?.alias ?? widget.instrument?.alias ?? '';
+    _institution.text = widget.account?.institution ?? widget.instrument?.institution ?? '';
+    _suffix.text = widget.account?.suffix ?? widget.instrument?.suffix ?? '';
+  }
 
   @override
   void dispose() {
@@ -148,11 +166,13 @@ class _AccountFormState extends State<_AccountForm> {
 
   bool get _suffixCollision {
     if (_type == 'Cash' || _suffix.text.length != 4 || !RegExp(r'^[0-9]{4}$').hasMatch(_suffix.text)) return false;
-    return resolveAccountSuffix(_suffix.text, widget.accounts, widget.instruments).matches.isNotEmpty;
+    return resolveAccountSuffix(_suffix.text, widget.accounts, widget.instruments).matches.any((match) =>
+      !(match.recordKind == AccountSuffixRecordKind.account && match.recordId == widget.account?.id) &&
+      !(match.recordKind == AccountSuffixRecordKind.instrument && match.recordId == widget.instrument?.id));
   }
 
   Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
+    if (_saving || _stale || !_form.currentState!.validate()) return;
     setState(() { _saving = true; _error = null; });
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
@@ -160,7 +180,13 @@ class _AccountFormState extends State<_AccountForm> {
       final alias = enteredAlias.isEmpty && _type == 'Cash' ? 'Cash' : enteredAlias;
       final institution = _institution.text.trim();
       final suffix = _suffix.text.isEmpty || _type == 'Cash' ? null : _suffix.text;
-      if (widget.debitCard) {
+      if (widget.account case final account?) {
+        await repository.updateAccountMetadata(expected: account,
+          alias: alias.isEmpty ? null : alias, institution: institution.isEmpty ? null : institution, suffix: suffix);
+      } else if (widget.instrument case final instrument?) {
+        await repository.updateInstrumentMetadata(expected: instrument,
+          alias: alias.isEmpty ? null : alias, institution: institution.isEmpty ? null : institution, suffix: suffix);
+      } else if (widget.debitCard) {
         await repository.insertInstrument(PaymentInstrument(
           id: newLocalId(), accountId: _bankId!, kind: PaymentInstrumentKind.debitCard,
           alias: alias.isEmpty ? null : alias, institution: institution.isEmpty ? null : institution,
@@ -182,6 +208,13 @@ class _AccountFormState extends State<_AccountForm> {
       _saveFailed();
     } on ArgumentError {
       _saveFailed();
+    } on StateError {
+      AppLogger.error('AccountsScreen', 'Account metadata changed');
+      if (mounted) setState(() {
+        _saving = false;
+        _stale = true;
+        _error = 'This record changed. Close and reopen it.';
+      });
     }
   }
 
@@ -194,16 +227,26 @@ class _AccountFormState extends State<_AccountForm> {
   Widget build(BuildContext context) {
     final banks = widget.accounts.where((account) =>
         account.type == AccountType.bankSavings || account.type == AccountType.bankCurrent);
+    final editing = widget.account != null || widget.instrument != null;
+    final title = widget.account != null ? 'Edit account' : widget.instrument != null
+        ? (widget.instrument!.kind == PaymentInstrumentKind.debitCard ? 'Edit debit card' : 'Edit credit card')
+        : (widget.debitCard ? 'Add debit card' : 'Add account');
     return PopScope(
       canPop: !_saving || _saved,
       child: Scaffold(
-      appBar: AppBar(title: Text(widget.debitCard ? 'Add debit card' : 'Add account')),
+      appBar: AppBar(title: Text(title)),
       body: Form(
         key: _form,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (widget.debitCard)
+            if (widget.account case final account?) ...[
+              Text('Account type: ${_accountTypeLabel(account.type)}'),
+              Text('Currency: ${account.currency}'),
+            ] else if (widget.instrument case final instrument?) ...[
+              Text('Card type: ${instrument.kind == PaymentInstrumentKind.debitCard ? 'Debit card' : 'Credit card'}'),
+              Text('Linked account: ${widget.accounts.where((account) => account.id == instrument.accountId).map(_accountLabel).firstOrNull ?? 'Account unavailable'}'),
+            ] else if (widget.debitCard)
               DropdownButtonFormField<String>(
                 key: const Key('card-bank-account'),
                 initialValue: _bankId,
@@ -227,7 +270,7 @@ class _AccountFormState extends State<_AccountForm> {
                 decoration: const InputDecoration(labelText: 'Alias (optional)'), validator: _privateLabelError),
             TextFormField(controller: _institution, enabled: !_saving,
                 decoration: const InputDecoration(labelText: 'Institution (optional)'), validator: _privateLabelError),
-            if (!widget.debitCard)
+            if (!widget.debitCard && !editing)
               TextFormField(controller: _currency, enabled: !_saving,
                 decoration: const InputDecoration(labelText: 'Currency'),
                 validator: (value) => RegExp(r'^[A-Z]{3}$').hasMatch(value?.trim() ?? '')
@@ -247,7 +290,7 @@ class _AccountFormState extends State<_AccountForm> {
               const Text('This ending is already used. Both records will remain separate.'),
             if (_error != null) Semantics(liveRegion: true, child: Text(_error!)),
             const SizedBox(height: 16),
-            FilledButton(onPressed: _saving ? null : _save, child: const Text('Save')),
+            FilledButton(onPressed: _saving || _stale ? null : _save, child: const Text('Save')),
           ],
         ),
       ),

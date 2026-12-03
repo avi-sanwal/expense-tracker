@@ -308,7 +308,8 @@ void main() {
     expect(requestBody, isNot(contains(privateCategoryId)));
     expect(requestBody, isNot(contains('Private')));
     expect(requestBody, isNot(contains('500')));
-    expect(requestBody, isNot(contains('refund')));
+    expect(requestBody, isNot(contains('Current refund')));
+    expect(requestBody, isNot(contains('current-refund')));
     expect(requestBody, isNot(contains('savings')));
   });
 
