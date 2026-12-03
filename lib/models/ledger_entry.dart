@@ -72,6 +72,7 @@ final class LedgerEntryObservation {
     this.amount,
     this.sourceDate,
     this.sourceDatePrecision,
+    this.sourceCivilDate,
     required this.provenance,
     this.capturedAt,
     this.merchantLabel,
@@ -79,11 +80,15 @@ final class LedgerEntryObservation {
     if ((sourceDate == null) != (sourceDatePrecision == null)) {
       throw ArgumentError('Source date and precision must be supplied together.');
     }
+    if (sourceCivilDate != null && sourceDatePrecision != LedgerEntryDatePrecision.instant) {
+      throw ArgumentError('A separate source civil date requires an instant.');
+    }
   }
 
   final MinorUnitMoney? amount;
   final DateTime? sourceDate;
   final LedgerEntryDatePrecision? sourceDatePrecision;
+  final DateTime? sourceCivilDate;
   final LedgerEntryProvenance provenance;
   final DateTime? capturedAt;
   final String? merchantLabel;

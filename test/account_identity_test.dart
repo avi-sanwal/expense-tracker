@@ -29,6 +29,51 @@ void main() {
     expect(result.matches.single.recordId, debitCard.id);
   });
 
+  test('an instrument linked to a missing account is not a candidate', () {
+    final orphan = PaymentInstrument(
+      id: 'orphan-card',
+      accountId: 'missing-bank',
+      kind: PaymentInstrumentKind.debitCard,
+      suffix: '5678',
+    );
+
+    final result = resolveAccountSuffix('5678', [], [orphan]);
+
+    expect(result.status, AccountSuffixMatchStatus.unmatched);
+    expect(result.accountId, isNull);
+    expect(result.matches, isEmpty);
+  });
+
+  test('a valid match is unique when an orphan shares its suffix', () {
+    final validAccount = Account(
+      id: 'bank-2',
+      type: AccountType.bankSavings,
+      currency: 'INR',
+    );
+    final validCard = PaymentInstrument(
+      id: 'card-2',
+      accountId: validAccount.id,
+      kind: PaymentInstrumentKind.debitCard,
+      suffix: '5678',
+    );
+    final orphanCard = PaymentInstrument(
+      id: 'orphan-card',
+      accountId: 'missing-bank',
+      kind: PaymentInstrumentKind.creditCard,
+      suffix: '5678',
+    );
+
+    final result = resolveAccountSuffix(
+      '5678',
+      [validAccount],
+      [validCard, orphanCard],
+    );
+
+    expect(result.status, AccountSuffixMatchStatus.unique);
+    expect(result.accountId, validAccount.id);
+    expect(result.matches.single.recordId, validCard.id);
+  });
+
   test('missing, invalid and unmatched evidence stays unassigned', () {
     expect(resolveAccountSuffix(null, [bank], []).status,
         AccountSuffixMatchStatus.missing);
@@ -57,13 +102,22 @@ void main() {
   });
 
   test('separate cards with the same suffix are ambiguous', () {
+    final otherBank = Account(
+      id: 'bank-2',
+      type: AccountType.bankSavings,
+      currency: 'INR',
+    );
     final other = PaymentInstrument(
       id: 'card-2',
-      accountId: 'bank-2',
+      accountId: otherBank.id,
       kind: PaymentInstrumentKind.creditCard,
       suffix: '1234',
     );
-    final result = resolveAccountSuffix('1234', [bank], [debitCard, other]);
+    final result = resolveAccountSuffix(
+      '1234',
+      [bank, otherBank],
+      [debitCard, other],
+    );
     expect(result.status, AccountSuffixMatchStatus.ambiguous);
     expect(result.accountId, isNull);
     expect(result.matches.length, 2);

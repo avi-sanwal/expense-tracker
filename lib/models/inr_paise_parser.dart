@@ -7,6 +7,7 @@ final _rupeeAmountPattern = RegExp(r'^([+-]?)([0-9]*)(?:\.([0-9]*))?$');
 /// Extra fractional digits are accepted only when they are zero, so values
 /// with fractional paise are rejected without rounding.
 int? parseRupeesToPaise(String input) {
+  if (input.length > 256) return null;
   final value = input.trim();
   final match = _rupeeAmountPattern.firstMatch(value);
   if (match == null) return null;

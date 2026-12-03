@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
+import '../privacy/metadata.dart';
 
 enum DuplicateReviewDecision { duplicate, keepBoth }
 
@@ -73,6 +74,7 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     currency_precision INTEGER,
     source_date TEXT,
     source_date_precision TEXT,
+    source_civil_date TEXT,
     source TEXT NOT NULL,
     source_reference TEXT,
     captured_at TEXT,
@@ -87,7 +89,8 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
         AND currency_precision BETWEEN 0 AND 4)),
     CHECK((source_date IS NULL AND source_date_precision IS NULL)
       OR (source_date IS NOT NULL AND source_date_precision IS NOT NULL
-        AND source_date_precision IN ('calendarDate', 'instant')))
+        AND source_date_precision IN ('calendarDate', 'instant'))),
+    CHECK(source_civil_date IS NULL OR source_date_precision IS 'instant')
   )''');
   await db.execute('''CREATE TABLE ledger_duplicate_reviews (
     candidate_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
@@ -299,9 +302,7 @@ class LedgerRepository {
     final date = observation.sourceDate;
     final storedDate = date == null ? null : observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
         ? date.toUtc().toIso8601String()
-        : '${date.year.toString().padLeft(4, '0')}-'
-            '${date.month.toString().padLeft(2, '0')}-'
-            '${date.day.toString().padLeft(2, '0')}';
+        : _calendarDate(date);
     await _db.insert('ledger_entries', {
       'id': entry.id,
       'minor_units': observation.amount?.minorUnits,
@@ -309,6 +310,8 @@ class LedgerRepository {
       'currency_precision': observation.amount?.currencyPrecision,
       'source_date': storedDate,
       'source_date_precision': observation.sourceDatePrecision?.name,
+      'source_civil_date': observation.sourceCivilDate == null
+          ? null : _calendarDate(observation.sourceCivilDate!),
       'source': observation.provenance.source.name,
       'source_reference': observation.provenance.sourceReference,
       'captured_at': observation.capturedAt?.toUtc().toIso8601String(),
@@ -327,6 +330,7 @@ class LedgerRepository {
       final treatment = row['selected_treatment'] as String?;
       final sourceDate = row['source_date'] as String?;
       final datePrecision = row['source_date_precision'] as String?;
+      final sourceCivilDate = row['source_civil_date'] as String?;
       final capturedAt = row['captured_at'] as String?;
       final minorUnits = row['minor_units'] as int?;
       return LedgerEntry(
@@ -340,6 +344,7 @@ class LedgerRepository {
           sourceDate: sourceDate == null ? null : DateTime.parse(sourceDate),
           sourceDatePrecision: datePrecision == null ? null :
               LedgerEntryDatePrecision.values.byName(datePrecision),
+          sourceCivilDate: sourceCivilDate == null ? null : DateTime.parse(sourceCivilDate),
           capturedAt: capturedAt == null ? null : DateTime.parse(capturedAt),
           merchantLabel: row['merchant_label'] as String?,
           provenance: LedgerEntryProvenance(
@@ -441,7 +446,12 @@ class LedgerRepository {
 }
 
 void _validateMetadata(String? value) {
-  if (value != null && RegExp(r'\d(?:[ -]?\d){4}').hasMatch(value)) {
+  if (value != null && containsExternalNumber(value)) {
     throw ArgumentError('Metadata must not contain an external number.');
   }
 }
+
+String _calendarDate(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-'
+    '${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
