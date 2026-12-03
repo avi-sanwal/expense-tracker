@@ -16,7 +16,7 @@ void main() {
       onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {})));
     expect(find.text('Live merchant lookup'), findsNothing);
     expect(find.text('Share merchant corrections'), findsNothing);
-    await tester.pumpWidget(MaterialApp(home: SettingsScreen(monthlyLimit: 10, yearlyLimit: 100, onUpdated: () {})));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SettingsScreen(monthlyLimit: 10, yearlyLimit: 100, onUpdated: () {}))));
     expect(find.text('Live merchant lookup'), findsNothing);
     expect(find.text('Share merchant corrections'), findsNothing);
   });
@@ -76,8 +76,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Live merchant lookup'), findsOneWidget);
     expect(find.text('Share merchant corrections'), findsNothing);
-    await tester.pumpWidget(MaterialApp(home: SettingsScreen(monthlyLimit: 10, yearlyLimit: 100,
-      merchantAvailability: lookupOnly, onUpdated: () {})));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SettingsScreen(monthlyLimit: 10, yearlyLimit: 100,
+      merchantAvailability: lookupOnly, onUpdated: () {}))));
     await tester.pumpAndSettle();
     expect(find.text('Live merchant lookup'), findsOneWidget);
     expect(find.text('Share merchant corrections'), findsNothing);
