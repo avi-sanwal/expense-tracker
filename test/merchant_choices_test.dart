@@ -22,8 +22,6 @@ void main() {
   });
 
   testWidgets('available choices start unset and save independently with disclosure', (tester) async {
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     final previousFactory = databaseFactoryOrNull;
     databaseFactory = databaseFactorySqflitePlugin;
     const channel = MethodChannel('com.tekartik.sqflite');
@@ -60,14 +58,19 @@ void main() {
     expect(find.textContaining('Preview'), findsWidgets);
     expect(find.textContaining('hash of its public catalog ID'), findsOneWidget);
     expect(find.textContaining('hash of a public catalog ID'), findsOneWidget);
-    await tester.ensureVisible(find.text('Allow').first);
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Allow live merchant lookup'), findsOneWidget);
-    expect(find.bySemanticsLabel('Skip live merchant lookup'), findsOneWidget);
-    await tester.ensureVisible(find.text('Skip').last);
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Allow merchant correction sharing'), findsOneWidget);
-    expect(find.bySemanticsLabel('Skip merchant correction sharing'), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.ensureVisible(find.text('Allow').first);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Allow live merchant lookup'), findsOneWidget);
+      expect(find.bySemanticsLabel('Skip live merchant lookup'), findsOneWidget);
+      await tester.ensureVisible(find.text('Skip').last);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Allow merchant correction sharing'), findsOneWidget);
+      expect(find.bySemanticsLabel('Skip merchant correction sharing'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
     expect(find.text('When enough reports agree, the category may appear in live lookups before a maintainer verifies it.'), findsOneWidget);
     final radio = tester.widgetList<RadioListTile<MerchantChoice>>(find.byType(RadioListTile<MerchantChoice>));
     expect(radio.every((tile) => tile.groupValue == null), isTrue);
