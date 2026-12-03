@@ -68,6 +68,7 @@ enum _AmountDirection { outgoing, incoming }
 class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   late String? _accountId = widget.transaction.userSelectedAccountId;
   late String? _categoryId = widget.transaction.userSelectedCategoryId;
+  late bool _categoryOverride = widget.transaction.hasCategoryOverride;
   late LedgerEntryTreatment? _treatment = widget.transaction.userSelectedTreatment;
   late DateTime? _reportDate = widget.transaction.confirmedReportDate;
   String? _enteredAmount;
@@ -159,7 +160,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     return [
       _refundTargetDescription(entry, kind),
       'Account: ${_refundAccountName(entry.userSelectedAccountId)}',
-      'Category: ${_categoryName(entry.userSelectedCategoryId)}',
+      'Category: ${_categoryName(entry.effectiveCategoryId)}',
       if (original != null) 'Original entry: $original',
     ].join('\n');
   }
@@ -177,7 +178,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
           child: CategoryPicker(
             catalog: catalog,
             categories: _categories,
-            selectedId: _categoryId,
+            selectedId: _categoryOverride ? _categoryId : widget.transaction.automaticCategoryId,
             onSelected: (id) => Navigator.of(dialogContext).pop(_CategorySelection(id)),
             onCreatePrivateCategory: () async {
               final id = await showCreatePrivateCategory(dialogContext);
@@ -201,7 +202,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         if (mounted) setState(() => _busy = false);
       }
     }
-    if (mounted && !_loadFailed) setState(() => _categoryId = result.id);
+    if (mounted && !_loadFailed) setState(() {
+      _categoryId = result.id;
+      _categoryOverride = true;
+    });
   }
 
   LedgerSelections get _expected => (
@@ -288,6 +292,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     final entry = widget.transaction;
     if (_accountId != entry.userSelectedAccountId ||
         _categoryId != entry.userSelectedCategoryId ||
+        _categoryOverride != entry.hasCategoryOverride ||
         _treatment != entry.userSelectedTreatment ||
         !_sameDay(_reportDate, entry.confirmedReportDate) ||
         _amountError != null) {
@@ -346,6 +351,8 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         id: widget.transaction.id,
         expected: _expected,
         expectedCorrections: _expectedCorrections,
+        expectedCategoryOverride: widget.transaction.hasCategoryOverride,
+        updatedCategoryOverride: _categoryOverride,
         updatedCorrections: (reportDate: _reportDate, amount: _confirmedAmount),
         updated: (
           accountId: _accountId,
@@ -740,8 +747,17 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                 OutlinedButton(
                   key: const Key('ledger-category'),
                   onPressed: _busy || _loadFailed ? null : _pickCategory,
-                  child: Text('Category: ${_categoryName(_categoryId)}'),
+                  child: Text('Category: ${_categoryName(_categoryOverride ? _categoryId : entry.automaticCategoryId)}'),
                 ),
+                if (!_categoryOverride) const Text('Using automatic category'),
+                if (_categoryOverride)
+                  TextButton(
+                    onPressed: _busy || _loadFailed ? null : () => setState(() {
+                      _categoryOverride = false;
+                      _categoryId = null;
+                    }),
+                    child: const Text('Use automatic category'),
+                  ),
               ],
               if (canEditBreakdown)
                 OutlinedButton(
