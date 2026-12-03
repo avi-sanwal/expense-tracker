@@ -194,8 +194,12 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     );
     if (result == null || !mounted) return;
     if (result.created) {
-      setState(() => _loading = true);
-      await _loadChoices();
+      setState(() => _busy = true);
+      try {
+        await _loadChoices();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
     }
     if (mounted && !_loadFailed) setState(() => _categoryId = result.id);
   }

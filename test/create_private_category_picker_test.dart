@@ -47,13 +47,16 @@ void main() {
     addTearDown(() { messenger.setMockMethodCallHandler(channel, null); databaseFactory = previousFactory; });
     final entry = LedgerEntry(id: 'entry', userSelectedCategoryId: original.uuid,
       userSelectedTreatment: LedgerEntryTreatment.expense,
-      observation: LedgerEntryObservation(amount: MinorUnitMoney(minorUnits: -100, currencyCode: 'INR', currencyPrecision: 2),
+      observation: LedgerEntryObservation(amount: MinorUnitMoney(minorUnits: -10000, currencyCode: 'INR', currencyPrecision: 2),
         sourceDate: DateTime.utc(2026, 1, 1), sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
         provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement)));
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
       TextButton(onPressed: () => showTransactionDetailsSheet(context, entry), child: const Text('Open'))))));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
+    final amount = find.byKey(const Key('ledger-confirmed-amount'));
+    await tester.ensureVisible(amount);
+    await tester.enterText(amount, '200');
     Future<void> openPicker() async {
       await tester.ensureVisible(find.byKey(const Key('ledger-category')));
       await tester.tap(find.byKey(const Key('ledger-category')));
@@ -82,9 +85,14 @@ void main() {
     expect(privateRows, hasLength(2));
     final created = privateRows.last;
     expect(find.text('Category: Sample private category'), findsOneWidget);
+    await tester.ensureVisible(amount);
+    expect(tester.widget<EditableText>(
+      find.descendant(of: amount, matching: find.byType(EditableText)),
+    ).controller.text, '200');
     await tester.ensureVisible(find.text('Save changes'));
     await tester.tap(find.text('Save changes'));
     await tester.pumpAndSettle();
     expect(updates.single, contains(created['id']));
+    expect(updates.single, contains(-20000));
   });
 }
