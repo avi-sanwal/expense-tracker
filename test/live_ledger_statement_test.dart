@@ -9,20 +9,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
 final class _SampleFile extends PlatformFile {
-  _SampleFile({this.largeAmount = false});
+  _SampleFile({this.largeAmount = false, this.accountMetadata = false});
 
   final bool largeAmount;
+  final bool accountMetadata;
   @override
   String get name => 'statement.csv';
 
   @override
-  Future<Uint8List> readAsBytes() async => Uint8List.fromList(utf8.encode(largeAmount
+  Future<Uint8List> readAsBytes() async => Uint8List.fromList(utf8.encode(
+    (accountMetadata ? 'Statement account ending,0042\n' : '') + (largeAmount
     ? 'Date,Description,Debit (INR)\n2026-01-02,Sample Shop,90071992547409.93\n'
     :
     'Date,Description,Debit (INR)\n'
     '2026-01-02,Sample Shop,24.51\n'
     '2026-01-03,Account 123456789,12.00\n'
-    '2026-01-04,person@samplebank,8.00\n',
+    '2026-01-04,person@samplebank,8.00\n'),
   ));
 
   @override
@@ -31,9 +33,10 @@ final class _SampleFile extends PlatformFile {
 }
 
 class _SamplePicker extends FilePickerPlatform {
-  _SamplePicker({this.largeAmount = false});
+  _SamplePicker({this.largeAmount = false, this.accountMetadata = false});
 
   final bool largeAmount;
+  final bool accountMetadata;
   @override
   Future<PlatformFile?> pickFile({
     String? dialogTitle,
@@ -47,10 +50,54 @@ class _SamplePicker extends FilePickerPlatform {
     LinuxOptions linuxOptions = const LinuxOptions(),
     WindowsOptions windowsOptions = const WindowsOptions(),
     WebOptions webOptions = const WebOptions(),
-  }) async => _SampleFile(largeAmount: largeAmount);
+  }) async => _SampleFile(largeAmount: largeAmount, accountMetadata: accountMetadata);
 }
 
 void main() {
+  testWidgets('statement account metadata selects a unique account and leaves collisions unassigned', (tester) async {
+    final previousPicker = FilePickerPlatform.instance;
+    final previousFactory = databaseFactoryOrNull;
+    FilePickerPlatform.instance = _SamplePicker(accountMetadata: true);
+    databaseFactory = databaseFactorySqflitePlugin;
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var collision = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>?;
+      final sql = args?['sql'] as String? ?? '';
+      switch (call.method) {
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
+        case 'query':
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_accounts')) return [
+            {'id': 'a', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Sample A', 'institution': null, 'suffix': '0042'},
+            if (collision) {'id': 'b', 'type': 'bankCurrent', 'currency': 'INR', 'alias': 'Sample B', 'institution': null, 'suffix': '0042'},
+          ];
+          return <Map<String, Object?>>[];
+        case 'execute': return null;
+        default: throw StateError('Unexpected database operation: ${call.method}');
+      }
+    });
+    addTearDown(() {
+      FilePickerPlatform.instance = previousPicker;
+      databaseFactory = previousFactory;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ImportScreen(onImported: () {}))));
+    await tester.tap(find.text('Choose CSV or Excel File'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Statement account ending 0042'), 150);
+    expect(find.text('Sample A · bankSavings'), findsOneWidget);
+    collision = true;
+    await tester.scrollUntilVisible(find.text('Choose CSV or Excel File'), -150);
+    await tester.tap(find.text('Choose CSV or Excel File'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Statement account ending 0042'), 150);
+    expect(find.text('Multiple accounts match. Choose an account or leave it unassigned.'), findsOneWidget);
+    expect(find.text('Unassigned'), findsOneWidget);
+  });
+
   testWidgets('statement preview displays exact paise beyond double precision', (tester) async {
     final previousPicker = FilePickerPlatform.instance;
     final previousFactory = databaseFactoryOrNull;

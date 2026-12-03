@@ -50,6 +50,7 @@ class _ImportScreenState extends State<ImportScreen> {
   Map<String, Set<String>> _previewMatches = {};
   List<Account> _accounts = [];
   String? _selectedAccountId;
+  AccountSuffixMatchStatus _accountMatchStatus = AccountSuffixMatchStatus.missing;
   bool _currencyInr = false;
   List<String> _skippedReasons = [];
   String? _errorBanner;
@@ -83,6 +84,7 @@ class _ImportScreenState extends State<ImportScreen> {
       final parsed = StatementImporter.parseFileBytes(bytes, ext);
       final guessed = StatementImporter.autoDetectTemplate(parsed.headers);
       final accounts = await LedgerRepository(await AppDatabase.instance.database).accounts();
+      final accountMatch = resolveAccountSuffix(parsed.accountSuffix, accounts, const []);
       if (!mounted) return;
       setState(() {
         _table = parsed;
@@ -93,7 +95,8 @@ class _ImportScreenState extends State<ImportScreen> {
         _currencyInr = _hasInrHeader(guessed.debitCol) &&
             (_creditCol.isEmpty || _hasInrHeader(_creditCol));
         _accounts = accounts;
-        _selectedAccountId = null;
+        _selectedAccountId = accountMatch.accountId;
+        _accountMatchStatus = accountMatch.status;
         _preview = [];
         _previewMatches = {};
         _skippedReasons = [];
@@ -342,7 +345,13 @@ class _ImportScreenState extends State<ImportScreen> {
                       _buildPreview();
                     },
                   ),
-                  const Text('Last four not detected'),
+                  Text(_table!.accountSuffix == null
+                      ? 'Last four not detected'
+                      : 'Statement account ending ${_table!.accountSuffix}'),
+                  if (_accountMatchStatus == AccountSuffixMatchStatus.ambiguous)
+                    const Text('Multiple accounts match. Choose an account or leave it unassigned.')
+                  else if (_accountMatchStatus == AccountSuffixMatchStatus.unmatched)
+                    const Text('No account matches. Choose an account or leave it unassigned.'),
                   DropdownButton<String>(
                     isExpanded: true,
                     value: _selectedAccountId ?? '',
