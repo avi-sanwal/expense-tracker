@@ -6,6 +6,7 @@ import '../../models/local_backup.dart';
 import '../../models/transaction_item.dart';
 import '../../modules/categorisation/heuristic_categoriser.dart';
 import '../telemetry_config.dart';
+import 'ledger_repository.dart';
 
 class DuplicateCandidateUnavailableException implements Exception {
   const DuplicateCandidateUnavailableException();
@@ -33,6 +34,7 @@ class AppDatabase {
     _db = await openDatabase(
       path,
       version: 1,
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: _onCreate,
       onDowngrade: (_, oldVersion, newVersion) async {
         throw StateError(
@@ -89,6 +91,7 @@ class AppDatabase {
 
     await _createAnalyticsQueue(db);
     await _createAppPreferences(db);
+    await createLedgerSchema(db);
 
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
   }

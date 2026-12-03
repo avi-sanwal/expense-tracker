@@ -82,6 +82,10 @@ void main() {
       'bank_templates',
       'analytics_queue',
       'app_preferences',
+      'ledger_categories',
+      'ledger_accounts',
+      'ledger_instruments',
+      'ledger_entries',
     ]));
     expect(preferences.setupCompleted, isFalse);
     expect(preferences.telemetryEnabled, isFalse);
