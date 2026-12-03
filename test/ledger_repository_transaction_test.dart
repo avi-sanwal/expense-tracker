@@ -54,13 +54,19 @@ void main() {
         case 'insert':
           expect(activeTransactionId, isNotNull);
           expect(args?['transactionId'], activeTransactionId);
-          if (sql.startsWith('INSERT OR IGNORE INTO ledger_categories')) {
+          if (sql.startsWith('INSERT INTO ledger_categories')) {
             actions.add('seed');
           } else {
             expect(sql, startsWith('INSERT INTO ledger_entries'));
             actions.add('entry');
           }
           return 1;
+        case 'update':
+          expect(activeTransactionId, isNotNull);
+          expect(args?['transactionId'], activeTransactionId);
+          expect(sql, startsWith('UPDATE ledger_categories'));
+          actions.add('seed-check');
+          return 0;
         default:
           throw StateError('Unexpected database operation: ${call.method} $sql');
       }
@@ -71,7 +77,7 @@ void main() {
     });
 
     final db = await AppDatabase.instance.database;
-    final seeds = List.filled(catalog.categories.length, 'seed');
+    final seeds = [for (final _ in catalog.categories) ...['seed-check', 'seed']];
     await LedgerRepository(db).seedCategories(catalog);
     expect(actions, ['begin', ...seeds, 'COMMIT']);
     actions.clear();

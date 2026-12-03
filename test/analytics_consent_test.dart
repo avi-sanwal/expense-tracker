@@ -50,6 +50,7 @@ void main() {
           }
           throw StateError('Unexpected query: $sql');
         case 'update':
+          if (sql.startsWith('UPDATE ledger_categories')) return 0;
           if (sql.startsWith('DELETE FROM analytics_queue')) {
             final before = queued.length;
             if (!sql.contains('WHERE')) {
@@ -78,6 +79,7 @@ void main() {
             return 1;
           }
           if (sql.contains('INTO targets')) return 1;
+          if (sql.contains('INTO ledger_categories')) return 1;
           if (sql.contains('INTO analytics_queue')) {
             queued.add({
               'id': ++nextId,
