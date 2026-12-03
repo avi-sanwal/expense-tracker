@@ -73,6 +73,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   List<Account> _accounts = [];
   List<LedgerCategory> _categories = [];
   BuiltInCategoryCatalog? _catalog;
+  ({RefundLink link, LedgerEntry expense})? _linkedRefund;
   bool _loading = true;
   bool _loadFailed = false;
   bool _busy = false;
@@ -90,24 +91,44 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
 
   Future<void> _loadChoices() async {
     try {
-      final repository = LedgerRepository(await AppDatabase.instance.database);
+      final database = await AppDatabase.instance.database;
+      final repository = LedgerRepository(database);
       final accounts = await repository.accounts();
       final categories = await repository.categories();
       final catalog = await BuiltInCategoryCatalog.loadFromAsset();
+      final linkedRefund = widget.transaction.userSelectedTreatment == LedgerEntryTreatment.refund
+          ? await database.transaction((transaction) async {
+              final reader = LedgerRepository.inTransaction(transaction);
+              for (final link in await reader.refundLinks()) {
+                if (link.refundEntryId != widget.transaction.id) continue;
+                final expenses = await reader.entries(ids: {link.expenseEntryId});
+                if (expenses.isEmpty) throw StateError('Refund target disappeared.');
+                return (link: link, expense: expenses.single);
+              }
+              return null;
+            })
+          : null;
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
         _categories = categories;
         _catalog = catalog;
+        _linkedRefund = linkedRefund;
         _loading = false;
       });
     } on Exception {
-      if (mounted) setState(() {
-        _loading = false;
-        _loadFailed = true;
-        _error = 'Could not load transaction choices. Please try again.';
-      });
+      _showChoicesLoadFailure();
+    } on StateError {
+      _showChoicesLoadFailure();
     }
+  }
+
+  void _showChoicesLoadFailure() {
+    if (mounted) setState(() {
+      _loading = false;
+      _loadFailed = true;
+      _error = 'Could not load transaction choices. Please try again.';
+    });
   }
 
   String get _categoryName {
@@ -416,6 +437,110 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     }
   }
 
+  Future<void> _changeRefundLink() async {
+    if (_busy || _loading || _loadFailed) return;
+    final linked = _linkedRefund;
+    if (_hasPendingChanges) {
+      setState(() => _error = linked == null
+          ? 'Save transaction changes first, then reopen its details to link the refund.'
+          : 'Save or discard transaction changes before unlinking the refund.');
+      return;
+    }
+    final amount = _existingAmount;
+    if (linked == null &&
+        (amount == null || amount.minorUnits <= 0 || widget.transaction.needsReview)) {
+      setState(() => _error = 'Save a reviewed refund with an amount and date first.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      if (linked == null) {
+        final targets = await repository.refundTargetsForEntry(widget.transaction.id);
+        if (!mounted) return;
+        final target = await _chooseRefundTarget(targets, amount!);
+        if (!mounted || target == null) return;
+        await repository.linkRefund(
+          refundEntryId: widget.transaction.id,
+          expenseEntryId: target.entry.id,
+          componentKind: target.componentKind,
+          expectedRefundAmount: amount,
+        );
+      } else {
+        await repository.unlinkRefund(
+          refundEntryId: linked.link.refundEntryId,
+          expenseEntryId: linked.link.expenseEntryId,
+          componentKind: linked.link.componentKind,
+        );
+      }
+      if (mounted) Navigator.pop(context, TransactionDetailsResult(
+        message: linked == null ? 'Refund linked.' : 'Refund unlinked.',
+      ));
+    } on StateError {
+      if (mounted) setState(() =>
+          _error = 'This refund or expense changed. Close and reopen its details.');
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not change refund link');
+      if (mounted) setState(() =>
+          _error = 'Could not update the refund link. Please try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<RefundTarget?> _chooseRefundTarget(
+    List<RefundTarget> targets,
+    MinorUnitMoney amount,
+  ) {
+    final currency = (
+      currencyCode: amount.currencyCode,
+      currencyPrecision: amount.currencyPrecision,
+    );
+    RefundTarget? selected;
+    return showDialog<RefundTarget>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Choose refund target'),
+          content: targets.isEmpty
+              ? const Text('No eligible expense or payment charge can cover this refund.')
+              : SizedBox(
+                  width: double.maxFinite,
+                  height: MediaQuery.sizeOf(context).height * 0.45,
+                  child: ListView.builder(
+                    itemCount: targets.length,
+                    itemBuilder: (context, index) {
+                      final target = targets[index];
+                      final available = formatLedgerMinorUnits(target.remainingMinorUnits, currency);
+                      return ListTile(
+                        selected: selected == target,
+                        title: Text(target.entry.observation.merchantLabel ?? 'Unlabeled transaction'),
+                        subtitle: Text(
+                          '${_refundTargetDescription(target.entry, target.componentKind)}\n'
+                          'Available: $available',
+                        ),
+                        onTap: () => update(() => selected = target),
+                      );
+                    },
+                  ),
+                ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            if (targets.isNotEmpty)
+              FilledButton(
+                onPressed: selected == null ? null :
+                    () => Navigator.of(dialogContext).pop(selected),
+                child: const Text('Link refund'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final entry = widget.transaction;
@@ -576,6 +701,23 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                   onPressed: _busy ? null : _editPaymentBreakdown,
                   child: const Text('Payment breakdown'),
                 ),
+              if (_linkedRefund case final linked?) ...[
+                const Text('Linked refund target'),
+                ListTile(
+                  title: Text(linked.expense.observation.merchantLabel ?? 'Unlabeled transaction'),
+                  subtitle: Text(_refundTargetDescription(linked.expense, linked.link.componentKind)),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : _changeRefundLink,
+                  child: const Text('Unlink refund'),
+                ),
+              ] else if (matched == null && !_loading && !_loadFailed &&
+                  (entry.userSelectedTreatment == LedgerEntryTreatment.refund ||
+                   _treatment == LedgerEntryTreatment.refund))
+                OutlinedButton(
+                  onPressed: _busy ? null : _changeRefundLink,
+                  child: const Text('Link refund'),
+                ),
               if (_error case final error?) Semantics(liveRegion: true, child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
               const SizedBox(height: 12),
               if (matched == null) FilledButton(
@@ -594,6 +736,20 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       ),
     );
   }
+}
+
+String _refundTargetDescription(LedgerEntry entry, LedgerPaymentComponentKind? kind) {
+  final observation = entry.observation;
+  final day = entry.confirmedReportDate ??
+      (observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+          ? observation.sourceDate?.toLocal() : observation.sourceDate);
+  final target = switch (kind) {
+    LedgerPaymentComponentKind.interest => 'Interest',
+    LedgerPaymentComponentKind.fee => 'Fee',
+    LedgerPaymentComponentKind.principal => 'Principal',
+    null => 'Whole expense',
+  };
+  return day == null ? target : '${DateFormat.yMMMd().format(day)} · $target';
 }
 
 String _rupeeInput(int signedPaise) {
