@@ -196,6 +196,25 @@ void main() {
       )),
       throwsArgumentError,
     );
+    for (final number in [
+      '1234\u20135678\u20139012\u20133456',
+      '1234\u20225678\u20229012\u20223456',
+      '1234,5678', '1234:5678', '(1234)5678', '1234a5678',
+      '\u0661\u0662\u0663\u0664,\u0665\u0666\u0667\u0668',
+    ]) {
+      await expectLater(repository.insertAccount(Account(
+        id: 'unsafe-account', type: AccountType.bankSavings, currency: 'INR', alias: number,
+      )), throwsArgumentError);
+      await expectLater(repository.insertAccount(Account(
+        id: 'unsafe-institution', type: AccountType.bankSavings, currency: 'INR', institution: number,
+      )), throwsArgumentError);
+      await expectLater(repository.insertInstrument(PaymentInstrument(
+        id: 'unsafe-card', accountId: 'account', kind: PaymentInstrumentKind.debitCard, alias: number,
+      )), throwsArgumentError);
+      await expectLater(repository.insertInstrument(PaymentInstrument(
+        id: 'unsafe-card-institution', accountId: 'account', kind: PaymentInstrumentKind.debitCard, institution: number,
+      )), throwsArgumentError);
+    }
     expect(writes, hasLength(5));
   });
 }

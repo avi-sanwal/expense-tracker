@@ -6,6 +6,7 @@ import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../widgets/notification_setup.dart';
 import '../widgets/offline_model_card.dart';
 import 'category_rules_screen.dart';
+import 'accounts_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final double monthlyLimit;
@@ -207,6 +208,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 16),
         ],
+        Card(
+          child: ListTile(
+            title: const Text('Accounts'),
+            subtitle: const Text('View and add accounts and payment cards.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const AccountsScreen()),
+            ),
+          ),
+        ),
         const OfflineModelCard(),
         Card(
           child: ListTile(
