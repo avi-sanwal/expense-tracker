@@ -130,12 +130,14 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
                 onChanged: (_) => setState(() => _error = null),
               ),
             const SizedBox(height: 12),
-            if (split != null && split.components.isEmpty)
-              Text(widget.components.isEmpty
-                  ? 'No components entered. Add a supported amount to save.'
-                  : 'No components entered. Use Remove breakdown to remove the saved breakdown.')
-            else
-              Text('Unresolved: $unresolved'),
+            Semantics(
+              liveRegion: true,
+              child: split != null && split.components.isEmpty
+                  ? Text(widget.components.isEmpty
+                      ? 'No components entered. Add a supported amount to save.'
+                      : 'No components entered. Use Remove breakdown to remove the saved breakdown.')
+                  : Text('Unresolved: $unresolved'),
+            ),
             if (_error case final error?)
               Semantics(
                 liveRegion: true,

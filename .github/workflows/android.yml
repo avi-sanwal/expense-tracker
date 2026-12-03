@@ -36,7 +36,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Render payment breakdown preview
-        run: flutter test --update-goldens test/payment_breakdown_preview_test.dart
+        run: timeout 120s flutter test --update-goldens test/payment_breakdown_preview_test.dart
       - name: Upload payment breakdown preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

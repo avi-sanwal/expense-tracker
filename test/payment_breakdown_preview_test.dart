@@ -8,11 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets('capture a partial payment breakdown', (tester) async {
-    final font = await File('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
-        .readAsBytes();
-    final loader = FontLoader('PreviewSans')
-      ..addFont(Future.value(font.buffer.asByteData()));
-    await loader.load();
+    await tester.runAsync(() async {
+      final font = await File('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
+          .readAsBytes();
+      final loader = FontLoader('PreviewSans')
+        ..addFont(Future.value(font.buffer.asByteData()));
+      await loader.load();
+    });
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetPhysicalSize);
@@ -43,6 +45,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Principal'), '800');
     await tester.enterText(find.widgetWithText(TextField, 'Interest'), '50');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     await expectLater(
       find.byType(AlertDialog),

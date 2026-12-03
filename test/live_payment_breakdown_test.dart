@@ -102,6 +102,14 @@ void main() {
           }
           throw StateError('Unexpected insert: $sql');
         case 'update':
+          if (sql.startsWith('DELETE FROM ledger_payment_components')) {
+            expect(transaction, isNotNull);
+            expect(args['transactionId'], transaction);
+            expect(values, [outgoingId]);
+            final count = components.length;
+            components.clear();
+            return count;
+          }
           if (sql.startsWith('UPDATE ledger_entries') && values.contains(editableId)) {
             expect(values, contains(-21000));
             savedCorrection = true;
@@ -158,6 +166,19 @@ void main() {
     await tester.scrollUntilVisible(find.text('Sample Loan Payment'), 100);
     expect(find.textContaining('Unresolved payment: -\u20b946.75'), findsOneWidget);
     expect(find.textContaining('Matched transfer'), findsWidgets);
+
+    await tester.tap(find.text('Sample Loan Payment'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Payment breakdown'));
+    await tester.tap(find.text('Payment breakdown'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove breakdown'));
+    await tester.pumpAndSettle();
+    expect(find.text('Payment breakdown removed.'), findsOneWidget);
+    expect(components, isEmpty);
+    expect(find.textContaining('Unresolved payment:'), findsNothing);
+    expect(find.textContaining('Matched transfer'), findsWidgets);
+    expect(link, {'outgoing_entry_id': outgoingId, 'incoming_entry_id': incomingId});
 
     await tester.scrollUntilVisible(find.text('Sample Unlinked Payment'), 100);
     await tester.tap(find.text('Sample Unlinked Payment'));
