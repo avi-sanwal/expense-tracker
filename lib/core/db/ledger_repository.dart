@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
+import '../../models/ledger_category_rule.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../local_id.dart';
@@ -127,6 +128,16 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     alias TEXT,
     suffix TEXT CHECK(suffix IS NULL OR (length(suffix) = 4 AND suffix NOT GLOB '*[^0-9]*'))
   )''');
+  await db.execute('''CREATE TABLE ledger_category_rules (
+    normalized_key TEXT NOT NULL,
+    account_id TEXT REFERENCES ledger_accounts(id),
+    category_id TEXT NOT NULL REFERENCES ledger_categories(id),
+    origin TEXT NOT NULL CHECK(origin IN ('userWritten', 'userVerified'))
+  )''');
+  await db.execute('''CREATE UNIQUE INDEX ledger_category_rules_global
+    ON ledger_category_rules(normalized_key) WHERE account_id IS NULL''');
+  await db.execute('''CREATE UNIQUE INDEX ledger_category_rules_account
+    ON ledger_category_rules(normalized_key, account_id) WHERE account_id IS NOT NULL''');
   await db.execute('''CREATE TABLE ledger_instruments (
     id TEXT PRIMARY KEY NOT NULL,
     account_id TEXT NOT NULL REFERENCES ledger_accounts(id),
@@ -513,6 +524,42 @@ class LedgerRepository {
   Future<int> categoryCount() async =>
       Sqflite.firstIntValue(await _db.rawQuery('SELECT COUNT(*) FROM ledger_categories'))!;
 
+  Future<List<LedgerCategoryRule>> categoryRules() => _readCategoryRules(_db);
+
+  Future<void> createCategoryRule(LedgerCategoryRule rule) => _atomic((db) async {
+    final existing = await _readCategoryRules(db);
+    if (existing.any((item) => item.key == rule.key && item.accountId == rule.accountId)) {
+      throw StateError('Category rule already exists.');
+    }
+    await db.insert('ledger_category_rules', {
+      'normalized_key': rule.key, 'account_id': rule.accountId,
+      'category_id': rule.categoryId, 'origin': rule.origin.name,
+    });
+  });
+
+  Future<void> replaceCategoryRule({required LedgerCategoryRule expected,
+    required LedgerCategoryRule replacement}) => _atomic((db) async {
+    if (expected.key != replacement.key || expected.accountId != replacement.accountId) {
+      throw ArgumentError('Rule replacement must keep its slot.');
+    }
+    final changed = await db.update('ledger_category_rules', {
+      'category_id': replacement.categoryId, 'origin': replacement.origin.name,
+    }, where: 'normalized_key = ? AND account_id ${expected.accountId == null ? 'IS NULL' : '= ?'} '
+        'AND category_id = ? AND origin = ?',
+      whereArgs: [expected.key, if (expected.accountId != null) expected.accountId,
+        expected.categoryId, expected.origin.name]);
+    if (changed != 1) throw StateError('Category rule has changed.');
+  });
+
+  Future<void> deleteCategoryRule(LedgerCategoryRule expected) async {
+    final changed = await _db.delete('ledger_category_rules',
+      where: 'normalized_key = ? AND account_id ${expected.accountId == null ? 'IS NULL' : '= ?'} '
+          'AND category_id = ? AND origin = ?',
+      whereArgs: [expected.key, if (expected.accountId != null) expected.accountId,
+        expected.categoryId, expected.origin.name]);
+    if (changed != 1) throw StateError('Category rule has changed.');
+  }
+
   Future<List<LedgerCategory>> categories() async {
     final rows = await _db.query('ledger_categories');
     return rows.map((row) => (
@@ -547,7 +594,8 @@ class LedgerRepository {
     final changed = await transaction.delete(
       'ledger_categories',
       where: 'id = ? AND is_builtin = 0 AND NOT EXISTS '
-          '(SELECT 1 FROM ledger_entries WHERE selected_category_id = ledger_categories.id)',
+          '(SELECT 1 FROM ledger_entries WHERE selected_category_id = ledger_categories.id) '
+          'AND NOT EXISTS (SELECT 1 FROM ledger_category_rules WHERE category_id = ledger_categories.id)',
       whereArgs: [id],
     );
     if (changed == 1) return;
@@ -1173,6 +1221,16 @@ List<LedgerPaymentComponent> _paymentComponents(
 (int, String, int)? _moneyValue(MinorUnitMoney? amount) => amount == null
     ? null
     : (amount.minorUnits, amount.currencyCode, amount.currencyPrecision);
+
+Future<List<LedgerCategoryRule>> _readCategoryRules(DatabaseExecutor db) async {
+  final rows = await db.query('ledger_category_rules');
+  return rows.map((row) => LedgerCategoryRule(
+    key: row['normalized_key'] as String,
+    accountId: row['account_id'] as String?,
+    categoryId: row['category_id'] as String,
+    origin: LedgerCategoryRuleOrigin.values.byName(row['origin'] as String),
+  )).toList();
+}
 
 String _categoryText(String value) {
   final trimmed = value.trim();
