@@ -127,4 +127,24 @@ class BoundedBackupCopyTest {
         cancellation.dispatch { calls.incrementAndGet() }
         org.junit.Assert.assertEquals(1, calls.get())
     }
+
+    @Test fun authorizedQueuedReleasesAreIdempotentButAbandonedFilesAreNot() {
+        val root = Files.createTempDirectory("backup-release-race").toFile()
+        try {
+            val file = root.resolve("restore-sample.tmp").apply { writeText("sample") }
+            val active = mutableSetOf(file.absolutePath)
+            val owned = mutableSetOf(file.absolutePath)
+            assertTrue(releaseOwnedBackupTemp(root, file, active, owned, false, true))
+            assertTrue(releaseOwnedBackupTemp(root, file, active, owned, true, true))
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, false))
+            file.writeText("sample")
+            active.add(file.absolutePath)
+            owned.add(file.absolutePath)
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, true, true) { false })
+            assertFalse(releaseOwnedBackupTemp(root, file, active, owned, false, true))
+            assertTrue(file.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

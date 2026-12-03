@@ -199,7 +199,8 @@ internal class BackupDocumentReader(private val activity: Activity, private val 
     }
 
     private fun removeActive(file: File): Boolean = synchronized(activeFiles) {
-        releaseOwnedBackupTemp(directory, file, activeFiles, ownedFiles, abandonOnFailure = disposed)
+        releaseOwnedBackupTemp(directory, file, activeFiles, ownedFiles,
+            abandonOnFailure = disposed, authorizedAtEnqueue = true)
     }
 
     private fun cancelCopy() {

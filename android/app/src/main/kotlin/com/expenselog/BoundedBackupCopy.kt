@@ -35,10 +35,17 @@ internal fun discardBackupTemp(directory: File, file: File, delete: (File) -> Bo
 
 internal fun releaseOwnedBackupTemp(
     directory: File, file: File, active: MutableSet<String>, owned: MutableSet<String>,
-    abandonOnFailure: Boolean, delete: (File) -> Boolean = { it.delete() },
+    abandonOnFailure: Boolean, authorizedAtEnqueue: Boolean = false,
+    delete: (File) -> Boolean = { it.delete() },
 ): Boolean {
     val path = file.absolutePath
-    if (path !in active || path !in owned) return false
+    if (path !in active || path !in owned) {
+        return try {
+            authorizedAtEnqueue && isOwnedBackupTemp(directory, file) && !file.exists()
+        } catch (_: SecurityException) {
+            false
+        }
+    }
     val removed = discardBackupTemp(directory, file, delete)
     if (removed || abandonOnFailure) {
         active.remove(path)
