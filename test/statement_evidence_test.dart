@@ -31,6 +31,10 @@ void main() {
           return <Map<String, Object?>>[];
         case 'execute':
           return null;
+        case 'update':
+          final updateArgs = call.arguments as Map<Object?, Object?>?;
+          if ((updateArgs?['sql'] as String? ?? '').startsWith('UPDATE ledger_categories')) return 0;
+          throw StateError('Unexpected database update');
         case 'insert':
           return 1;
         default:

@@ -5,6 +5,7 @@ import '../../models/category_rule.dart';
 import '../../models/local_backup.dart';
 import '../../models/transaction_item.dart';
 import '../../modules/categorisation/heuristic_categoriser.dart';
+import '../../modules/categories/built_in_category_catalog.dart';
 import '../telemetry_config.dart';
 import 'ledger_repository.dart';
 
@@ -92,6 +93,7 @@ class AppDatabase {
     await _createAnalyticsQueue(db);
     await _createAppPreferences(db);
     await createLedgerSchema(db);
+    await seedLedgerCategories(db, await BuiltInCategoryCatalog.loadFromAsset());
 
     await db.insert('targets', {'id': 1, 'monthly_limit': 25000.0, 'yearly_limit': 300000.0});
   }

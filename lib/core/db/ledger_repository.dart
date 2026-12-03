@@ -45,6 +45,28 @@ Future<_PeerState> _peerState(DatabaseExecutor db, String id, bool checkTreatmen
   );
 }
 
+/// Seeds canonical catalog fields using the caller's existing executor.
+Future<void> seedLedgerCategories(
+  DatabaseExecutor executor,
+  BuiltInCategoryCatalog catalog,
+) async {
+  for (final category in catalog.categories) {
+    final updated = await executor.update(
+      'ledger_categories',
+      {'name': category.primaryName, 'primary_label': category.primaryLabel},
+      where: 'id = ?',
+      whereArgs: [category.uuid],
+    );
+    if (updated == 0) {
+      await executor.insert('ledger_categories', {
+        'id': category.uuid,
+        'name': category.primaryName,
+        'primary_label': category.primaryLabel,
+      });
+    }
+  }
+}
+
 Future<void> createLedgerSchema(DatabaseExecutor db) async {
   await db.execute('''CREATE TABLE ledger_categories (
     id TEXT PRIMARY KEY NOT NULL,
@@ -225,21 +247,11 @@ class LedgerRepository {
   });
 
   Future<void> seedCategories(BuiltInCategoryCatalog catalog) async {
-    Future<void> seed(DatabaseExecutor executor) async {
-      for (final category in catalog.categories) {
-        await executor.insert('ledger_categories', {
-          'id': category.uuid,
-          'name': category.primaryName,
-          'primary_label': category.primaryLabel,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
-      }
-    }
-
     final executor = _db;
     if (executor is Database) {
-      await executor.transaction(seed);
+      await executor.transaction((transaction) => seedLedgerCategories(transaction, catalog));
     } else {
-      await seed(executor);
+      await seedLedgerCategories(executor, catalog);
     }
   }
 
