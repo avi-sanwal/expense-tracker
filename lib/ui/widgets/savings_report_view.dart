@@ -104,6 +104,7 @@ String _principal(LedgerSavingsMovement movement) {
 
 String _reason(LedgerSavingsReviewReason reason) => switch (reason) {
   LedgerSavingsReviewReason.conflictingEvidence => 'Conflicting evidence',
+  LedgerSavingsReviewReason.possibleReciprocal => 'Possible matching transfer',
   LedgerSavingsReviewReason.unknownAccount => 'Account unknown',
   LedgerSavingsReviewReason.unresolvedTreatment => 'Treatment unconfirmed',
   LedgerSavingsReviewReason.unresolvedPrincipal => 'Principal unconfirmed',

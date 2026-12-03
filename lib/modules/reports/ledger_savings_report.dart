@@ -14,6 +14,7 @@ final class LedgerSavingsMovement {
     required this.fromAccount,
     required this.toAccount,
     required this.principal,
+    this.possibleReciprocal = false,
   });
 
   final String id;
@@ -24,10 +25,12 @@ final class LedgerSavingsMovement {
 
   /// The complete evidenced principal as a positive magnitude, or null.
   final MinorUnitMoney? principal;
+  final bool possibleReciprocal;
 }
 
 enum LedgerSavingsReviewReason {
   conflictingEvidence,
+  possibleReciprocal,
   unknownAccount,
   unresolvedTreatment,
   unresolvedPrincipal,
@@ -96,6 +99,8 @@ final class LedgerSavingsReport {
           movementCounts[movement.id]! > 1 ||
           legs.any((entry) => entry.id.trim().isEmpty || legCounts[entry.id]! > 1)) {
         reason = LedgerSavingsReviewReason.conflictingEvidence;
+      } else if (movement.possibleReciprocal) {
+        reason = LedgerSavingsReviewReason.possibleReciprocal;
       } else if (legs.any((entry) => decisions[entry.id] == null &&
           (entry.possibleDuplicate || decisions.containsKey(entry.id)))) {
         reason = LedgerSavingsReviewReason.pendingDuplicate;

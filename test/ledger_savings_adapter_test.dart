@@ -164,6 +164,80 @@ void main() {
       LedgerSavingsReviewReason.unresolvedTreatment,
     ]);
   });
+
+  test('holds reciprocal one-sided observations without merging ambiguous matches', () {
+    final movements = ledgerSavingsMovements([
+      _entry('debit-one', 'bank', -100, treatment: LedgerEntryTreatment.transfer),
+      _entry('debit-two', 'bank', -100, treatment: LedgerEntryTreatment.transfer),
+      _entry('credit', 'investment', 100, treatment: LedgerEntryTreatment.transfer),
+    ], accounts: accounts, transferLinks: const [], confirmedCounterparties: {
+      'debit-one': 'investment', 'debit-two': 'investment', 'credit': 'bank',
+    });
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency, isEmpty);
+    expect(report.reviewMovements, hasLength(3));
+    expect(report.reviewMovements.every((review) =>
+        review.reason == LedgerSavingsReviewReason.possibleReciprocal), isTrue);
+    expect(movements.map((movement) => movement.anchor.id), ['debit-one', 'debit-two', 'credit']);
+  });
+
+  test('same-side observations remain separate and count normally', () {
+    final movements = ledgerSavingsMovements([
+      _entry('first', 'bank', -100, treatment: LedgerEntryTreatment.transfer),
+      _entry('second', 'bank', -100, treatment: LedgerEntryTreatment.transfer),
+    ], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'first': 'investment', 'second': 'investment'});
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(200));
+    expect(report.reviewMovements, isEmpty);
+  });
+
+  test('a trusted shared reference holds reciprocal observations on different days', () {
+    LedgerEntry referenced(String id, String account, int units, int day) => LedgerEntry(
+      id: id, userSelectedAccountId: account, userSelectedTreatment: LedgerEntryTreatment.transfer,
+      observation: LedgerEntryObservation(amount: _money(units), sourceDate: DateTime.utc(2026, 2, day),
+        sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement,
+          sourceReference: '123456789012', sourceReferenceKind: LedgerReferenceKind.impsRrn)));
+    final movements = ledgerSavingsMovements([
+      referenced('debit', 'bank', -100, 10), referenced('credit', 'investment', 100, 11),
+    ], accounts: accounts, transferLinks: const [], confirmedCounterparties: {'debit': 'investment', 'credit': 'bank'});
+    final report = LedgerSavingsReport.forPeriod(movements, startDate: start, endDateExclusive: end);
+    expect(report.netMinorUnitsByCurrency, isEmpty);
+    expect(report.reviewMovements, hasLength(2));
+    expect(report.reviewMovements.every((review) => review.reason == LedgerSavingsReviewReason.possibleReciprocal), isTrue);
+  });
+
+  test('different days without a shared trusted reference do not imply a match', () {
+    final debit = _entry('debit', 'bank', -100, treatment: LedgerEntryTreatment.transfer);
+    final credit = LedgerEntry(id: 'credit', userSelectedAccountId: 'investment',
+      userSelectedTreatment: LedgerEntryTreatment.transfer,
+      observation: LedgerEntryObservation(amount: _money(100), sourceDate: DateTime.utc(2026, 2, 11),
+        sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement)));
+    final movements = ledgerSavingsMovements([debit, credit], accounts: accounts, transferLinks: const [],
+      confirmedCounterparties: {'debit': 'investment', 'credit': 'bank'});
+    expect(movements.every((movement) => !movement.possibleReciprocal), isTrue);
+  });
+
+  test('uses the reporting time zone when comparing instant days', () {
+    LedgerEntry instant(String id, String account, int units, DateTime timestamp) => LedgerEntry(
+      id: id, userSelectedAccountId: account, userSelectedTreatment: LedgerEntryTreatment.transfer,
+      observation: LedgerEntryObservation(amount: _money(units), sourceDate: timestamp,
+        sourceDatePrecision: LedgerEntryDatePrecision.instant,
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement)));
+    DateTime project(DateTime value) => value.toUtc().add(const Duration(hours: 5, minutes: 30));
+    final movements = ledgerSavingsMovements([
+      instant('debit', 'bank', -100, DateTime.utc(2026, 2, 9, 23)),
+      instant('credit', 'investment', 100, DateTime.utc(2026, 2, 10, 1)),
+    ], accounts: accounts, transferLinks: const [], projectInstant: project,
+      confirmedCounterparties: {'debit': 'investment', 'credit': 'bank'});
+    final report = LedgerSavingsReport.forPeriod(movements,
+      startDate: start, endDateExclusive: end, projectInstant: project);
+    expect(report.netMinorUnitsByCurrency, isEmpty);
+    expect(report.reviewMovements, hasLength(2));
+    expect(report.reviewMovements.every((review) => review.reason == LedgerSavingsReviewReason.possibleReciprocal), isTrue);
+  });
 }
 
 MinorUnitMoney _money(int units, {String currency = 'INR'}) => MinorUnitMoney(

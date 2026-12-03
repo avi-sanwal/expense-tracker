@@ -3,6 +3,7 @@ import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import 'ledger_savings_report.dart';
+import 'ledger_spending_report.dart' show ledgerReportingDay;
 
 /// Builds movements from stored transfer links and confirmed one-sided evidence.
 List<LedgerSavingsMovement> ledgerSavingsMovements(
@@ -11,18 +12,61 @@ List<LedgerSavingsMovement> ledgerSavingsMovements(
   required Iterable<TransferLink> transferLinks,
   Map<String, LedgerPaymentSplit> paymentSplitsByEntryId = const {},
   Map<String, String> confirmedCounterparties = const {},
+  DateTime Function(DateTime instant)? projectInstant,
 }) {
   final entriesById = {for (final entry in entries) entry.id: entry};
   final accountsById = {for (final account in accounts) account.id: account};
   final links = transferLinks.toList();
   final linkedIds = {for (final link in links) ...[link.outgoingEntryId, link.incomingEntryId]};
-  return [
-    for (final link in links)
-      _movement(link, entriesById, accountsById, paymentSplitsByEntryId),
+  final oneSided = [
     for (final evidence in confirmedCounterparties.entries)
       if (!linkedIds.contains(evidence.key))
         _oneSidedMovement(evidence.key, evidence.value, entriesById, accountsById, paymentSplitsByEntryId),
   ];
+  final reciprocalIds = _possibleReciprocals(oneSided, projectInstant);
+  return [
+    for (final link in links)
+      _movement(link, entriesById, accountsById, paymentSplitsByEntryId),
+    for (final movement in oneSided)
+      if (reciprocalIds.contains(movement.id))
+        LedgerSavingsMovement(id: movement.id, anchor: movement.anchor,
+          fromAccount: movement.fromAccount, toAccount: movement.toAccount,
+          principal: movement.principal, possibleReciprocal: true)
+      else movement,
+  ];
+}
+
+Set<String> _possibleReciprocals(List<LedgerSavingsMovement> movements,
+    DateTime Function(DateTime instant)? projectInstant) {
+  final groups = <(String, String, String, int, BigInt, String),
+      ({List<String> debits, List<String> credits})>{};
+  for (final movement in movements) {
+    final entry = movement.anchor;
+    final amount = entry.confirmedAmount ?? entry.observation.amount;
+    final from = movement.fromAccount;
+    final to = movement.toAccount;
+    if (amount == null || amount.minorUnits == 0 || from == null || to == null || from.id == to.id) continue;
+    final day = ledgerReportingDay(entry, projectInstant);
+    final provenance = entry.observation.provenance;
+    final reference = provenance.sourceReference;
+    final keys = <String>[
+      if (day != null) 'day:${day.year}-${day.month}-${day.day}',
+      if (provenance.source == LedgerEntrySource.statement &&
+          provenance.sourceReferenceKind == LedgerReferenceKind.impsRrn &&
+          reference != null && RegExp(r'^[0-9]{12}$').hasMatch(reference)) 'imps:$reference',
+    ];
+    for (final evidence in keys) {
+      final key = (from.id, to.id, amount.currencyCode, amount.currencyPrecision,
+          BigInt.from(amount.minorUnits).abs(), evidence);
+      final group = groups.putIfAbsent(key, () => (debits: <String>[], credits: <String>[]));
+      (amount.minorUnits < 0 ? group.debits : group.credits).add(entry.id);
+    }
+  }
+  return {
+    for (final group in groups.values)
+      if (group.debits.isNotEmpty && group.credits.isNotEmpty)
+        ...[...group.debits, ...group.credits],
+  };
 }
 
 LedgerSavingsMovement _oneSidedMovement(
