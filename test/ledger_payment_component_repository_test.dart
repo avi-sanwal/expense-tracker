@@ -152,6 +152,7 @@ class _PaymentDatabase {
           expect(values, [_entryId]);
           return _components.map(Map<String, Object?>.of).toList();
         }
+        if (sql.contains('FROM ledger_refund_links')) return <Map<String, Object?>>[];
       case 'update':
         if (sql.startsWith('DELETE FROM ledger_payment_components')) {
           _recordWrite(sql, args);
