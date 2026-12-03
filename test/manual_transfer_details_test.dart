@@ -66,7 +66,8 @@ void main() {
     await tap('Find transfer entry');
     expect(find.text('Choose transfer entry'), findsOneWidget);
     expect(find.textContaining('Savings · ending 0123'), findsOneWidget);
-    expect(find.textContaining('₹10'), findsOneWidget);
+    final transferRow = find.ancestor(of: find.text('Sample transfer'), matching: find.byType(ListTile));
+    expect(find.descendant(of: transferRow, matching: find.textContaining('₹10')), findsOneWidget);
     await tap('Sample transfer');
     rows[1]['minor_units'] = 900;
     await tap('Link transfer');

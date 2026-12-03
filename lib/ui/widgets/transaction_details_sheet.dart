@@ -109,7 +109,8 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       final accounts = await repository.accounts();
       final categories = await repository.categories();
       final catalog = await BuiltInCategoryCatalog.loadFromAsset();
-      final savingsCounterparties = await repository.savingsCounterparties();
+      final savingsCounterparties = widget.transaction.userSelectedTreatment == LedgerEntryTreatment.transfer
+          ? await repository.savingsCounterparties() : <String, String>{};
       final linkedRefund = widget.transaction.userSelectedTreatment == LedgerEntryTreatment.refund
           ? await database.transaction((transaction) async {
               final reader = LedgerRepository.inTransaction(transaction);
