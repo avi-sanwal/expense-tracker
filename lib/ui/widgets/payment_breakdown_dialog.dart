@@ -89,7 +89,7 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
 
   void _save() {
     final split = _parse();
-    if (split == null) {
+    if (split == null || split.components.isEmpty) {
       setState(() => _error = 'Enter positive amounts with valid decimal places. The total cannot exceed the payment.');
       return;
     }
@@ -130,7 +130,12 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
                 onChanged: (_) => setState(() => _error = null),
               ),
             const SizedBox(height: 12),
-            Text('Unresolved: $unresolved'),
+            if (split != null && split.components.isEmpty)
+              Text(widget.components.isEmpty
+                  ? 'No components entered. Add a supported amount to save.'
+                  : 'No components entered. Use Remove breakdown to remove the saved breakdown.')
+            else
+              Text('Unresolved: $unresolved'),
             if (_error case final error?)
               Semantics(
                 liveRegion: true,
@@ -141,7 +146,15 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Save breakdown')),
+        if (widget.components.isNotEmpty)
+          TextButton(
+            onPressed: () => Navigator.pop(context, <LedgerPaymentComponent>[]),
+            child: const Text('Remove breakdown'),
+          ),
+        FilledButton(
+          onPressed: split != null && split.components.isEmpty ? null : _save,
+          child: const Text('Save breakdown'),
+        ),
       ],
     );
   }
