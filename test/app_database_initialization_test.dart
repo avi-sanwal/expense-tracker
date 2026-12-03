@@ -40,6 +40,9 @@ void main() {
           statements.add(sql);
           if (name != null) tables[name] = [];
           return null;
+        case 'update':
+          if (sql.startsWith('UPDATE ledger_categories')) return 0;
+          throw StateError('Unexpected update: $sql');
         case 'insert':
           final values = args?['arguments'] as List;
           final row = switch (name) {
@@ -51,6 +54,11 @@ void main() {
                 'id': values[0],
                 'monthly_limit': values[1],
                 'yearly_limit': values[2],
+              },
+            'ledger_categories' => <String, Object?>{
+                'id': values[0],
+                'name': values[1],
+                'primary_label': values[2],
               },
             _ => throw StateError('Unexpected insert: $sql'),
           };
