@@ -97,8 +97,10 @@ AccountSuffixResolution resolveAccountSuffix(
   if (!_isSuffix(suffix)) {
     return AccountSuffixResolution._(AccountSuffixMatchStatus.invalid, []);
   }
+  final accountList = accounts.toList(growable: false);
+  final accountIds = accountList.map((account) => account.id).toSet();
   final matches = <AccountSuffixMatch>[
-    for (final account in accounts)
+    for (final account in accountList)
       if (account.suffix == suffix)
         AccountSuffixMatch(
           recordId: account.id,
@@ -106,7 +108,8 @@ AccountSuffixResolution resolveAccountSuffix(
           accountId: account.id,
         ),
     for (final instrument in instruments)
-      if (instrument.suffix == suffix)
+      if (instrument.suffix == suffix &&
+          accountIds.contains(instrument.accountId))
         AccountSuffixMatch(
           recordId: instrument.id,
           recordKind: AccountSuffixRecordKind.instrument,
