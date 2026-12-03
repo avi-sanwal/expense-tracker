@@ -2,9 +2,26 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/app_database.dart';
+import '../../core/db/ledger_repository.dart';
+import '../../core/local_id.dart';
 import '../../core/logging/app_logger.dart';
+import '../../models/account_identity.dart';
+import '../../models/ledger_entry.dart';
 import '../../models/transaction_item.dart';
+import '../../modules/ingestion/ledger_intake.dart';
 import '../../modules/ingestion/statement_importer.dart';
+
+const _safeFileErrorMessages = <String>{
+  'Selected file is empty (0 bytes).',
+  'Excel workbook contains no sheets.',
+  'Excel sheet must contain a header row and at least one data row.',
+  'CSV file must contain a header row and at least one data row.',
+};
+
+const _safePreviewErrorMessages = <String>{
+  'Selected Date, Description, or Debit column not found in headers.',
+  'Choose a different statement column for each field.',
+};
 
 class ImportScreen extends StatefulWidget {
   final VoidCallback onImported;
@@ -18,22 +35,20 @@ class ImportScreen extends StatefulWidget {
 class _ImportScreenState extends State<ImportScreen> {
   final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
   ParsedTable? _table;
-  String _fileExt = 'csv';
   String _dateCol = '';
   String _descCol = '';
   String _debitCol = '';
   String _creditCol = '';
-  List<ImportPreviewRow> _preview = [];
+  List<LedgerEntry> _preview = [];
+  List<Account> _accounts = [];
+  String? _selectedAccountId;
+  bool _currencyInr = false;
   List<String> _skippedReasons = [];
   String? _errorBanner;
-  bool _skipDuplicates = false;
   bool _pickingFile = false;
   bool _buildingPreview = false;
   bool _importing = false;
   int _previewGeneration = 0;
-
-  Iterable<ImportPreviewRow> get _importableRows =>
-      _preview.where((row) => !_skipDuplicates || !row.isLikelyDuplicate);
 
   bool get _controlsDisabled => _importing || _pickingFile;
 
@@ -59,23 +74,32 @@ class _ImportScreenState extends State<ImportScreen> {
       final ext = (file.extension ?? 'csv').toLowerCase();
       final parsed = StatementImporter.parseFileBytes(bytes, ext);
       final guessed = StatementImporter.autoDetectTemplate(parsed.headers);
+      final accounts = await LedgerRepository(await AppDatabase.instance.database).accounts();
+      if (!mounted) return;
       setState(() {
         _table = parsed;
-        _fileExt = ext;
         _dateCol = guessed.dateCol;
         _descCol = guessed.descCol;
         _debitCol = guessed.debitCol;
         _creditCol = guessed.creditCol ?? '';
+        _currencyInr = _hasInrHeader(guessed.debitCol) &&
+            (_creditCol.isEmpty || _hasInrHeader(_creditCol));
+        _accounts = accounts;
+        _selectedAccountId = null;
         _preview = [];
         _skippedReasons = [];
         _errorBanner = null;
       });
       await _buildPreview();
-    } catch (e, st) {
-      AppLogger.error('ImportScreen', 'Statement file load failed', error: e, stackTrace: st);
+    } on Exception catch (error) {
+      AppLogger.error('ImportScreen', 'Statement file load failed');
       if (!mounted) return;
       setState(() {
-        _errorBanner = 'Import failed: $e';
+        _errorBanner = 'Import failed. ${_safeFailureMessage(
+          error,
+          _safeFileErrorMessages,
+          'Could not open or read the selected file. Check the file and try again.',
+        )}';
         _table = null;
         _preview = [];
         _skippedReasons = [];
@@ -102,23 +126,29 @@ class _ImportScreenState extends State<ImportScreen> {
         debitCol: _debitCol,
         creditCol: _creditCol.isEmpty ? null : _creditCol,
       );
-      final res = await StatementImporter.buildPreview(
+      final res = StatementImporter.buildLedgerPreview(
         table: _table!,
         template: template,
-        sourceType: _fileExt == 'csv' ? 'csv' : 'excel',
+        evidenceCurrency: _currencyInr ? 'INR' : null,
       );
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
-        _preview = res.rows;
+        _preview = res.rows.map((evidence) => statementLedgerEntry(
+          id: newLocalId(), evidence: evidence, capturedAt: DateTime.now(),
+        ).entry).toList();
         _skippedReasons = res.skippedReasons;
         _errorBanner = null;
         _buildingPreview = false;
       });
-    } catch (e, st) {
-      AppLogger.error('ImportScreen', 'Preview generation failed', error: e, stackTrace: st);
+    } on Exception catch (error) {
+      AppLogger.error('ImportScreen', 'Preview generation failed');
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
-        _errorBanner = 'Preview error: $e';
+        _errorBanner = 'Preview error: ${_safeFailureMessage(
+          error,
+          _safePreviewErrorMessages,
+          'Could not build the preview. Check your column choices or try another file.',
+        )}';
         _buildingPreview = false;
       });
     }
@@ -126,25 +156,27 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Future<void> _commitImport() async {
     if (_controlsDisabled || _buildingPreview) return;
-    final items = _importableRows.map((row) => row.item).toList();
+    final items = _preview.map((entry) => LedgerEntry(
+      id: entry.id, observation: entry.observation,
+      userSelectedAccountId: _selectedAccountId,
+      needsReview: entry.needsReview,
+      possibleDuplicate: entry.possibleDuplicate,
+    )).toList();
     if (items.isEmpty) return;
     setState(() {
       _importing = true;
       _errorBanner = null;
     });
     try {
-      await AppDatabase.instance.insertImportedTransactions(items);
-    } on StatementPreviewChangedException {
-      if (!mounted) return;
-      setState(() => _importing = false);
-      await _buildPreview();
-      if (!mounted || _errorBanner != null) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('New possible duplicates were found. Review the refreshed preview before importing.'),
-      ));
-      return;
-    } on Exception catch (error, stackTrace) {
-      AppLogger.error('ImportScreen', 'Statement import failed', error: error, stackTrace: stackTrace);
+      final db = await AppDatabase.instance.database;
+      await db.transaction((transaction) async {
+        final repository = LedgerRepository.inTransaction(transaction);
+        for (final item in items) {
+          await repository.insertEntry(item);
+        }
+      });
+    } on Exception {
+      AppLogger.error('ImportScreen', 'Statement import failed');
       if (!mounted) return;
       setState(() {
         _importing = false;
@@ -165,13 +197,26 @@ class _ImportScreenState extends State<ImportScreen> {
     });
   }
 
+  bool _hasInrHeader(String header) =>
+      RegExp(r'\bINR\b', caseSensitive: false).hasMatch(header);
+
+  String _safeFailureMessage(
+    Object error,
+    Set<String> safeFormatMessages,
+    String fallback,
+  ) {
+    if (error is FormatException &&
+        safeFormatMessages.contains(error.message)) {
+      return error.message;
+    }
+    return fallback;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final likelyDuplicates = _preview.where((row) => row.isLikelyDuplicate).toList();
-    final ready = _importableRows.toList();
+    final ready = _preview;
     final skippedReasons = _skippedReasons;
     final transactionLabel = ready.length == 1 ? 'transaction' : 'transactions';
-    final duplicateLabel = likelyDuplicates.length == 1 ? 'duplicate' : 'duplicates';
     final invalidLabel = skippedReasons.length == 1 ? 'row' : 'rows';
     final theme = Theme.of(context);
     return ListView(
@@ -180,7 +225,7 @@ class _ImportScreenState extends State<ImportScreen> {
         Text('Import bank or card statement', style: theme.textTheme.titleLarge),
         const SizedBox(height: 6),
         const Text(
-          'Import a CSV or Excel workbook on this device. Entries with matching amounts within two days are flagged as likely duplicates.',
+          'Import a CSV or Excel workbook on this device. Entries need review after import.',
         ),
         const SizedBox(height: 16),
         FilledButton.icon(
@@ -232,10 +277,27 @@ class _ImportScreenState extends State<ImportScreen> {
                     key: const Key('statement-credit-column'),
                   ),
                   SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Skip likely duplicates'),
-                    value: _skipDuplicates,
-                    onChanged: _controlsDisabled ? null : (v) => setState(() => _skipDuplicates = v),
+                    title: const Text('Amounts are in INR'),
+                    value: _currencyInr,
+                    onChanged: _controlsDisabled ? null : (value) {
+                      setState(() => _currencyInr = value);
+                      _buildPreview();
+                    },
+                  ),
+                  const Text('Last four not detected'),
+                  DropdownButton<String>(
+                    isExpanded: true,
+                    value: _selectedAccountId ?? '',
+                    onChanged: _controlsDisabled ? null : (value) => setState(() {
+                      _selectedAccountId = value == '' ? null : value;
+                    }),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('Unassigned')),
+                      for (final account in _accounts)
+                        DropdownMenuItem(value: account.id, child: Text(
+                          '${account.alias ?? account.institution ?? 'Account'} · ${account.type.name}',
+                        )),
+                    ],
                   ),
                 ],
               ),
@@ -247,19 +309,10 @@ class _ImportScreenState extends State<ImportScreen> {
           else if (_preview.isNotEmpty || skippedReasons.isNotEmpty) ...[
             Text('Import preview', style: theme.textTheme.titleMedium),
             _previewLink(
-              title: '${ready.length} ready to import',
+              title: '${ready.length} entries to review',
               icon: Icons.check_circle_outline,
               count: ready.length,
               itemBuilder: (_, index) => _previewRow(ready[index]),
-            ),
-            _previewLink(
-              title: '${likelyDuplicates.length} likely $duplicateLabel',
-              subtitle: likelyDuplicates.isEmpty
-                  ? null
-                  : (_skipDuplicates ? 'Excluded from import' : 'Included for review and excluded from totals'),
-              icon: Icons.copy_outlined,
-              count: likelyDuplicates.length,
-              itemBuilder: (_, index) => _previewRow(likelyDuplicates[index]),
             ),
             _previewLink(
               title: '${skippedReasons.length} invalid $invalidLabel',
@@ -314,13 +367,15 @@ class _ImportScreenState extends State<ImportScreen> {
     );
   }
 
-  Widget _previewRow(ImportPreviewRow row) {
-    final item = row.item;
-    final date = DateFormat.yMMMd().format(item.timestamp.toLocal());
+  Widget _previewRow(LedgerEntry row) {
+    final observation = row.observation;
+    final day = observation.sourceCivilDate ?? observation.sourceDate;
+    final date = day == null ? 'Date unknown' : DateFormat.yMMMd().format(day);
+    final amount = observation.amount;
     return ListTile(
-      title: Text(item.merchant),
-      subtitle: Text('$date · ${item.type.name} · ${item.finalCategory}'),
-      trailing: Text(_inr.format(item.amount)),
+      title: const Text('Statement entry'),
+      subtitle: Text('$date · Review'),
+      trailing: Text(amount == null ? 'Amount unknown' : _inr.format(amount.minorUnits / 100)),
     );
   }
 

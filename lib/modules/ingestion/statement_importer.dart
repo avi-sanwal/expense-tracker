@@ -132,7 +132,55 @@ class ParsedTable {
   const ParsedTable({required this.headers, required this.rows});
 }
 
+class LedgerStatementPreview {
+  const LedgerStatementPreview({required this.rows, required this.skippedReasons});
+  final List<StatementEvidence> rows;
+  final List<String> skippedReasons;
+}
+
 class StatementImporter {
+  static LedgerStatementPreview buildLedgerPreview({
+    required ParsedTable table,
+    required BankTemplate template,
+    String? evidenceCurrency,
+  }) {
+    final date = table.headers.indexOf(template.dateCol);
+    final description = table.headers.indexOf(template.descCol);
+    final debit = table.headers.indexOf(template.debitCol);
+    final credit = template.creditCol == null || template.creditCol!.isEmpty
+        ? -1 : table.headers.indexOf(template.creditCol!);
+    if (date < 0 || description < 0 || debit < 0 ||
+        (template.creditCol != null && template.creditCol!.isNotEmpty && credit < 0)) {
+      throw const FormatException('Selected Date, Description, or Debit column not found in headers.');
+    }
+    final columns = [date, description, debit, if (credit >= 0) credit];
+    if (columns.toSet().length != columns.length) {
+      throw const FormatException('Choose a different statement column for each field.');
+    }
+    final rows = <StatementEvidence>[];
+    final skipped = <String>[];
+    for (var i = 0; i < table.rows.length; i++) {
+      final row = table.rows[i];
+      if (row.length <= date || row.length <= description || row.length <= debit) {
+        skipped.add('Row ${i + 2}: fewer columns than expected');
+        continue;
+      }
+      if (row[description].trim().isEmpty) {
+        skipped.add('Row ${i + 2}: empty description');
+        continue;
+      }
+      rows.add(StatementEvidence.fromMappedFields(
+        date: row[date], debit: row[debit],
+        credit: credit >= 0 && row.length > credit ? row[credit] : null,
+        hasDistinctCreditColumn: credit >= 0,
+        debitColumnIsExplicit: RegExp(r'\b(debit|withdrawal)\b', caseSensitive: false)
+            .hasMatch(template.debitCol),
+        currency: evidenceCurrency,
+      ));
+    }
+    return LedgerStatementPreview(rows: rows, skippedReasons: skipped);
+  }
+
   /// Parses CSV or XLSX bytes locally; throws FormatException with explicit reason on invalid input.
   static ParsedTable parseFileBytes(Uint8List bytes, String extension) {
     if (bytes.isEmpty) {
