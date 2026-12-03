@@ -143,13 +143,18 @@ void main() {
       await tester.pumpAndSettle();
       final account = find.text('Unassigned');
       await tester.scrollUntilVisible(account, 150);
-      await tester.tap(account);
+      await tester.ensureVisible(account);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(accountLabel));
+      await tester.tap(account.hitTestable());
+      await tester.pumpAndSettle();
+      final option = find.text(accountLabel).hitTestable();
+      await tester.tap(option);
       await tester.pumpAndSettle();
       final commit = find.text('Import 1 transaction');
       await tester.scrollUntilVisible(commit, 150);
-      await tester.tap(commit);
+      await tester.ensureVisible(commit);
+      await tester.pumpAndSettle();
+      await tester.tap(commit.hitTestable());
       await tester.pumpAndSettle();
       expect(imported, isTrue);
     }

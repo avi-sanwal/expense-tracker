@@ -111,6 +111,8 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(rows, isEmpty);
+    await tester.scrollUntilVisible(find.text('Choose CSV or Excel File'), -150);
+    await tester.pumpAndSettle();
     expect(find.text('Import failed. No transactions were saved.'), findsOneWidget);
     final initialIds = List<String>.from(attemptedIds);
     fail = false;
@@ -121,5 +123,70 @@ void main() {
     expect(attemptedIds.skip(2), initialIds);
     expect(rows.map((row) => row['needs_review']), everyElement(1));
     expect(rows.map((row) => row['minor_units']), [-1000, -2000]);
+  });
+
+  testWidgets('new matching ledger observation refreshes the preview without inserts', (tester) async {
+    final oldPicker = FilePickerPlatform.instance;
+    final oldFactory = databaseFactoryOrNull;
+    FilePickerPlatform.instance = _SamplePicker();
+    databaseFactory = databaseFactorySqflitePlugin;
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var matchingEntryArrived = false;
+    var inserts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>?;
+      final sql = args?['sql'] as String? ?? '';
+      switch (call.method) {
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
+        case 'query':
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_accounts')) return [{
+            'id': 'bank', 'type': 'bankSavings', 'currency': 'INR',
+            'institution': 'Sample Bank', 'alias': null, 'suffix': null,
+          }];
+          if (sql.contains('FROM ledger_entries') && matchingEntryArrived) return [{
+            'id': 'prior', 'minor_units': -1000, 'currency_code': 'INR',
+            'currency_precision': 2, 'source_date': '2026-01-01',
+            'source_date_precision': 'calendarDate', 'source_civil_date': null,
+            'source': 'notification', 'source_reference': null,
+            'captured_at': null, 'merchant_label': 'Existing', 'needs_review': 0,
+            'possible_duplicate': 0, 'selected_account_id': 'bank',
+            'selected_treatment': 'expense', 'selected_category_id': null,
+          }];
+          return <Map<String, Object?>>[];
+        case 'execute':
+          if (sql.startsWith('BEGIN')) return {'transactionId': 1};
+          return null;
+        case 'insert': inserts++; return 1;
+        default: throw StateError('Unexpected database operation: ${call.method}');
+      }
+    });
+    addTearDown(() {
+      FilePickerPlatform.instance = oldPicker;
+      databaseFactory = oldFactory;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ImportScreen(onImported: () {}))));
+    await tester.tap(find.text('Choose CSV or Excel File'));
+    await tester.pumpAndSettle();
+    final account = find.text('Unassigned');
+    await tester.scrollUntilVisible(account, 150);
+    await tester.pumpAndSettle();
+    await tester.tap(account.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample Bank · bankSavings').last.hitTestable());
+    await tester.pumpAndSettle();
+    matchingEntryArrived = true;
+    final button = find.text('Import 2 transactions');
+    await tester.scrollUntilVisible(button, 150);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(inserts, 0);
+    expect(find.textContaining('Review the refreshed preview'), findsOneWidget);
+    await tester.scrollUntilVisible(find.textContaining('possible duplicate'), -150);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('possible duplicate'), findsWidgets);
   });
 }
