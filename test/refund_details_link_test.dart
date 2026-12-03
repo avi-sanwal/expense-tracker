@@ -78,7 +78,7 @@ void main() {
     installLedgerCategoryAsset();
     final fixture = _RefundDetailsDatabase();
     fixture.entries.singleWhere((row) => row['id'] == 'purchase').addAll({
-      'selected_account_id': 'account-a', 'selected_category_id': 'category-a',
+      'selected_account_id': 'account-a', 'selected_category_id': 'category-a', 'category_override': 1,
     });
     fixture.entries.add({
       ...fixture.entries.singleWhere((row) => row['id'] == 'purchase'),

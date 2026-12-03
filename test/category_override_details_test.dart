@@ -81,6 +81,8 @@ void main() {
     storedOverride = 1;
     await tapVisible('Save changes');
     expect(find.text('This transaction changed. Close and reopen its details.'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     current = entry(true);
