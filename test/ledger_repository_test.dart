@@ -133,6 +133,42 @@ void main() {
     expect(captured.needsReview, isTrue);
     expect(captured.possibleDuplicate, isTrue);
     expect(writes.last['arguments'], contains(capture.toUtc().toIso8601String()));
+    await repository.insertEntry(LedgerEntry(
+      id: 'imps',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(
+          source: LedgerEntrySource.statement,
+          sourceReference: '123456789012',
+          sourceReferenceKind: LedgerReferenceKind.impsRrn,
+        ),
+      ),
+    ));
+    final imps = (await repository.entries()).last.observation.provenance;
+    expect(imps.sourceReference, '123456789012');
+    expect(imps.sourceReferenceKind, LedgerReferenceKind.impsRrn);
+    await repository.insertEntry(LedgerEntry(
+      id: 'corrected',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual),
+      ),
+      confirmedAmount: MinorUnitMoney(minorUnits: -2451, currencyCode: 'INR', currencyPrecision: 2),
+      confirmedReportDate: DateTime.utc(2026, 1, 15, 23),
+    ));
+    final corrected = (await repository.entries()).last;
+    expect(corrected.observation.amount, isNull);
+    expect(corrected.observation.sourceDate, isNull);
+    expect(corrected.confirmedAmount!.minorUnits, -2451);
+    expect(corrected.confirmedReportDate, DateTime(2026, 1, 15));
+    await expectLater(repository.insertEntry(LedgerEntry(
+      id: 'bad-reference',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(
+          source: LedgerEntrySource.statement,
+          sourceReference: '123456789012\n',
+          sourceReferenceKind: LedgerReferenceKind.impsRrn,
+        ),
+      ),
+    )), throwsArgumentError);
     await expectLater(repository.insertEntry(LedgerEntry(
       id: 'unsafe',
       observation: LedgerEntryObservation(
@@ -160,6 +196,6 @@ void main() {
       )),
       throwsArgumentError,
     );
-    expect(writes, hasLength(3));
+    expect(writes, hasLength(5));
   });
 }

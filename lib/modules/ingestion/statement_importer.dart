@@ -5,6 +5,7 @@ import 'package:excel_ce/excel_ce.dart';
 import '../../core/calendar_date.dart';
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/privacy/metadata.dart';
 import '../../models/transaction_item.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
@@ -20,6 +21,7 @@ class StatementEvidence {
     this.sourceDate,
     this.eventInstant,
     this.sourceDatePrecision,
+    this.impsRrn,
   });
 
   final int? amountMinorUnits;
@@ -29,6 +31,7 @@ class StatementEvidence {
   final DateTime? sourceDate;
   final DateTime? eventInstant;
   final LedgerEntryDatePrecision? sourceDatePrecision;
+  final String? impsRrn;
 
   factory StatementEvidence.fromMappedFields({
     required String date,
@@ -37,6 +40,8 @@ class StatementEvidence {
     required bool hasDistinctCreditColumn,
     required bool debitColumnIsExplicit,
     String? currency,
+    String? productType,
+    String? rrn,
   }) {
     int? amount;
     StatementDirection? direction;
@@ -96,6 +101,9 @@ class StatementEvidence {
       amountMinorUnits: amount, direction: direction,
       currency: amount == null ? null : 'INR', sourceDate: sourceDate,
       eventInstant: instant, sourceDatePrecision: precision,
+      impsRrn: productType?.trim().toUpperCase() == 'IMPS' &&
+          rrn != null && RegExp(r'^[0-9]{12}$').hasMatch(rrn.trim())
+          ? rrn.trim() : null,
     );
   }
 }
@@ -132,7 +140,80 @@ class ParsedTable {
   const ParsedTable({required this.headers, required this.rows});
 }
 
+class LedgerStatementPreview {
+  const LedgerStatementPreview({required this.rows, required this.merchantLabels, required this.skippedReasons});
+  final List<StatementEvidence> rows;
+  final List<String?> merchantLabels;
+  final List<String> skippedReasons;
+}
+
 class StatementImporter {
+  static LedgerStatementPreview buildLedgerPreview({
+    required ParsedTable table,
+    required BankTemplate template,
+    String? evidenceCurrency,
+  }) {
+    final date = table.headers.indexOf(template.dateCol);
+    final description = table.headers.indexOf(template.descCol);
+    final debit = table.headers.indexOf(template.debitCol);
+    final credit = template.creditCol == null || template.creditCol!.isEmpty
+        ? -1 : table.headers.indexOf(template.creditCol!);
+    if (date < 0 || description < 0 || debit < 0 ||
+        (template.creditCol != null && template.creditCol!.isNotEmpty && credit < 0)) {
+      throw const FormatException('Selected Date, Description, or Debit column not found in headers.');
+    }
+    final columns = [date, description, debit, if (credit >= 0) credit];
+    if (columns.toSet().length != columns.length) {
+      throw const FormatException('Choose a different statement column for each field.');
+    }
+    final rows = <StatementEvidence>[];
+    final labels = <String?>[];
+    final skipped = <String>[];
+    final productColumns = <int>[
+      for (var i = 0; i < table.headers.length; i++)
+        if (table.headers[i].trim().toLowerCase() == 'product type') i,
+    ];
+    final rrnColumns = <int>[
+      for (var i = 0; i < table.headers.length; i++)
+        if (table.headers[i].trim().toLowerCase() == 'rrn') i,
+    ];
+    for (var i = 0; i < table.rows.length; i++) {
+      final row = table.rows[i];
+      if (row.length <= date || row.length <= description || row.length <= debit) {
+        skipped.add('Row ${i + 2}: fewer columns than expected');
+        continue;
+      }
+      if (row[description].trim().isEmpty) {
+        skipped.add('Row ${i + 2}: empty description');
+        continue;
+      }
+      rows.add(StatementEvidence.fromMappedFields(
+        date: row[date], debit: row[debit],
+        credit: credit >= 0 && row.length > credit ? row[credit] : null,
+        hasDistinctCreditColumn: credit >= 0,
+        debitColumnIsExplicit: RegExp(r'\b(debit|withdrawal)\b', caseSensitive: false)
+            .hasMatch(template.debitCol),
+        currency: evidenceCurrency,
+        productType: productColumns.length == 1 && row.length > productColumns.single
+            ? row[productColumns.single] : null,
+        rrn: rrnColumns.length == 1 && row.length > rrnColumns.single
+            ? row[rrnColumns.single] : null,
+      ));
+      labels.add(_statementLabel(row[description]));
+    }
+    return LedgerStatementPreview(rows: rows, merchantLabels: labels, skippedReasons: skipped);
+  }
+
+  static String? _statementLabel(String value) {
+    if (value.length > 160) return null;
+    final label = value.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), '').trim();
+    if (label.isEmpty || containsExternalNumber(label) || label.contains('@') ||
+        RegExp(r'\b(?:account|acct|card)\b|\ba/c\b', caseSensitive: false).hasMatch(label)) {
+      return null;
+    }
+    return label;
+  }
+
   /// Parses CSV or XLSX bytes locally; throws FormatException with explicit reason on invalid input.
   static ParsedTable parseFileBytes(Uint8List bytes, String extension) {
     if (bytes.isEmpty) {

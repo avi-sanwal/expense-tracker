@@ -2,9 +2,21 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/app_database.dart';
+import '../../core/db/ledger_repository.dart';
+import '../../core/local_id.dart';
 import '../../core/logging/app_logger.dart';
+import '../../models/account_identity.dart';
+import '../../models/ledger_entry.dart';
 import '../../models/transaction_item.dart';
+import '../../modules/ingestion/ledger_intake.dart';
 import '../../modules/ingestion/statement_importer.dart';
+import '../../modules/ingestion/statement_reconciliation.dart';
+import '../format_ledger_money.dart';
+
+class _StatementPreviewChanged implements Exception {
+  const _StatementPreviewChanged(this.matches);
+  final Map<String, Set<String>> matches;
+}
 
 const _safeFileErrorMessages = <String>{
   'Selected file is empty (0 bytes).',
@@ -28,24 +40,22 @@ class ImportScreen extends StatefulWidget {
 }
 
 class _ImportScreenState extends State<ImportScreen> {
-  final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
   ParsedTable? _table;
-  String _fileExt = 'csv';
   String _dateCol = '';
   String _descCol = '';
   String _debitCol = '';
   String _creditCol = '';
-  List<ImportPreviewRow> _preview = [];
+  List<LedgerEntry> _preview = [];
+  Map<String, Set<String>> _previewMatches = {};
+  List<Account> _accounts = [];
+  String? _selectedAccountId;
+  bool _currencyInr = false;
   List<String> _skippedReasons = [];
   String? _errorBanner;
-  bool _skipDuplicates = false;
   bool _pickingFile = false;
   bool _buildingPreview = false;
   bool _importing = false;
   int _previewGeneration = 0;
-
-  Iterable<ImportPreviewRow> get _importableRows =>
-      _preview.where((row) => !_skipDuplicates || !row.isLikelyDuplicate);
 
   bool get _controlsDisabled => _importing || _pickingFile;
 
@@ -71,14 +81,20 @@ class _ImportScreenState extends State<ImportScreen> {
       final ext = (file.extension ?? 'csv').toLowerCase();
       final parsed = StatementImporter.parseFileBytes(bytes, ext);
       final guessed = StatementImporter.autoDetectTemplate(parsed.headers);
+      final accounts = await LedgerRepository(await AppDatabase.instance.database).accounts();
+      if (!mounted) return;
       setState(() {
         _table = parsed;
-        _fileExt = ext;
         _dateCol = guessed.dateCol;
         _descCol = guessed.descCol;
         _debitCol = guessed.debitCol;
         _creditCol = guessed.creditCol ?? '';
+        _currencyInr = _hasInrHeader(guessed.debitCol) &&
+            (_creditCol.isEmpty || _hasInrHeader(_creditCol));
+        _accounts = accounts;
+        _selectedAccountId = null;
         _preview = [];
+        _previewMatches = {};
         _skippedReasons = [];
         _errorBanner = null;
       });
@@ -118,14 +134,20 @@ class _ImportScreenState extends State<ImportScreen> {
         debitCol: _debitCol,
         creditCol: _creditCol.isEmpty ? null : _creditCol,
       );
-      final res = await StatementImporter.buildPreview(
+      final res = StatementImporter.buildLedgerPreview(
         table: _table!,
         template: template,
-        sourceType: _fileExt == 'csv' ? 'csv' : 'excel',
+        evidenceCurrency: _currencyInr ? 'INR' : null,
       );
+      final entries = [for (var i = 0; i < res.rows.length; i++)
+        statementLedgerEntry(id: newLocalId(), evidence: res.rows[i],
+          capturedAt: DateTime.now(), merchantLabel: res.merchantLabels[i]).entry];
+      final matches = _selectedAccountId == null ? <String, Set<String>>{} :
+          _findCandidates(entries, await LedgerRepository(await AppDatabase.instance.database).entries(), _selectedAccountId);
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
-        _preview = res.rows;
+        _preview = entries;
+        _previewMatches = matches;
         _skippedReasons = res.skippedReasons;
         _errorBanner = null;
         _buildingPreview = false;
@@ -144,21 +166,88 @@ class _ImportScreenState extends State<ImportScreen> {
     }
   }
 
+  DateTime? _sourceDay(LedgerEntry entry) {
+    final observation = entry.observation;
+    if (observation.sourceCivilDate != null) return observation.sourceCivilDate;
+    return observation.sourceDatePrecision == LedgerEntryDatePrecision.calendarDate
+        ? observation.sourceDate : null;
+  }
+
+  Map<String, Set<String>> _findCandidates(List<LedgerEntry> items, List<LedgerEntry> existing, String? accountId) {
+    if (accountId == null) return {};
+    final result = <String, Set<String>>{};
+    for (final item in items) {
+      final amount = item.observation.amount;
+      final day = _sourceDay(item);
+      if (amount == null || day == null) continue;
+      for (final previous in existing) {
+        final other = previous.observation.amount;
+        final otherDay = _sourceDay(previous);
+        if (previous.userSelectedAccountId == accountId && other != null && otherDay != null &&
+            amount.minorUnits == other.minorUnits && amount.currencyCode == other.currencyCode &&
+            amount.currencyPrecision == other.currencyPrecision &&
+            day.year == otherDay.year && day.month == otherDay.month && day.day == otherDay.day) {
+          (result[item.id] ??= <String>{}).add(previous.id);
+        }
+      }
+    }
+    return result;
+  }
+
+  bool _sameMatches(Map<String, Set<String>> a, Map<String, Set<String>> b) =>
+      a.length == b.length && a.entries.every((entry) {
+        final other = b[entry.key];
+        return other != null && entry.value.length == other.length && other.containsAll(entry.value);
+      });
+
+  Future<void> _selectAccount(String? accountId) async {
+    final generation = ++_previewGeneration;
+    setState(() { _selectedAccountId = accountId; _buildingPreview = true; });
+    try {
+      final matches = accountId == null ? <String, Set<String>>{} :
+          _findCandidates(_preview, await LedgerRepository(await AppDatabase.instance.database).entries(), accountId);
+      if (mounted && generation == _previewGeneration) {
+        setState(() { _previewMatches = matches; _buildingPreview = false; });
+      }
+    } on Exception {
+      if (mounted && generation == _previewGeneration) {
+        setState(() { _buildingPreview = false; _errorBanner = 'Could not check possible duplicates. Try again.'; });
+      }
+    }
+  }
+
   Future<void> _commitImport() async {
     if (_controlsDisabled || _buildingPreview) return;
-    final items = _importableRows.map((row) => row.item).toList();
+    final items = _preview.map((entry) => LedgerEntry(
+      id: entry.id, observation: entry.observation,
+      userSelectedAccountId: _selectedAccountId,
+      needsReview: entry.needsReview,
+      possibleDuplicate: _previewMatches.containsKey(entry.id),
+    )).toList();
     if (items.isEmpty) return;
     setState(() {
       _importing = true;
       _errorBanner = null;
     });
     try {
-      await AppDatabase.instance.insertImportedTransactions(items);
-    } on StatementPreviewChangedException {
+      final db = await AppDatabase.instance.database;
+      await db.transaction((transaction) async {
+        final repository = LedgerRepository.inTransaction(transaction);
+        final matches = _selectedAccountId == null ? <String, Set<String>>{} :
+            _findCandidates(items, await repository.entries(), _selectedAccountId);
+        if (!_sameMatches(_previewMatches, matches)) throw _StatementPreviewChanged(matches);
+        for (final item in items) {
+          await repository.insertEntry(item);
+          final candidates = matches[item.id];
+          if (candidates != null && candidates.length == 1) {
+            await repository.recordDuplicateCandidate(candidateEntryId: item.id, originalEntryId: candidates.single);
+          }
+        }
+        await reconcileStatementTransfers(transaction, importedEntryIds: items.map((item) => item.id).toSet());
+      });
+    } on _StatementPreviewChanged catch (error) {
       if (!mounted) return;
-      setState(() => _importing = false);
-      await _buildPreview();
-      if (!mounted || _errorBanner != null) return;
+      setState(() { _importing = false; _previewMatches = error.matches; });
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('New possible duplicates were found. Review the refreshed preview before importing.'),
       ));
@@ -180,10 +269,14 @@ class _ImportScreenState extends State<ImportScreen> {
     setState(() {
       _table = null;
       _preview = [];
+      _previewMatches = {};
       _skippedReasons = [];
       _importing = false;
     });
   }
+
+  bool _hasInrHeader(String header) =>
+      RegExp(r'\bINR\b', caseSensitive: false).hasMatch(header);
 
   String _safeFailureMessage(
     Object error,
@@ -199,11 +292,9 @@ class _ImportScreenState extends State<ImportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final likelyDuplicates = _preview.where((row) => row.isLikelyDuplicate).toList();
-    final ready = _importableRows.toList();
+    final ready = _preview;
     final skippedReasons = _skippedReasons;
     final transactionLabel = ready.length == 1 ? 'transaction' : 'transactions';
-    final duplicateLabel = likelyDuplicates.length == 1 ? 'duplicate' : 'duplicates';
     final invalidLabel = skippedReasons.length == 1 ? 'row' : 'rows';
     final theme = Theme.of(context);
     return ListView(
@@ -212,7 +303,7 @@ class _ImportScreenState extends State<ImportScreen> {
         Text('Import bank or card statement', style: theme.textTheme.titleLarge),
         const SizedBox(height: 6),
         const Text(
-          'Import a CSV or Excel workbook on this device. Entries with matching amounts within two days are flagged as likely duplicates.',
+          'Import a CSV or Excel workbook on this device. Entries need review after import.',
         ),
         const SizedBox(height: 16),
         FilledButton.icon(
@@ -264,10 +355,26 @@ class _ImportScreenState extends State<ImportScreen> {
                     key: const Key('statement-credit-column'),
                   ),
                   SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Skip likely duplicates'),
-                    value: _skipDuplicates,
-                    onChanged: _controlsDisabled ? null : (v) => setState(() => _skipDuplicates = v),
+                    title: const Text('Amounts are in INR'),
+                    value: _currencyInr,
+                    onChanged: _controlsDisabled ? null : (value) {
+                      setState(() => _currencyInr = value);
+                      _buildPreview();
+                    },
+                  ),
+                  const Text('Last four not detected'),
+                  DropdownButton<String>(
+                    isExpanded: true,
+                    value: _selectedAccountId ?? '',
+                    onChanged: _controlsDisabled || _buildingPreview ? null : (value) =>
+                        _selectAccount(value == '' ? null : value),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('Unassigned')),
+                      for (final account in _accounts)
+                        DropdownMenuItem(value: account.id, child: Text(
+                          '${account.alias ?? account.institution ?? 'Account'} · ${account.type.name}',
+                        )),
+                    ],
                   ),
                 ],
               ),
@@ -279,20 +386,13 @@ class _ImportScreenState extends State<ImportScreen> {
           else if (_preview.isNotEmpty || skippedReasons.isNotEmpty) ...[
             Text('Import preview', style: theme.textTheme.titleMedium),
             _previewLink(
-              title: '${ready.length} ready to import',
+              title: '${ready.length} entries to review',
               icon: Icons.check_circle_outline,
               count: ready.length,
               itemBuilder: (_, index) => _previewRow(ready[index]),
             ),
-            _previewLink(
-              title: '${likelyDuplicates.length} likely $duplicateLabel',
-              subtitle: likelyDuplicates.isEmpty
-                  ? null
-                  : (_skipDuplicates ? 'Excluded from import' : 'Included for review and excluded from totals'),
-              icon: Icons.copy_outlined,
-              count: likelyDuplicates.length,
-              itemBuilder: (_, index) => _previewRow(likelyDuplicates[index]),
-            ),
+            if (_previewMatches.isNotEmpty)
+              Text('${_previewMatches.length} possible duplicate entries require Review.'),
             _previewLink(
               title: '${skippedReasons.length} invalid $invalidLabel',
               icon: Icons.error_outline,
@@ -346,13 +446,18 @@ class _ImportScreenState extends State<ImportScreen> {
     );
   }
 
-  Widget _previewRow(ImportPreviewRow row) {
-    final item = row.item;
-    final date = DateFormat.yMMMd().format(item.timestamp.toLocal());
+  Widget _previewRow(LedgerEntry row) {
+    final observation = row.observation;
+    final day = observation.sourceCivilDate ?? observation.sourceDate;
+    final date = day == null ? 'Date unknown' : DateFormat.yMMMd().format(day);
+    final amount = observation.amount;
     return ListTile(
-      title: Text(item.merchant),
-      subtitle: Text('$date · ${item.type.name} · ${item.finalCategory}'),
-      trailing: Text(_inr.format(item.amount)),
+      title: Text(observation.merchantLabel ?? 'Statement entry'),
+      subtitle: Text('$date · ${_previewMatches.containsKey(row.id) ? 'Possible duplicate · ' : ''}Review'),
+      trailing: Text(amount == null ? 'Amount unknown' : formatLedgerMinorUnits(
+        BigInt.from(amount.minorUnits),
+        (currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision),
+      )),
     );
   }
 

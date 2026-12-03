@@ -1,8 +1,9 @@
 import 'dart:convert';
 
-import 'package:expense_log_app/models/transaction_item.dart';
+import 'package:expense_log_app/models/ledger_entry.dart';
 import 'package:expense_log_app/modules/ai_advisor/offline_model_service.dart';
-import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
+import 'package:expense_log_app/modules/categories/built_in_category_catalog.dart';
+import 'package:expense_log_app/ui/format_ledger_money.dart';
 import 'package:expense_log_app/ui/screens/reports_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -13,163 +14,232 @@ import 'package:intl/intl.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => HeuristicCategoriser.loadFromAsset());
+  late BuiltInCategoryCatalog catalog;
+  late String foodId;
+  late String groceryId;
+  late String travelId;
 
-  testWidgets('offline tips use the displayed report and its calculated budget gap', (tester) async {
+  setUpAll(() async {
+    catalog = await BuiltInCategoryCatalog.loadFromAsset();
+    foodId = catalog.categories
+        .firstWhere((category) => category.primaryName == 'Food Delivery')
+        .uuid;
+    groceryId = catalog.categories
+        .firstWhere(
+          (category) =>
+              category.primaryName == 'Supermarket & General Groceries',
+        )
+        .uuid;
+    travelId = catalog.categories
+        .firstWhere((category) => category.primaryName == 'Fuel & EV Charging')
+        .uuid;
+  });
+
+  testWidgets('offline tips use exact confirmed expenses from the displayed month', (
+    tester,
+  ) async {
     final offline = _RecordingOfflineModel();
     addTearDown(offline.dispose);
     final now = DateTime.now();
-    final current = DateTime(now.year, now.month);
-    final previous = DateTime(now.year, now.month - 1);
-
-    TransactionItem transaction(DateTime time, double amount, TransactionType type) =>
-        TransactionItem(
-          amount: amount,
-          type: type,
-          merchant: 'Sample merchant',
-          source: 'manual',
-          timestamp: time,
-          autoCategory: 'Groceries',
-          finalCategory: 'Groceries',
-        );
+    final current = DateTime(now.year, now.month, 10);
+    final previous = DateTime(now.year, now.month - 1, 10);
+    final previousLabel = DateFormat.yMMMM().format(previous);
+    final entries = [
+      _entry(
+        id: 'current-expense',
+        minorUnits: -90000,
+        date: current,
+        categoryId: foodId,
+        merchant: 'Private current merchant',
+      ),
+      _entry(
+        id: 'previous-expense',
+        minorUnits: -60000,
+        date: previous,
+        categoryId: groceryId,
+        merchant: 'Private previous merchant',
+      ),
+      _entry(
+        id: 'previous-refund',
+        minorUnits: 10000,
+        date: previous,
+        categoryId: groceryId,
+        treatment: LedgerEntryTreatment.refund,
+      ),
+    ];
 
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
-          transactions: [
-            transaction(current, 900, TransactionType.expense),
-            transaction(previous, 600, TransactionType.expense),
-            transaction(previous, 100, TransactionType.refund),
-          ],
+          entries: entries,
+          duplicateReviews: const [],
+          transferLinks: const [],
           monthlyLimit: 1000,
           onRefresh: () {},
           offlineModel: offline,
         ),
       ),
     ));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('This month'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(DateFormat.yMMMM().format(previous)).last);
+    await tester.tap(find.text(previousLabel).last);
     await tester.pumpAndSettle();
     final tips = find.text('Get offline tips');
     await tester.scrollUntilVisible(tips, 180);
     await tester.tap(tips);
     await tester.pumpAndSettle();
 
-    expect(offline.prompt, contains('Period: ${DateFormat.yMMMM().format(previous)}'));
-    expect(offline.prompt, contains('Net spending after refunds: \u20b9500'));
-    expect(offline.prompt, contains('Budget status: \u20b9500 remaining'));
+    expect(offline.prompt, contains('Period: $previousLabel'));
+    expect(offline.prompt, contains('INR: ₹600'));
+    expect(offline.prompt, contains('Target status: ₹400 remaining'));
+    expect(offline.prompt, contains('INR / Groceries & Essentials: ₹600'));
     expect(offline.prompt, isNot(contains('900')));
+    expect(offline.prompt, isNot(contains('Private')));
+    expect(offline.prompt, isNot(contains('refund')));
+    expect(offline.prompt, isNot(contains('savings')));
     expect(find.text('Sample offline tips'), findsOneWidget);
   });
 
-  testWidgets('report shows one month and compares it with the prior month', (tester) async {
+  testWidgets('screen compares matching currencies and drills into ledger expenses', (
+    tester,
+  ) async {
     final now = DateTime.now();
-    final thisMonth = DateTime(now.year, now.month);
-    final lastMonth = DateTime(now.year, now.month - 1);
-    final endOfLastMonth = thisMonth.subtract(const Duration(milliseconds: 1));
-    final inr = NumberFormat.currency(locale: 'en_IN', symbol: '\u20b9', decimalDigits: 0);
-    TransactionItem transaction(
-      String merchant,
-      double amount,
-      DateTime date,
-      TransactionType type,
-    ) => TransactionItem(
-      amount: amount,
-      type: type,
-      merchant: merchant,
-      source: 'manual',
-      timestamp: date.toUtc(),
-      autoCategory: 'Food',
-      finalCategory: 'Food',
-    );
+    final thisMonth = DateTime(now.year, now.month, 10);
+    final previousMonth = DateTime(now.year, now.month - 1, 10);
+    const currency = (currencyCode: 'INR', currencyPrecision: 2);
+    final formatter = (BigInt value) => formatLedgerMinorUnits(value, currency);
+    final entries = [
+      _entry(
+        id: 'current-expense',
+        minorUnits: -20000,
+        date: thisMonth,
+        categoryId: foodId,
+        merchant: 'Current expense',
+      ),
+      _entry(
+        id: 'current-refund',
+        minorUnits: 3000,
+        date: thisMonth,
+        categoryId: foodId,
+        treatment: LedgerEntryTreatment.refund,
+        merchant: 'Current refund',
+      ),
+      _entry(
+        id: 'current-whole-unit-inr',
+        minorUnits: -7,
+        date: thisMonth,
+        categoryId: foodId,
+        currencyPrecision: 0,
+        merchant: 'Whole unit currency observation',
+      ),
+      _entry(
+        id: 'previous-expense',
+        minorUnits: -10000,
+        date: previousMonth,
+        categoryId: groceryId,
+        merchant: 'Previous expense',
+      ),
+    ];
 
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: ReportsScreen(
-          transactions: [
-            transaction('Current expense', 200, thisMonth, TransactionType.expense),
-            transaction('Current refund', 30, thisMonth, TransactionType.refund),
-            transaction('Current savings', 999, thisMonth, TransactionType.savings),
-            transaction('Previous expense', 100, endOfLastMonth, TransactionType.expense),
-          ],
+          entries: entries,
+          duplicateReviews: const [],
+          transferLinks: const [],
           monthlyLimit: 1000,
           onRefresh: () {},
         ),
       ),
     ));
-
-    expect(find.text('This month'), findsOneWidget);
-    expect(find.text('${DateFormat.yMMMd().format(thisMonth)} - '
-        '${DateFormat.yMMMd().format(DateTime(now.year, now.month + 1, 0))}'), findsOneWidget);
-    expect(find.text('${inr.format(70)} more than ${DateFormat.yMMMM().format(lastMonth)}'), findsOneWidget);
-
-    final category = find.text('Food: ${inr.format(170)}');
-    await tester.scrollUntilVisible(category, 120);
     await tester.pumpAndSettle();
+
+    expect(find.text('Confirmed expenses · INR'), findsOneWidget);
+    expect(find.text(formatter(BigInt.from(20000))), findsOneWidget);
+    expect(
+      find.text('${formatter(BigInt.from(10000))} more than '
+          '${DateFormat.yMMMM().format(previousMonth)}'),
+      findsOneWidget,
+    );
+    expect(find.text(formatLedgerMinorUnits(
+      BigInt.from(7),
+      (currencyCode: 'INR', currencyPrecision: 0),
+    )), findsOneWidget);
+    expect(
+      find.text('${formatLedgerMinorUnits(
+        BigInt.from(7),
+        (currencyCode: 'INR', currencyPrecision: 0),
+      )} more than ${DateFormat.yMMMM().format(previousMonth)}'),
+      findsOneWidget,
+      reason: 'precision-zero INR must not compare with the prior INR 2 report',
+    );
+    final category = find.text('Food Delivery: ${formatter(BigInt.from(20000))}');
+    await tester.scrollUntilVisible(category, 120);
     await tester.tap(category.hitTestable());
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Current refund'), 120);
+    await tester.scrollUntilVisible(find.text('Current expense'), 120);
     expect(find.text('Current expense'), findsOneWidget);
-    expect(find.text('Current savings'), findsNothing);
+    expect(find.text('Current refund'), findsNothing);
     expect(find.text('Previous expense'), findsNothing);
-
-    final reportMonth = find.byType(DropdownButtonFormField<DateTime>);
-    await tester.scrollUntilVisible(reportMonth, -200);
-    await tester.pumpAndSettle();
-    await tester.tap(reportMonth.hitTestable());
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(DateFormat.yMMMM().format(lastMonth)).last);
-    await tester.pumpAndSettle();
-    expect(find.text('Food: ${inr.format(170)}'), findsNothing);
-    final previousCategory = find.text('Food: ${inr.format(100)}');
-    await tester.scrollUntilVisible(previousCategory, 120);
-    await tester.pumpAndSettle();
-    await tester.tap(previousCategory.hitTestable());
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Previous expense'), 120);
-    expect(find.text('Current expense'), findsNothing);
   });
 
-  testWidgets('advisor receives only the current month category totals', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({'byok_api_key_gemini': 'sample-key'});
+  testWidgets('advisor sends only current-month aggregate ledger totals', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'byok_api_key_gemini': 'sample-key',
+    });
     final now = DateTime.now();
-    final currentMonth = DateTime(now.year, now.month, 1);
-    final previousMonth = DateTime(now.year, now.month - 1, 1);
-    TransactionItem transaction(String category, double amount, DateTime date) => TransactionItem(
-          amount: amount,
-          type: TransactionType.expense,
-          merchant: 'Sample merchant',
-          source: 'manual',
-          timestamp: date,
-          autoCategory: category,
-          finalCategory: category,
-        );
-
+    final current = DateTime(now.year, now.month, 10);
+    final previous = DateTime(now.year, now.month - 1, 10);
+    final privateCategoryId = '2f49ea1c-3f8c-4b5b-bbc2-57d33cc58034';
     String? requestBody;
+
     await http.runWithClient(() async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
           body: ReportsScreen(
-            transactions: [
-              transaction('Groceries', 100, currentMonth),
-              transaction('Transport', 25, currentMonth.toUtc()),
-              transaction('Health', 500, previousMonth),
-              transaction('Other', 10, currentMonth),
-              transaction('Sample private category', 5, currentMonth),
+            entries: [
+              _entry(
+                id: 'food',
+                minorUnits: -10000,
+                date: current,
+                categoryId: foodId,
+                merchant: 'Private food merchant',
+              ),
+              _entry(
+                id: 'travel',
+                minorUnits: -2500,
+                date: current,
+                categoryId: travelId,
+                merchant: 'Private travel merchant',
+              ),
+              _entry(
+                id: 'private-category',
+                minorUnits: -500,
+                date: current,
+                categoryId: privateCategoryId,
+                merchant: 'Private category merchant',
+              ),
+              _entry(
+                id: 'previous-health',
+                minorUnits: -50000,
+                date: previous,
+                categoryId: groceryId,
+                merchant: 'Private previous merchant',
+              ),
             ],
+            duplicateReviews: const [],
+            transferLinks: const [],
             monthlyLimit: 1000,
             onRefresh: () {},
           ),
         ),
       ));
-      await tester.tap(find.text('This month'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(DateFormat.yMMMM().format(previousMonth)).last);
       await tester.pumpAndSettle();
       final suggestions = find.text('Get AI Suggestions');
       await tester.scrollUntilVisible(suggestions, 180);
-      await tester.pumpAndSettle();
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
     }, () => MockClient((request) async {
@@ -182,12 +252,48 @@ void main() {
     }));
 
     expect(requestBody, isNotNull);
-    expect(requestBody, contains('Groceries: \u20b9100'));
-    expect(requestBody, contains('Transport: \u20b925'));
-    expect(requestBody, contains('Other: \u20b915'));
-    expect(requestBody, isNot(contains('Health')));
-    expect(requestBody, isNot(contains('Sample private category')));
+    expect(requestBody, contains('INR / Food & Dining: ₹100'));
+    expect(requestBody, contains('INR / Travel & Commute: ₹25'));
+    expect(requestBody, contains('INR / Other: ₹5'));
+    expect(requestBody, isNot(contains(privateCategoryId)));
+    expect(requestBody, isNot(contains('Private')));
+    expect(requestBody, isNot(contains('500')));
+    expect(requestBody, isNot(contains('refund')));
+    expect(requestBody, isNot(contains('savings')));
   });
+}
+
+LedgerEntry _entry({
+  required String id,
+  required int minorUnits,
+  required DateTime date,
+  required String? categoryId,
+  String merchant = 'Sample merchant',
+  String currencyCode = 'INR',
+  int currencyPrecision = 2,
+  LedgerEntryTreatment treatment = LedgerEntryTreatment.expense,
+  bool needsReview = false,
+  bool possibleDuplicate = false,
+}) {
+  return LedgerEntry(
+    id: id,
+    observation: LedgerEntryObservation(
+      amount: MinorUnitMoney(
+        minorUnits: minorUnits,
+        currencyCode: currencyCode,
+        currencyPrecision: currencyPrecision,
+      ),
+      sourceDate: date,
+      sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+      capturedAt: date,
+      merchantLabel: merchant,
+      provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual),
+    ),
+    userSelectedTreatment: treatment,
+    userSelectedCategoryId: categoryId,
+    needsReview: needsReview,
+    possibleDuplicate: possibleDuplicate,
+  );
 }
 
 class _RecordingOfflineModel extends OfflineModelService {
@@ -200,7 +306,11 @@ class _RecordingOfflineModel extends OfflineModelService {
   bool get ready => true;
 
   @override
-  Future<String> generate(String prompt, {Map<String, Object?>? schema, int maxTokens = 256}) async {
+  Future<String> generate(
+    String prompt, {
+    Map<String, Object?>? schema,
+    int maxTokens = 256,
+  }) async {
     this.prompt = prompt;
     return 'Sample offline tips';
   }

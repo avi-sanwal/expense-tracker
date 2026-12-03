@@ -5,13 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'core/db/app_database.dart';
+import 'core/db/ledger_repository.dart';
 import 'core/telemetry_config.dart';
 import 'models/app_preferences.dart';
-import 'models/transaction_item.dart';
+import 'models/inr_paise_parser.dart';
+import 'models/ledger_entry.dart';
 import 'modules/ai_advisor/offline_model_service.dart';
 import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
 import 'modules/ingestion/alert_parser.dart';
+import 'modules/reports/ledger_spending_report.dart';
+import 'ui/format_ledger_money.dart';
 import 'ui/screens/import_screen.dart';
 import 'ui/screens/reports_screen.dart';
 import 'ui/screens/settings_screen.dart';
@@ -143,17 +147,21 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _db = AppDatabase.instance;
-  final _inr = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2)
-    ..minimumFractionDigits = 0;
+  static const _inr = (currencyCode: 'INR', currencyPrecision: 2);
 
   int _tabIndex = 0;
-  List<TransactionItem> _items = [];
+  List<LedgerEntry> _items = [];
+  List<DuplicateReview> _duplicateReviews = [];
+  List<TransferLink> _transferLinks = [];
+  bool _hasSnapshot = false;
+  bool _loadFailed = false;
+  int _loadGeneration = 0;
   double _monthlyLimit = 25000;
   double _yearlyLimit = 300000;
   late bool _telemetryEnabled = widget.initialTelemetryEnabled;
   bool _savingTelemetryChoice = false;
   bool _reviewOnly = false;
-  final Set<int> _resolvingDuplicates = {};
+  final Set<String> _resolvingDuplicates = {};
   StreamSubscription<String>? _notifSub;
 
   @override
@@ -162,10 +170,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _reload();
     _syncTelemetry();
-    _notifSub = AlertParser.liveNotificationStream.listen((raw) async {
-      await AlertParser.processAndSave(raw, source: 'notification');
-      _reload();
-    });
+    _notifSub = AlertParser.liveNotificationStream.listen(_saveNotification);
   }
 
   @override
@@ -200,35 +205,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _reload() async {
-    final items = await _db.getAllTransactions();
-    final targets = await _db.getTargets();
-    if (!mounted) return;
-    setState(() {
-      _items = items;
-      _monthlyLimit = targets['monthly']!;
-      _yearlyLimit = targets['yearly']!;
-    });
+    final generation = ++_loadGeneration;
+    try {
+      final database = await _db.database;
+      final snapshot = await database.transaction((transaction) async {
+        final repository = LedgerRepository.inTransaction(transaction);
+        return (
+          entries: await repository.entries(),
+          duplicateReviews: await repository.duplicateCandidates(),
+          transferLinks: await repository.transferLinks(),
+        );
+      });
+      final targets = await _db.getTargets();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _items = snapshot.entries;
+        _duplicateReviews = snapshot.duplicateReviews;
+        _transferLinks = snapshot.transferLinks;
+        _monthlyLimit = targets['monthly']!;
+        _yearlyLimit = targets['yearly']!;
+        _hasSnapshot = true;
+        _loadFailed = false;
+      });
+    } on DatabaseException {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _loadFailed = true);
+    }
   }
 
-  double _netExpense({required bool monthlyOnly}) {
-    final now = DateTime.now();
-    return _items.where((tx) {
-      if (tx.possibleDuplicate || tx.type == TransactionType.transfer || tx.type == TransactionType.savings) return false;
-      final local = tx.timestamp.toLocal();
-      if (monthlyOnly) return local.year == now.year && local.month == now.month;
-      return local.year == now.year;
-    }).fold(0.0, (sum, tx) => tx.type == TransactionType.refund ? sum - tx.amount : sum + tx.amount);
+  Future<void> _saveNotification(String raw) async {
+    try {
+      if (await AlertParser.processAndSave(raw)) await _reload();
+    } on DatabaseException {
+      AppLogger.error('AppShell', 'Could not save notification to the ledger');
+      if (mounted) _showMessage('Could not save the notification.');
+    }
   }
 
-  double _monthlySavings() {
-    final now = DateTime.now();
-    return _items
-        .where((tx) {
-          final local = tx.timestamp.toLocal();
-          return !tx.possibleDuplicate && tx.type == TransactionType.savings && local.year == now.year && local.month == now.month;
-        })
-        .fold(0.0, (sum, tx) => sum + tx.amount);
-  }
+  LedgerSpendingReport _report(DateTime start, DateTime end) =>
+      LedgerSpendingReport.forPeriod(
+        _items,
+        startDate: start,
+        endDateExclusive: end,
+        duplicateReviews: _duplicateReviews,
+        transferLinks: _transferLinks,
+      );
 
   Future<void> _openQuickLogSheet() async {
     final rules = await _db.getCategoryRules();
@@ -250,13 +271,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     messenger.showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
-  Future<void> _openTransaction(TransactionItem transaction) async {
+  Future<void> _openTransaction(LedgerEntry transaction) async {
     final result = await showTransactionDetailsSheet(context, transaction);
     if (!mounted || result == null) return;
     await _reload();
     if (!mounted) return;
-    if (result == TransactionDetailsResult.saved) {
-      _syncTelemetry();
+    final deletedEntry = result.deletedEntry;
+    if (deletedEntry == null) {
       _showMessage('Transaction saved.');
       return;
     }
@@ -264,42 +285,33 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       label: 'Undo',
       onPressed: () async {
         try {
-          await _db.insertTransaction(transaction);
+          final repository = LedgerRepository(await _db.database);
+          await repository.restoreDeletedEntry(deletedEntry);
           await _reload();
           if (mounted) _showMessage('Transaction restored.');
-        } on Exception {
+        } on DatabaseException {
+          if (mounted) _showMessage('Could not restore the transaction.');
+        } on StateError {
           if (mounted) _showMessage('Could not restore the transaction.');
         }
       },
     ));
   }
 
-  Future<void> _resolveDuplicate(TransactionItem item, {required bool keep}) async {
-    final id = item.id!;
+  Future<void> _resolveDuplicate(
+    String id,
+    DuplicateReviewDecision decision,
+  ) async {
     if (_resolvingDuplicates.contains(id)) return;
-    if (!keep) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Delete possible duplicate?'),
-          content: const Text('This transaction will be deleted.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Delete')),
-          ],
-        ),
-      );
-      if (!mounted || confirmed != true) return;
-    }
     setState(() => _resolvingDuplicates.add(id));
     try {
-      if (keep) {
-        await _db.keepPossibleDuplicate(id);
-      } else {
-        await _db.deletePossibleDuplicate(id);
-      }
+      final repository = LedgerRepository(await _db.database);
+      await repository.resolveDuplicateCandidate(
+        candidateEntryId: id,
+        decision: decision,
+      );
       await _reload();
-    } on DuplicateCandidateUnavailableException {
+    } on StateError {
       _showDuplicateResolutionError();
     } on DatabaseException {
       _showDuplicateResolutionError();
@@ -315,28 +327,76 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  DateTime? _eventDate(LedgerEntry entry) {
+    final observation = entry.observation;
+    final date = observation.sourceDate;
+    return observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+        ? date?.toLocal()
+        : date;
+  }
+
   Widget _buildDashboard() {
-    final monthlyExp = _netExpense(monthlyOnly: true);
-    final yearlyExp = _netExpense(monthlyOnly: false);
-    final monthlySav = _monthlySavings();
-    final reviewItems = _items.where((t) => t.needsReview || t.possibleDuplicate).toList();
-    final displayItems = _reviewOnly ? reviewItems : _items;
+    final now = DateTime.now();
+    final monthly = _report(
+      DateTime(now.year, now.month),
+      DateTime(now.year, now.month + 1),
+    );
+    final yearly = _report(DateTime(now.year), DateTime(now.year + 1));
+    var earliest = DateTime(now.year);
+    var latest = now;
+    for (final entry in _items) {
+      final date = _eventDate(entry);
+      if (date == null) continue;
+      final day = DateTime(date.year, date.month, date.day);
+      if (day.isBefore(earliest)) earliest = day;
+      if (day.isAfter(latest)) latest = day;
+    }
+    final activity = _report(
+      earliest,
+      DateTime(latest.year, latest.month, latest.day + 1),
+    );
+    final reviewItems = [...activity.reviewEntries, ...activity.undatedReviewEntries];
+    final reviewIds = reviewItems.map((entry) => entry.id).toSet();
+    final displayItems = [...(_reviewOnly ? reviewItems : _items)];
+    displayItems.sort((first, second) {
+      final a = _eventDate(first);
+      final b = _eventDate(second);
+      if (a == null) return b == null ? 0 : 1;
+      return b == null ? -1 : b.compareTo(a);
+    });
+    final decisions = {
+      for (final review in _duplicateReviews) review.candidateEntryId: review.decision,
+    };
+    final monthlyLimit = parseRupeesToPaise(_monthlyLimit.toStringAsFixed(2));
+    final yearlyLimit = parseRupeesToPaise(_yearlyLimit.toStringAsFixed(2));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       children: [
-        _TargetCard(title: 'Monthly Expense Target', value: monthlyExp, limit: _monthlyLimit, inr: _inr, showRemaining: true),
-        const SizedBox(height: 8),
-        _TargetCard(title: 'Yearly Expense Target', value: yearlyExp, limit: _yearlyLimit, inr: _inr),
-        const SizedBox(height: 8),
-        Card(
-          color: const Color(0xFFECFDF5),
-          child: ListTile(
-            title: const Text('Monthly Savings & SIPs', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Tracked separately from expense targets'),
-            trailing: Text(_inr.format(monthlySav), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        if (monthlyLimit != null && monthlyLimit > 0)
+          _TargetCard(
+            title: 'Monthly Expense Target',
+            value: monthly.expensesByCurrency[_inr]?.totalMinorUnits ?? BigInt.zero,
+            limit: BigInt.from(monthlyLimit),
+            showRemaining: true,
           ),
-        ),
+        const SizedBox(height: 8),
+        if (yearlyLimit != null && yearlyLimit > 0)
+          _TargetCard(
+            title: 'Yearly Expense Target',
+            value: yearly.expensesByCurrency[_inr]?.totalMinorUnits ?? BigInt.zero,
+            limit: BigInt.from(yearlyLimit),
+          ),
+        for (final (label, report, limit) in [
+          ('This month', monthly, monthlyLimit),
+          ('This year', yearly, yearlyLimit),
+        ])
+          for (final expense in report.expensesByCurrency.entries)
+            if (expense.key != _inr || limit == null || limit <= 0)
+              ListTile(
+                title: Text('$label spending'),
+                trailing: Text(formatLedgerMinorUnits(expense.value.totalMinorUnits, expense.key)),
+              ),
         const SizedBox(height: 14),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -347,7 +407,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             FilterChip(
               label: Text('Needs Review (${reviewItems.length})'),
               selected: _reviewOnly,
-              onSelected: (v) => setState(() => _reviewOnly = v),
+              onSelected: (value) => setState(() => _reviewOnly = value),
             ),
           ],
         ),
@@ -360,41 +420,67 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : 'No transactions yet. Tap Log to add one.')),
           )
         else
-          ...displayItems.map((tx) => Card(
-                child: Column(children: [
-                ListTile(
-                  title: Text(tx.merchant, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    '${tx.finalCategory} · ${tx.type.name.toUpperCase()}'
-                    '${tx.needsReview ? ' · Review category' : ''}'
-                    '${tx.possibleDuplicate ? ' · Possible duplicate (excluded from totals)' : ''}',
-                  ),
-                  onTap: () => _openTransaction(tx),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '${tx.type == TransactionType.refund ? '+' : ''}${_inr.format(tx.amount)}',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const Icon(Icons.chevron_right),
-                    ],
-                  ),
-                ),
-                if (tx.possibleDuplicate)
-                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    TextButton(
-                      onPressed: _resolvingDuplicates.contains(tx.id) ? null : () => _resolveDuplicate(tx, keep: true),
-                      child: const Text('Keep'),
-                    ),
-                    TextButton(
-                      onPressed: _resolvingDuplicates.contains(tx.id) ? null : () => _resolveDuplicate(tx, keep: false),
-                      child: const Text('Delete'),
-                    ),
-                  ]),
-                ]),
-              )),
+          for (final entry in displayItems)
+            _buildEntry(entry, decisions, reviewIds.contains(entry.id)),
       ],
+    );
+  }
+
+  Widget _buildEntry(
+    LedgerEntry entry,
+    Map<String, DuplicateReviewDecision?> decisions,
+    bool needsReview,
+  ) {
+    final observation = entry.observation;
+    final date = _eventDate(entry);
+    final amount = observation.amount;
+    final decision = decisions[entry.id];
+    final pending = decision == null &&
+        (entry.possibleDuplicate || decisions.containsKey(entry.id));
+    final isUnlinkedTransfer = entry.userSelectedTreatment == LedgerEntryTreatment.transfer &&
+        !_transferLinks.any((link) => link.outgoingEntryId == entry.id || link.incomingEntryId == entry.id);
+    return Card(
+      child: Column(children: [
+        ListTile(
+          title: Text(observation.merchantLabel ?? 'Transaction',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text([
+            date == null ? 'Date unknown' : DateFormat.yMMMd().format(date),
+            entry.userSelectedTreatment?.name.toUpperCase() ?? 'Treatment unconfirmed',
+            if (isUnlinkedTransfer) 'No matched leg',
+            if (pending) 'Possible duplicate (excluded from totals)',
+            if (decision == DuplicateReviewDecision.duplicate) 'Duplicate (excluded from totals)',
+            if (needsReview && !pending) 'Needs review',
+          ].join(' · ')),
+          onTap: () => _openTransaction(entry),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                amount == null ? 'Amount unknown' : formatLedgerMinorUnits(
+                  BigInt.from(amount.minorUnits),
+                  (currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision),
+                ),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+        if (pending && decisions.containsKey(entry.id))
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(
+              onPressed: _resolvingDuplicates.contains(entry.id) ? null : () =>
+                  _resolveDuplicate(entry.id, DuplicateReviewDecision.keepBoth),
+              child: const Text('Keep both'),
+            ),
+            TextButton(
+              onPressed: _resolvingDuplicates.contains(entry.id) ? null : () =>
+                  _resolveDuplicate(entry.id, DuplicateReviewDecision.duplicate),
+              child: const Text('Mark duplicate'),
+            ),
+          ]),
+      ]),
     );
   }
 
@@ -402,7 +488,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final screens = [
       _buildDashboard(),
-      ReportsScreen(transactions: _items, monthlyLimit: _monthlyLimit, onRefresh: _reload),
+      ReportsScreen(
+        entries: _items,
+        duplicateReviews: _duplicateReviews,
+        transferLinks: _transferLinks,
+        monthlyLimit: _monthlyLimit,
+        onRefresh: _reload,
+      ),
       ImportScreen(onImported: _reload),
       SettingsScreen(
         monthlyLimit: _monthlyLimit,
@@ -423,7 +515,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               label: const Text('Log'),
             )
           : null,
-      body: screens[_tabIndex],
+      body: _loadFailed && _tabIndex <= 1
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Could not load the ledger.'),
+                  FilledButton(
+                    onPressed: _reload,
+                    child: const Text('Try again'),
+                  ),
+                ],
+              ),
+            )
+          : !_hasSnapshot && _tabIndex <= 1
+              ? const Center(
+                  child: CircularProgressIndicator(
+                    semanticsLabel: 'Loading the ledger',
+                  ),
+                )
+              : screens[_tabIndex],
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (idx) {
@@ -446,25 +557,27 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
 class _TargetCard extends StatelessWidget {
   final String title;
-  final double value;
-  final double limit;
-  final NumberFormat inr;
+  final BigInt value;
+  final BigInt limit;
   final bool showRemaining;
 
-  const _TargetCard({required this.title, required this.value, required this.limit, required this.inr, this.showRemaining = false});
+  const _TargetCard({required this.title, required this.value, required this.limit, this.showRemaining = false});
 
   @override
   Widget build(BuildContext context) {
-    final pct = limit > 0 ? (value / limit).clamp(0.0, 1.0) : 0.0;
+    final pct = value >= limit
+        ? 1.0
+        : ((value * BigInt.from(10000)) ~/ limit).toInt() / 10000;
     final theme = Theme.of(context);
     final color = value > limit ? theme.colorScheme.error : (pct >= 0.8 ? Colors.amber[800] : theme.colorScheme.primary);
     final remaining = limit - value;
-    final budgetStatus = remaining < 0
-        ? '${inr.format(-remaining)} over budget'
-        : '${inr.format(remaining)} left this month';
+    final formattedRemaining = formatLedgerMinorUnits(remaining.abs(), _AppShellState._inr);
+    final budgetStatus = remaining.isNegative
+        ? '$formattedRemaining over budget'
+        : '$formattedRemaining left this month';
     return Card(
       color: showRemaining
-          ? (remaining < 0 ? theme.colorScheme.errorContainer : theme.colorScheme.primaryContainer)
+          ? (remaining.isNegative ? theme.colorScheme.errorContainer : theme.colorScheme.primaryContainer)
           : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -477,14 +590,18 @@ class _TargetCard extends StatelessWidget {
               Text(
                 budgetStatus,
                 style: theme.textTheme.headlineSmall?.copyWith(
-                  color: remaining < 0
+                  color: remaining.isNegative
                       ? theme.colorScheme.onErrorContainer
                       : theme.colorScheme.onPrimaryContainer,
                 ),
               ),
             ],
             const SizedBox(height: 4),
-            Text('${inr.format(value)} / ${inr.format(limit)}', style: theme.textTheme.bodyMedium),
+            Text(
+              '${formatLedgerMinorUnits(value, _AppShellState._inr)} / '
+              '${formatLedgerMinorUnits(limit, _AppShellState._inr)}',
+              style: theme.textTheme.bodyMedium,
+            ),
             const SizedBox(height: 8),
             LinearProgressIndicator(value: pct, color: color, minHeight: 8, borderRadius: BorderRadius.circular(4), semanticsLabel: title),
           ],

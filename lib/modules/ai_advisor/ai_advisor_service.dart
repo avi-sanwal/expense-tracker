@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../core/logging/app_logger.dart';
-import '../categorisation/heuristic_categoriser.dart';
+import '../categories/built_in_category_catalog.dart';
+import '../reports/ledger_spending_report.dart';
+import '../../ui/format_ledger_money.dart';
 
 enum AiProvider { gemini, openai }
 
@@ -40,6 +45,21 @@ class AiAdvisorService {
     throw const FormatException('Invalid response format');
   }
 
+  static int _compareCurrency(
+    LedgerReportCurrency first,
+    LedgerReportCurrency second,
+  ) {
+    final codeOrder = first.currencyCode.compareTo(second.currencyCode);
+    return codeOrder != 0
+        ? codeOrder
+        : first.currencyPrecision.compareTo(second.currencyPrecision);
+  }
+
+  static String _currencyLabel(LedgerReportCurrency currency) =>
+      currency.currencyCode == 'INR' && currency.currencyPrecision == 2
+          ? 'INR'
+          : '${currency.currencyCode} (${currency.currencyPrecision} decimals)';
+
   static Future<void> saveApiKey(AiProvider provider, String apiKey) async {
     await _storage.write(key: '$_keyPrefix${provider.name}', value: apiKey.trim());
     AppLogger.info('AiAdvisorService', 'Saved ${provider.name} API key to secure storage');
@@ -64,13 +84,13 @@ class AiAdvisorService {
     }
   }
 
-  /// Network Call #2 (Optional BYOK): Sends ONLY aggregated category totals + targets—never raw transactions.
+  /// Sends exact aggregate totals and public built-in category labels only.
   static Future<String> getSpendingSuggestions({
     required AiProvider provider,
-    required Map<String, double> categoryTotals,
-    required double monthlySpent,
-    required double monthlyLimit,
-    required double monthlySavings,
+    required Map<LedgerReportCurrency, BigInt> monthlyExpensesByCurrency,
+    required Map<LedgerReportCurrency, Map<String, BigInt>>
+        categoryTotalsByCurrency,
+    required BigInt? monthlyTargetPaise,
   }) async {
     final apiKey = await getApiKey(provider);
     if (apiKey == null || apiKey.isEmpty) {
@@ -78,26 +98,67 @@ class AiAdvisorService {
       return 'No API key configured. Add an optional Gemini or OpenAI key in Settings to enable AI suggestions.';
     }
 
-    final sharedTotals = <String, double>{};
-    for (final entry in categoryTotals.entries) {
-      if (!entry.value.isFinite || entry.value <= 0) continue;
-      final category = HeuristicCategoriser.categoryForSharing(entry.key);
-      sharedTotals.update(category, (total) => total + entry.value,
-          ifAbsent: () => entry.value);
+    late final Set<String> publicCategoryLabels;
+    try {
+      final catalog = await BuiltInCategoryCatalog.loadFromAsset();
+      publicCategoryLabels = catalog.groups.map((group) => group.name).toSet();
+    } on FlutterError {
+      AppLogger.error('AiAdvisorService', 'Could not load report category labels');
+      return 'AI request failed because report labels could not load. Try again.';
+    } on Exception {
+      AppLogger.error('AiAdvisorService', 'Could not load report category labels');
+      return 'AI request failed because report labels could not load. Try again.';
     }
-    final summaryLines = sharedTotals.entries
-        .map((e) => '- ${e.key}: ₹${e.value.toStringAsFixed(0)}')
-        .join('\n');
+    final sharedTotals = <LedgerReportCurrency, Map<String, BigInt>>{};
+    for (final currencyEntry in categoryTotalsByCurrency.entries) {
+      final currencyTotals = sharedTotals.putIfAbsent(
+        currencyEntry.key,
+        () => <String, BigInt>{},
+      );
+      for (final categoryEntry in currencyEntry.value.entries) {
+        if (categoryEntry.value <= BigInt.zero) continue;
+        final label = publicCategoryLabels.contains(categoryEntry.key)
+            ? categoryEntry.key
+            : 'Other';
+        currencyTotals.update(
+          label,
+          (total) => total + categoryEntry.value,
+          ifAbsent: () => categoryEntry.value,
+        );
+      }
+    }
+    final currencies = <LedgerReportCurrency>{
+      ...monthlyExpensesByCurrency.keys,
+      ...sharedTotals.keys,
+    }.toList()
+      ..sort(_compareCurrency);
+    final expenseLines = currencies.map((currency) {
+      final total = monthlyExpensesByCurrency[currency] ?? BigInt.zero;
+      return '- ${_currencyLabel(currency)}: '
+          '${formatLedgerMinorUnits(total, currency)}';
+    }).toList();
+    final categoryLines = <String>[];
+    for (final currency in currencies) {
+      final totals = sharedTotals[currency] ?? const <String, BigInt>{};
+      final categories = totals.entries.toList()
+        ..sort((first, second) => first.key.compareTo(second.key));
+      categoryLines.addAll(categories.map((entry) =>
+          '- ${_currencyLabel(currency)} / ${entry.key}: '
+          '${formatLedgerMinorUnits(entry.value, currency)}'));
+    }
+    final targetLine = monthlyTargetPaise == null
+        ? ''
+        : '\nINR expense target: '
+            '${formatLedgerMinorUnits(monthlyTargetPaise, (currencyCode: 'INR', currencyPrecision: 2))}';
 
     final prompt = '''
-You are a concise personal finance coach. Based ONLY on this aggregated monthly summary (INR):
-- Monthly Expense Target: ₹${monthlyLimit.toStringAsFixed(0)}
-- Current Month Net Spend: ₹${monthlySpent.toStringAsFixed(0)}
-- Current Month Savings/SIPs: ₹${monthlySavings.toStringAsFixed(0)}
-Category Breakdown:
-$summaryLines
+You are a concise personal finance coach. Use only these aggregated facts and do not infer missing amounts, categories, or periods.
+Confirmed expenses:
+${expenseLines.isEmpty ? '- No confirmed expenses recorded' : expenseLines.join('\n')}$targetLine
+Confirmed expenses by public category:
+${categoryLines.isEmpty ? '- No confirmed expense categories recorded' : categoryLines.join('\n')}
 
-Give 3 short, actionable expense management tips tailored to these numbers.
+Give 3 short, actionable expense tips based on these numbers.
 ''';
 
     try {

@@ -87,6 +87,34 @@ void main() {
     expect(updateSql, isNot(contains('source_date')));
     expect(arguments, containsAll(['entry', 'account', 'expense', 0, 1]));
     expect(arguments, isNot(contains(null)));
+    await repository.updateSelections(
+      id: 'entry', expected: after, updated: before,
+      expectedCorrections: (amount: null, reportDate: null),
+      updatedCorrections: (
+        amount: MinorUnitMoney(minorUnits: -2451, currencyCode: 'INR', currencyPrecision: 2),
+        reportDate: DateTime.utc(2026, 1, 15),
+      ),
+    );
+    expect(updateSql, contains('confirmed_amount_minor_units IS NULL'));
+    expect(updateSql, contains('confirmed_report_date IS NULL'));
+    expect(updateSql, isNot(contains('source_date =')));
+    expect(arguments, containsAll([-2451, 'INR', 2, '2026-01-15']));
+    expect(arguments, isNot(contains(null)));
+    await expectLater(repository.updateSelections(
+      id: 'entry', expected: after, updated: before,
+      expectedCorrections: (amount: null, reportDate: null),
+    ), throwsArgumentError);
+    await repository.updateSelections(
+      id: 'entry', expected: after, updated: before,
+      expectedCorrections: (
+        amount: MinorUnitMoney(minorUnits: -2451, currencyCode: 'INR', currencyPrecision: 2),
+        reportDate: DateTime.utc(2026, 1, 15),
+      ),
+      updatedCorrections: (amount: null, reportDate: null),
+    );
+    expect(updateSql, contains('confirmed_amount_minor_units = ?'));
+    expect(updateSql, contains('confirmed_report_date = ?'));
+    expect(arguments, containsAll([-2451, 'INR', 2, '2026-01-15']));
     await repository.updateSelections(id: 'entry', expected: after, updated: before);
     expect(updateSql, contains('selected_account_id = ?'));
     expect(updateSql, contains('selected_treatment = ?'));
