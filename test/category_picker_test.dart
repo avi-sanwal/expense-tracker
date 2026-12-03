@@ -48,15 +48,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(catalog.groups, hasLength(10));
+    final pickerScroll = find.descendant(
+      of: find.byType(CategoryPicker),
+      matching: find.byType(Scrollable),
+    ).first;
     for (final group in catalog.groups) {
-      await tester.scrollUntilVisible(find.text(group.name), 150);
+      await tester.scrollUntilVisible(find.text(group.name), 150, scrollable: pickerScroll);
       expect(find.text(group.name), findsOneWidget);
     }
-    await tester.scrollUntilVisible(find.text('Private'), 150);
+    await tester.scrollUntilVisible(find.text('Private'), 150, scrollable: pickerScroll);
     expect(find.text('Private'), findsWidgets);
 
     final search = find.widgetWithText(TextField, 'Search categories');
-    await tester.ensureVisible(search);
+    await tester.scrollUntilVisible(search, -150, scrollable: pickerScroll);
     await tester.enterText(search, 'flipkart');
     await tester.pumpAndSettle();
     expect(selections, isEmpty, reason: 'Searching must not select a category');
