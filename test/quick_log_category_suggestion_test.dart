@@ -20,12 +20,15 @@ void main() {
     ), throwsArgumentError);
   });
 
-  testWidgets('manual expense only saves suggested category after acceptance', (tester) async {
+  testWidgets('manual expense saves local automatic and explicit categories separately', (tester) async {
     const categoryId = 'a2ec940d-2627-4951-9263-65035bd72a84';
     const channel = MethodChannel('com.tekartik.sqflite');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final previous = databaseFactoryOrNull;
     final inserts = <Map<String, Object?>>[];
+    final ruleReads = <Object?>[];
+    final insertTransactions = <Object?>[];
+    var transactionId = 0;
     databaseFactory = databaseFactorySqflitePlugin;
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map<Object?, Object?>? ?? {};
@@ -35,15 +38,19 @@ void main() {
         case 'openDatabase': return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
-          if (sql.contains('FROM ledger_category_rules')) return [
-            {'normalized_key': 'sample shop', 'account_id': null, 'category_id': categoryId, 'origin': 'userWritten'},
-          ];
+          if (sql.contains('FROM ledger_category_rules')) {
+            ruleReads.add(args['transactionId']);
+            return [
+              {'normalized_key': 'sample shop', 'account_id': null, 'category_id': categoryId, 'origin': 'userWritten'},
+            ];
+          }
           if (sql.contains('FROM ledger_categories')) return [
             {'id': categoryId, 'name': 'Sample category', 'primary_label': 'Other', 'is_builtin': 0},
           ];
           return <Map<String, Object?>>[];
         case 'insert':
           if (sql.startsWith('INSERT INTO ledger_entries')) {
+            insertTransactions.add(args['transactionId']);
             final match = RegExp(r'\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)').firstMatch(sql)!;
             final columns = match.group(1)!.split(',').map((column) => column.trim()).toList();
             final tokens = match.group(2)!.split(',');
@@ -53,7 +60,8 @@ void main() {
               columns[i]: tokens[i].trim().toUpperCase() == 'NULL' ? null : values[index++]});
           }
           return 1;
-        case 'execute': return null;
+        case 'execute':
+          return sql.startsWith('BEGIN') ? {'transactionId': ++transactionId} : null;
         default: throw StateError('Unexpected operation: ${call.method}');
       }
     });
@@ -79,10 +87,20 @@ void main() {
     }
 
     await openAndFill();
+    await tapVisible('Save Manual Entry');
+    expect(inserts.single['automatic_category_id'], categoryId);
+    expect(inserts.single['selected_category_id'], isNull);
+    expect(inserts.single['category_override'], 0);
+    expect(insertTransactions.single, isNotNull);
+    expect(ruleReads.single, insertTransactions.single);
+
+    await openAndFill();
     await tapVisible('Suggest category');
     expect(find.textContaining('Sample category'), findsWidgets);
     await tapVisible('Save Manual Entry');
-    expect(inserts.single['selected_category_id'], isNull);
+    expect(inserts.last['automatic_category_id'], categoryId);
+    expect(inserts.last['selected_category_id'], isNull);
+    expect(inserts.last['category_override'], 0);
 
     await openAndFill();
     final semantics = tester.ensureSemantics();
@@ -105,28 +123,37 @@ void main() {
       semantics.dispose();
     }
     await tapVisible('Save Manual Entry');
+    expect(inserts.last['automatic_category_id'], categoryId);
     expect(inserts.last['selected_category_id'], categoryId);
+    expect(inserts.last['category_override'], 1);
     expect(inserts.last['selected_treatment'], 'expense');
 
     await openAndFill();
     await tapVisible('Suggest category');
     await tapVisible('Use suggestion');
     await tapVisible('Clear category');
+    expect(find.text('Selected category: Uncategorized'), findsOneWidget);
     await tapVisible('Save Manual Entry');
+    expect(inserts.last['automatic_category_id'], categoryId);
     expect(inserts.last['selected_category_id'], isNull);
+    expect(inserts.last['category_override'], 1);
 
     await openAndFill();
     await tapVisible('Suggest category');
     await tapVisible('Use suggestion');
     await tester.enterText(find.widgetWithText(TextFormField, 'Merchant / Description'), 'Different shop');
     await tapVisible('Save Manual Entry');
+    expect(inserts.last['automatic_category_id'], isNull);
     expect(inserts.last['selected_category_id'], isNull);
+    expect(inserts.last['category_override'], 0);
 
     await openAndFill();
     await tester.enterText(find.widgetWithText(TextFormField, 'Merchant / Description'), 'Unknown shop');
     await tapVisible('Suggest category');
     expect(find.text('No category suggestion available.'), findsOneWidget);
     await tapVisible('Save Manual Entry');
+    expect(inserts.last['automatic_category_id'], isNull);
     expect(inserts.last['selected_category_id'], isNull);
+    expect(inserts.last['category_override'], 0);
   });
 }

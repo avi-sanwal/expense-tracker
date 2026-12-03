@@ -43,6 +43,8 @@ LedgerEntry manualLedgerEntry({
   String? selectedAccountId,
   LedgerEntryTreatment? treatment,
   String? categoryId,
+  String? automaticCategoryId,
+  bool? hasCategoryOverride,
 }) {
   _validateId(id);
   if (amountPaise <= 0 || amountPaise > 0x7fffffffffffffff) {
@@ -61,6 +63,8 @@ LedgerEntry manualLedgerEntry({
     userSelectedAccountId: selectedAccountId,
     userSelectedTreatment: treatment,
     userSelectedCategoryId: categoryId,
+    automaticCategoryId: automaticCategoryId,
+    hasCategoryOverride: hasCategoryOverride,
     needsReview: treatment == null,
   );
 }
