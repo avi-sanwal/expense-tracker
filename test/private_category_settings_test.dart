@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
+import 'support/ledger_category_asset.dart';
 
 void main() {
   testWidgets('manage private categories and reporting labels from Settings', (tester) async {
-    final fixture = _CategoryDatabase();
+    final catalog = installLedgerCategoryAsset();
+    final builtIn = catalog.categories.firstWhere((category) => category.synonyms.isNotEmpty);
+    final fixture = _CategoryDatabase(builtIn.uuid, builtIn.primaryName, builtIn.primaryLabel);
     fixture.install();
     await tester.pumpWidget(MaterialApp(home: Scaffold(
       body: SettingsScreen(monthlyLimit: 100, yearlyLimit: 1000, onUpdated: () {}),
@@ -20,10 +23,42 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tapVisible(find.text('Categories'));
+    final categoriesTile = find.text('Categories');
+    await tester.scrollUntilVisible(
+      categoriesTile, 200, scrollable: find.byType(Scrollable).first,
+    );
+    await tapVisible(categoriesTile);
     expect(find.text('Private categories'), findsOneWidget);
     expect(find.text('Built-in categories'), findsOneWidget);
+    final search = find.widgetWithText(TextField, 'Search built-in categories');
+    await tapVisible(search);
+    await tester.enterText(search, builtIn.synonyms.first);
+    await tester.pumpAndSettle();
+    final builtInRow = find.byKey(ValueKey('category-${builtIn.uuid}'));
+    expect(builtInRow, findsOneWidget);
+    await tapVisible(find.descendant(
+      of: builtInRow,
+      matching: find.byTooltip('Edit reporting label: ${builtIn.primaryName}'),
+    ));
+    await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Dining');
+    await tapVisible(find.text('Save'));
+    expect(fixture.rows[builtIn.uuid]!['reporting_label_override'], 'Dining');
+    expect(tester.widget<TextField>(search).controller!.text, builtIn.synonyms.first);
+    expect(builtInRow, findsOneWidget);
+    await tapVisible(search);
+    await tester.enterText(search, 'no matching category xyz');
+    await tester.pumpAndSettle();
+    expect(find.text('No categories found.'), findsOneWidget);
+    await tapVisible(find.text('Clear search'));
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(builtInRow, findsOneWidget);
     await tapVisible(find.text('Add private category'));
+    await tapVisible(find.text('Save'));
+    expect(find.text('Enter a value.'), findsWidgets);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Card 1234 5678');
+    await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Family');
+    await tapVisible(find.text('Save'));
+    expect(find.text('Do not enter a full account or card number.'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Lessons');
     await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Family');
     await tapVisible(find.text('Save'));
@@ -32,41 +67,41 @@ void main() {
     expect(row, findsOneWidget);
 
     Finder action(String tooltip) => find.descendant(of: row, matching: find.byTooltip(tooltip));
-    await tapVisible(action('Edit category'));
+    await tapVisible(action('Edit category: Lessons'));
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Music lessons');
     await tapVisible(find.text('Save'));
     expect(fixture.rows[id]!['name'], 'Music lessons');
     expect(find.byKey(ValueKey('category-$id')), findsOneWidget);
 
-    await tapVisible(action('Edit reporting label'));
+    await tapVisible(action('Edit reporting label: Music lessons'));
     expect(find.text('Picker name stays the same'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Learning');
     await tapVisible(find.text('Cancel'));
     expect(fixture.rows[id]!['reporting_label_override'], isNull);
-    await tapVisible(action('Edit reporting label'));
+    await tapVisible(action('Edit reporting label: Music lessons'));
     await tester.enterText(find.widgetWithText(TextField, 'Reporting label'), 'Learning');
     await tapVisible(find.text('Save'));
     expect(fixture.rows[id]!['reporting_label_override'], 'Learning');
-    await tapVisible(action('Edit reporting label'));
+    await tapVisible(action('Edit reporting label: Music lessons'));
     await tapVisible(find.text('Use default'));
     expect(fixture.rows[id]!['reporting_label_override'], isNull);
 
     fixture.referencedIds.add(id);
-    await tapVisible(action('Delete category'));
+    await tapVisible(action('Delete category: Music lessons'));
     await tapVisible(find.text('Delete'));
     expect(find.text('This category is used by transactions. Change those transactions before deleting it.'), findsOneWidget);
     expect(fixture.rows.containsKey(id), isTrue);
     fixture.referencedIds.clear();
-    await tapVisible(action('Delete category'));
+    await tapVisible(action('Delete category: Music lessons'));
     await tapVisible(find.text('Delete'));
     expect(fixture.rows.containsKey(id), isFalse);
   });
 }
 
 class _CategoryDatabase {
-  final rows = <String, Map<String, Object?>>{
-    'built-in': {'id': 'built-in', 'name': 'Food', 'primary_label': 'Food', 'is_builtin': 1, 'reporting_label_override': null},
-  };
+  _CategoryDatabase(String id, String name, String label)
+      : rows = {id: {'id': id, 'name': name, 'primary_label': label, 'is_builtin': 1, 'reporting_label_override': null}};
+  final Map<String, Map<String, Object?>> rows;
   final referencedIds = <String>{};
   int nextTransaction = 0;
 
