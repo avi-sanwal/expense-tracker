@@ -17,6 +17,22 @@ void validateV1BackupForRestore(V1Backup backup, BuiltInCategoryCatalog catalog)
 
   final entries = {for (final entry in backup.entries) entry.id: entry};
   final duplicateDecisions = {for (final review in backup.duplicates) review.candidateId: review.decision};
+  final activeDuplicates = {
+    for (final review in backup.duplicates)
+      if (review.decision == 'duplicate') review.candidateId: review.originalId,
+  };
+  final checked = <String>{};
+  for (final candidate in activeDuplicates.keys) {
+    final path = <String>{};
+    String? current = candidate;
+    while (current != null && !checked.contains(current)) {
+      if (!path.add(current)) {
+        throw const FormatException('Backup duplicate decisions form a cycle.');
+      }
+      current = activeDuplicates[current];
+    }
+    checked.addAll(path);
+  }
   final transferIds = <String>{
     for (final transfer in backup.transfers) ...[transfer.outgoingId, transfer.incomingId],
   };

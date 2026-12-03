@@ -6,6 +6,7 @@ import 'package:expense_log_app/core/db/v1_backup_restore.dart';
 import 'package:expense_log_app/core/db/v1_backup_snapshot.dart';
 import 'package:expense_log_app/models/account_identity.dart';
 import 'package:expense_log_app/models/ledger_entry.dart';
+import 'package:expense_log_app/models/ledger_category_rule.dart';
 import 'package:expense_log_app/models/v1_backup.dart';
 import 'package:expense_log_app/modules/categories/built_in_category_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +42,14 @@ void main() {
     await repository.insertAccount(Account(id: 'bank', type: AccountType.bankSavings, currency: 'INR', suffix: '1234'));
     await repository.insertAccount(Account(id: 'investment', type: AccountType.investment, currency: 'INR'));
     await repository.setCategoryReportingLabelOverride(id: builtIn.uuid, label: 'Personal');
+    final privateId = await repository.createCustomCategory(name: 'Music lessons', primaryLabel: 'Family');
+    await repository.setCategoryReportingLabelOverride(id: privateId, label: 'Activities');
+    await repository.createCategoryRule(LedgerCategoryRule(
+      key: 'Sample Shop', accountId: null, categoryId: privateId,
+      origin: LedgerCategoryRuleOrigin.userWritten));
+    await repository.createCategoryRule(LedgerCategoryRule(
+      key: 'Sample Shop', accountId: 'bank', categoryId: builtIn.uuid,
+      origin: LedgerCategoryRuleOrigin.userVerified));
     final amount = MinorUnitMoney(minorUnits: -9007199254740993, currencyCode: 'INR', currencyPrecision: 2);
     final date = DateTime.utc(2026, 2, 10);
     await repository.insertEntry(LedgerEntry(
@@ -58,6 +67,13 @@ void main() {
     final backup = await readV1BackupSnapshot(source);
     final oldCatalog = jsonDecode(backup.encode()) as Map<String, dynamic>;
     (oldCatalog['categories'] as List).firstWhere((row) => row['id'] == builtIn.uuid)['name'] = 'Previous catalog name';
+    final privateRow = (oldCatalog['categories'] as List).firstWhere((row) => row['id'] == privateId);
+    privateRow['name'] = '  Music lessons  ';
+    privateRow['primary_label'] = '  Family  ';
+    privateRow['reporting_label_override'] = '  Activities  ';
+    for (final row in oldCatalog['category_rules'] as List) {
+      row['key'] = '  SAMPLE   SHOP  ';
+    }
     final olderNameBackup = await V1Backup.read(Stream.value(utf8.encode(jsonEncode(oldCatalog))));
     await replaceV1Backup(destination, olderNameBackup, catalog);
     final restored = LedgerRepository(destination);
@@ -72,6 +88,20 @@ void main() {
     final category = (await restored.categories()).singleWhere((item) => item.id == builtIn.uuid);
     expect(category.name, builtIn.primaryName);
     expect(category.reportingLabelOverride, 'Personal');
+    final privateCategory = (await restored.categories()).singleWhere((item) => item.id == privateId);
+    expect(privateCategory.name, 'Music lessons');
+    expect(privateCategory.primaryLabel, 'Family');
+    expect(privateCategory.reportingLabelOverride, 'Activities');
+    final rules = await restored.categoryRules();
+    expect(rules, hasLength(2));
+    final global = rules.singleWhere((rule) => rule.accountId == null);
+    final scoped = rules.singleWhere((rule) => rule.accountId == 'bank');
+    expect(global.key, 'sample shop');
+    expect(global.categoryId, privateId);
+    expect(global.origin, LedgerCategoryRuleOrigin.userWritten);
+    expect(scoped.key, 'sample shop');
+    expect(scoped.categoryId, builtIn.uuid);
+    expect(scoped.origin, LedgerCategoryRuleOrigin.userVerified);
     final preferences = (await destination.query('app_preferences')).single;
     expect(preferences['telemetry_endpoint'], isNull);
     expect(preferences['merchant_lookup_choice'], isNull);
@@ -96,6 +126,14 @@ void main() {
       throwsA(isA<DatabaseException>().having((error) => error.toString(), 'message', contains('injected'))));
     expect((await restored.entries()).single.id, 'movement');
     expect(await restored.savingsCounterparties(), {'movement': 'investment'});
+    final rulesAfterFailure = await restored.categoryRules();
+    expect(rulesAfterFailure, hasLength(2));
+    expect(rulesAfterFailure.singleWhere((rule) => rule.accountId == null).categoryId, privateId);
+    expect(rulesAfterFailure.singleWhere((rule) => rule.accountId == 'bank').categoryId, builtIn.uuid);
+    final categoryAfterFailure = (await restored.categories()).singleWhere((item) => item.id == privateId);
+    expect(categoryAfterFailure.name, 'Music lessons');
+    expect(categoryAfterFailure.primaryLabel, 'Family');
+    expect(categoryAfterFailure.reportingLabelOverride, 'Activities');
     final targets = await destination.query('targets');
     expect(targets.single['monthly_limit'], 250.0);
     final afterFailure = (await destination.query('app_preferences')).single;
