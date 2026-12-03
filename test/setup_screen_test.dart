@@ -277,6 +277,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Notification access: Not granted'), findsOneWidget);
     await _tap(tester, 'Continue');
+    expect(find.text('Choose assistance'), findsOneWidget);
+    await _tap(tester, 'Skip assistance');
     expect(find.text('Set spending targets'), findsOneWidget);
     expect(enumerations, 1);
   });
