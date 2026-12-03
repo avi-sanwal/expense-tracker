@@ -2,6 +2,9 @@ name: Integrity native test preview
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex/preview-v1-integrity-native
 
 permissions:
   contents: read
