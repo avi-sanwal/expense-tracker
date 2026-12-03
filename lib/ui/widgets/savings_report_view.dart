@@ -55,7 +55,7 @@ class SavingsReportView extends StatelessWidget {
         Text('Net contributions - ${DateFormat.yMMMM().format(month)}'),
         if (totals.isEmpty) const Text('No confirmed contributions in this month.')
         else for (final total in totals)
-          Text('${total.key.currencyCode}: ${formatLedgerMinorUnits(total.value, total.key)}'),
+          Text('${_currencyLabel(total.key)}: ${formatLedgerMinorUnits(total.value, total.key)}'),
         if (report.includedMovements.isNotEmpty) ...[
           const SizedBox(height: 12),
           const Text('Included movements'),
@@ -79,6 +79,11 @@ class SavingsReportView extends StatelessWidget {
     );
   }
 }
+
+String _currencyLabel(({String currencyCode, int currencyPrecision}) currency) =>
+    currency.currencyCode == 'INR' && currency.currencyPrecision == 2
+        ? 'INR'
+        : '${currency.currencyCode} \u00b7 ${currency.currencyPrecision} decimals';
 
 String _accountLabel(Account? account) =>
     account?.alias ?? account?.institution ?? (account == null ? 'Unknown account' : account.type.name);

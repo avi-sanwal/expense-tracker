@@ -63,4 +63,28 @@ void main() {
     ))));
     expect(find.text('INR: -\u20b91,000.01'), findsOneWidget);
   });
+
+  testWidgets('distinguishes the same currency at different precisions', (tester) async {
+    final bank = Account(id: 'bank', type: AccountType.bankSavings, currency: 'USD');
+    final investment = Account(id: 'investment', type: AccountType.investment, currency: 'USD');
+    LedgerSavingsMovement movement(int precision, int minorUnits) {
+      final amount = MinorUnitMoney(minorUnits: -minorUnits, currencyCode: 'USD', currencyPrecision: precision);
+      return LedgerSavingsMovement(
+        id: 'movement-$precision',
+        anchor: LedgerEntry(id: 'entry-$precision', userSelectedAccountId: 'bank',
+          userSelectedTreatment: LedgerEntryTreatment.transfer,
+          observation: LedgerEntryObservation(amount: amount, sourceDate: DateTime(2026, 2, 1),
+            sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+            provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual))),
+        fromAccount: bank, toAccount: investment,
+        principal: MinorUnitMoney(minorUnits: minorUnits, currencyCode: 'USD', currencyPrecision: precision),
+      );
+    }
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: SavingsReportView(month: DateTime(2026, 2), entries: const [], accounts: const [],
+        transferLinks: const [], additionalMovements: [movement(2, 100), movement(3, 1000)]),
+    ))));
+    expect(find.text('USD \u00b7 2 decimals: USD 1'), findsOneWidget);
+    expect(find.text('USD \u00b7 3 decimals: USD 1'), findsOneWidget);
+  });
 }
