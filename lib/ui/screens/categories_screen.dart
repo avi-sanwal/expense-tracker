@@ -8,7 +8,9 @@ import '../../core/privacy/metadata.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 
 class CategoriesScreen extends StatefulWidget {
-  const CategoriesScreen({super.key});
+  const CategoriesScreen({super.key, this.onChanged});
+
+  final VoidCallback? onChanged;
 
   @override
   State<CategoriesScreen> createState() => _CategoriesScreenState();
@@ -77,6 +79,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
       ),
     );
     if (changed == true && mounted) {
+      widget.onChanged?.call();
       setState(() => _message = null);
       await _load();
     }
@@ -110,6 +113,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
       final repository = LedgerRepository(await AppDatabase.instance.database);
       await repository.deleteCustomCategory(category.id);
       if (mounted) {
+        widget.onChanged?.call();
         setState(() => _message = null);
         await _load();
       }

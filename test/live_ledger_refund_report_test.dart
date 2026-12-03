@@ -13,7 +13,7 @@ void main() {
     await HeuristicCategoriser.loadFromAsset();
     final catalog = installLedgerCategoryAsset();
     final categoryA = catalog.categories.first;
-    final categoryB = catalog.categories.firstWhere((item) => item.primaryName != categoryA.primaryName);
+    final categoryB = catalog.categories.firstWhere((item) => item.primaryLabel != categoryA.primaryLabel);
     final now = DateTime.now();
     String day(DateTime value) => '${value.year.toString().padLeft(4, '0')}-'
         '${value.month.toString().padLeft(2, '0')}-01';
@@ -57,6 +57,14 @@ void main() {
             snapshotReads['refunds'] = args?['transactionId'];
             return [{'refund_entry_id': 'refund', 'expense_entry_id': 'purchase', 'component_kind': null}];
           }
+          if (sql.contains('FROM ledger_categories')) {
+            snapshotReads['categories'] = args?['transactionId'];
+            return [for (final category in [categoryA, categoryB]) {
+              'id': category.uuid, 'name': category.primaryName,
+              'primary_label': category.primaryLabel, 'is_builtin': 1,
+              'reporting_label_override': null,
+            }];
+          }
           return <Map<String, Object?>>[];
         default: throw StateError('Unexpected database operation: ${call.method} $sql');
       }
@@ -71,6 +79,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(snapshotReads['entries'], isNotNull);
     expect(snapshotReads['refunds'], snapshotReads['entries']);
+    expect(snapshotReads['categories'], snapshotReads['entries']);
     final card = find.ancestor(of: find.text('Monthly Expense Target'), matching: find.byType(Card));
     expect(find.descendant(of: card, matching: find.textContaining('-\u20b950')), findsOneWidget);
 
@@ -82,7 +91,12 @@ void main() {
     final chart = tester.widget<PieChart>(find.byType(PieChart));
     expect(chart.data.sections, hasLength(1));
     expect(chart.data.sections.single.value, greaterThan(0));
-    final categoryChip = find.text('${categoryA.primaryName}: -\u20b980');
+    final groupChip = find.text('${categoryA.primaryLabel}: -\u20b980');
+    await tester.ensureVisible(groupChip);
+    await tester.pumpAndSettle();
+    await tester.tap(groupChip);
+    await tester.pumpAndSettle();
+    final categoryChip = find.byKey(ValueKey('report-category-${categoryA.uuid}'));
     await tester.ensureVisible(categoryChip);
     await tester.pumpAndSettle();
     await tester.tap(categoryChip);
