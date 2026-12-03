@@ -7,6 +7,7 @@ import '../../models/app_preferences.dart';
 import '../../modules/ai_advisor/offline_model_service.dart';
 import '../../modules/ingestion/alert_parser.dart';
 import '../widgets/notification_setup.dart';
+import '../widgets/merchant_choices.dart';
 import '../widgets/offline_model_card.dart';
 import 'accounts_screen.dart';
 import 'import_screen.dart';
@@ -33,6 +34,7 @@ class SetupScreen extends StatefulWidget {
     this.initialStep = SetupStep.welcome,
     this.initialAssistanceChoice,
     this.offlineModel,
+    this.merchantAvailability = const MerchantFeaturesAvailability(),
   });
 
   final double monthlyLimit;
@@ -43,6 +45,7 @@ class SetupScreen extends StatefulWidget {
   final SetupStep initialStep;
   final AssistanceChoice? initialAssistanceChoice;
   final OfflineModelService? offlineModel;
+  final MerchantFeaturesAvailability merchantAvailability;
 
   @override
   State<SetupScreen> createState() => _SetupScreenState();
@@ -274,6 +277,10 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
         OfflineModelCard(model: widget.offlineModel, interactive: !_saving),
       if (_assistanceChoice == AssistanceChoice.cloud)
         const Text('You can configure cloud provider keys in Settings. Aggregate preview before sharing is planned for a later update.'),
+      if (widget.merchantAvailability.available) ...[
+        const Divider(),
+        MerchantChoices(availability: widget.merchantAvailability),
+      ],
     ],
   );
 
