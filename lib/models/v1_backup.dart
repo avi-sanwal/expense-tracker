@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import '../core/calendar_date.dart';
 import '../core/privacy/metadata.dart';
 import 'account_identity.dart';
-import 'category_rule.dart';
+import 'ledger_category_rule.dart';
 import 'ledger_entry.dart';
 import 'ledger_payment_split.dart';
 
@@ -16,16 +16,15 @@ typedef BackupRefund = ({String refundId, String expenseId, String? componentKin
 
 /// A validated local backup; it does not read or modify device storage.
 final class V1Backup {
-  V1Backup._(this._data, this.monthlyTarget, this.yearlyTarget, this.userRules,
-      this.modelRules, this.categories, this.accounts, this.instruments,
+  V1Backup._(this._data, this.monthlyTarget, this.yearlyTarget, this.categoryRules,
+      this.categories, this.accounts, this.instruments,
       this.entries, this.duplicates, this.transfers, this.refunds, this.splits);
 
   static const maxBytes = 32 * 1024 * 1024;
   final String _data;
   final double monthlyTarget;
   final double yearlyTarget;
-  final Map<String, String> userRules;
-  final Map<String, String> modelRules;
+  final List<LedgerCategoryRule> categoryRules;
   final List<BackupCategory> categories;
   final List<Account> accounts;
   final List<PaymentInstrument> instruments;
@@ -62,7 +61,7 @@ final class V1Backup {
     final root = _object(input, {
       'format', 'version', 'targets', 'categories', 'accounts', 'instruments',
       'entries', 'duplicate_reviews', 'transfers', 'payment_components',
-      'refund_links', 'user_rules', 'model_rules',
+      'refund_links', 'category_rules',
     });
     if (root['format'] != 'expense-log-v1' || root['version'] is! int || root['version'] != 1) _invalid();
     final targets = _object(root['targets'], {'monthly', 'yearly'});
@@ -75,7 +74,8 @@ final class V1Backup {
     for (final value in _list(root['categories'])) {
       final row = _object(value, {'id', 'name', 'primary_label', 'reporting_label_override', 'is_builtin'});
       final id = _id(row['id']);
-      if (!categoryIds.add(id)) _invalid();
+      if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(id) ||
+          !categoryIds.add(id)) _invalid();
       categories.add((id: id, name: _categoryText(row['name']),
         primaryLabel: _categoryText(row['primary_label']),
         reportingLabelOverride: row['reporting_label_override'] == null ? null : _categoryText(row['reporting_label_override']),
@@ -124,8 +124,10 @@ final class V1Backup {
       final reference = _nullableString(row['source_reference']);
       final kindName = _nullableString(row['source_reference_kind']);
       final kind = kindName == null ? null : LedgerReferenceKind.values.byName(kindName);
+      // The live reader must omit untyped source references; only verified IMPS evidence is portable.
       if ((reference == null) != (kind == null) || (kind != null &&
-          (source != LedgerEntrySource.statement || !RegExp(r'^[0-9]{12}$').hasMatch(reference!)))) _invalid();
+          (kind != LedgerReferenceKind.impsRrn || source != LedgerEntrySource.statement ||
+           !RegExp(r'^[0-9]{12}$').hasMatch(reference!)))) _invalid();
       final precisionName = _nullableString(row['source_date_precision']);
       final precision = precisionName == null ? null : LedgerEntryDatePrecision.values.byName(precisionName);
       final sourceDate = precision == LedgerEntryDatePrecision.calendarDate
@@ -195,12 +197,22 @@ final class V1Backup {
       splits[group.key] = LedgerPaymentSplit(
         observedAmount: (entry.confirmedAmount ?? entry.observation.amount)!, components: group.value);
     }
-    final userRules = _rules(root['user_rules'], model: false);
-    final modelRules = _rules(root['model_rules'], model: true);
-    final userKeys = userRules.keys.map((key) => key.toLowerCase()).toSet();
-    if (modelRules.keys.any(userKeys.contains)) _invalid();
+    final rules = <LedgerCategoryRule>[];
+    final ruleSlots = <(String, String?)>{};
+    for (final value in _list(root['category_rules'])) {
+      final row = _object(value, {'key', 'account_id', 'category_id', 'origin'});
+      final account = _nullableString(row['account_id']);
+      final category = _id(row['category_id']);
+      if ((account != null && !accountIds.contains(account)) || !categoryIds.contains(category)) _invalid();
+      final key = _string(row['key']);
+      if (_containsPaymentIdentifier(key)) _invalid();
+      final rule = LedgerCategoryRule(key: key, accountId: account, categoryId: category,
+        origin: LedgerCategoryRuleOrigin.values.byName(_string(row['origin'])));
+      if (!ruleSlots.add((rule.key, account))) _invalid();
+      rules.add(rule);
+    }
     return V1Backup._(jsonEncode(root), (targets['monthly'] as num).toDouble(),
-      (targets['yearly'] as num).toDouble(), userRules, modelRules,
+      (targets['yearly'] as num).toDouble(), List.unmodifiable(rules),
       List.unmodifiable(categories), List.unmodifiable(accounts),
       List.unmodifiable(instruments), List.unmodifiable(entries), List.unmodifiable(duplicates),
       List.unmodifiable(transfers), List.unmodifiable(refunds), Map.unmodifiable(splits));
@@ -231,14 +243,16 @@ String _categoryText(Object? value) {
 }
 String? _accountText(Object? value) {
   final text = _nullableString(value);
-  if (text != null && containsTooManyAccountDigits(text)) _invalid();
+  if (text != null && (containsTooManyAccountDigits(text) || _containsPaymentIdentifier(text))) _invalid();
   return text;
 }
 String? _metadata(Object? value) {
   final text = _nullableString(value);
-  if (text != null && containsExternalNumber(text)) _invalid();
+  if (text != null && (containsExternalNumber(text) || _containsPaymentIdentifier(text))) _invalid();
   return text;
 }
+bool _containsPaymentIdentifier(String text) =>
+    RegExp(r'[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+').hasMatch(text);
 int _minorUnits(Object? value) {
   final text = _string(value);
   if (!RegExp(r'^(?:0|-[1-9][0-9]*|[1-9][0-9]*)$').hasMatch(text) || text.length > 20) _invalid();
@@ -267,16 +281,4 @@ DateTime? _instant(Object? value) {
   final date = DateTime.tryParse(text);
   if (date == null) _invalid();
   return date;
-}
-Map<String, String> _rules(Object? value, {required bool model}) {
-  if (value is! Map<String, dynamic>) _invalid();
-  final result = <String, String>{};
-  for (final entry in value.entries) {
-    final key = _metadata(entry.key);
-    final category = _categoryText(entry.value);
-    if (key == null || key.trim().isEmpty || category.trim().isEmpty ||
-        (model && !CategoryRule.isCanonicalModelKeyword(key))) _invalid();
-    result[key] = category;
-  }
-  return Map.unmodifiable(result);
 }

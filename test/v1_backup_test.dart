@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:expense_log_app/models/v1_backup.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const categoryId = 'a2ec940d-2627-4951-9263-65035bd72a84';
+
 Map<String, Object?> sampleBackup() => {
   'format': 'expense-log-v1',
   'version': 1,
   'targets': {'monthly': 25000, 'yearly': 300000},
   'categories': [
-    {'id': 'cat-1', 'name': 'Music lessons', 'primary_label': 'Family',
+    {'id': categoryId, 'name': 'Music lessons', 'primary_label': 'Family',
       'reporting_label_override': null, 'is_builtin': false},
   ],
   'accounts': [
@@ -23,7 +25,7 @@ Map<String, Object?> sampleBackup() => {
       'source_civil_date': null, 'source': 'manual', 'source_reference': null,
       'source_reference_kind': null, 'captured_at': null,
       'merchant_label': 'Sample shop', 'selected_account_id': 'account-1',
-      'selected_treatment': 'expense', 'selected_category_id': 'cat-1',
+      'selected_treatment': 'expense', 'selected_category_id': categoryId,
       'needs_review': false, 'possible_duplicate': false,
       'confirmed_amount': null, 'confirmed_report_date': null},
   ],
@@ -31,8 +33,10 @@ Map<String, Object?> sampleBackup() => {
   'transfers': <Object?>[],
   'payment_components': <Object?>[],
   'refund_links': <Object?>[],
-  'user_rules': <String, Object?>{},
-  'model_rules': <String, Object?>{},
+  'category_rules': [
+    {'key': 'Sample Shop', 'account_id': null, 'category_id': categoryId, 'origin': 'userWritten'},
+    {'key': 'sample shop', 'account_id': 'account-1', 'category_id': categoryId, 'origin': 'userVerified'},
+  ],
 };
 
 Future<V1Backup> readBackup(Map<String, Object?> value) =>
@@ -46,6 +50,38 @@ void main() {
     expect(entries.single['amount']['minor_units'], '-9007199254740993');
     expect(restored['accounts'].single['suffix'], '1234');
     expect(restored['categories'].single['name'], 'Music lessons');
+    expect(backup.categoryRules.map((rule) => rule.key), ['sample shop', 'sample shop']);
+  });
+
+  test('rejects invalid category UUIDs, rule references and duplicate normalized slots', () async {
+    final uuid = sampleBackup();
+    (uuid['categories'] as List).single['id'] = 'cat-1';
+    await expectLater(readBackup(uuid), throwsFormatException);
+    final dangling = sampleBackup();
+    (dangling['category_rules'] as List).singleWhere((row) => row['account_id'] == null)['category_id'] =
+        'b2ec940d-2627-4951-9263-65035bd72a84';
+    await expectLater(readBackup(dangling), throwsFormatException);
+    final missingAccount = sampleBackup();
+    (missingAccount['category_rules'] as List).last['account_id'] = 'missing-account';
+    await expectLater(readBackup(missingAccount), throwsFormatException);
+    final duplicate = sampleBackup();
+    (duplicate['category_rules'] as List).add(
+      {'key': ' sample  shop ', 'account_id': null, 'category_id': categoryId, 'origin': 'userVerified'},
+    );
+    await expectLater(readBackup(duplicate), throwsFormatException);
+    final legacy = sampleBackup()..['user_rules'] = {'sample': 'Other'};
+    await expectLater(readBackup(legacy), throwsFormatException);
+  });
+
+  test('accepts only explicitly typed trusted IMPS references', () async {
+    final value = sampleBackup();
+    final entry = (value['entries'] as List).single;
+    entry['source'] = 'statement';
+    entry['source_reference'] = '123456789012';
+    entry['source_reference_kind'] = 'impsRrn';
+    expect((await readBackup(value)).entries.single.observation.provenance.sourceReference, '123456789012');
+    entry['source_reference_kind'] = 'unknown';
+    await expectLater(readBackup(value), throwsFormatException);
   });
 
   test('rejects legacy versions, extra private fields, and dangling identities', () async {
@@ -97,5 +133,26 @@ void main() {
     final value = sampleBackup();
     (value['entries'] as List).single['merchant_label'] = 'Account 12345678';
     await expectLater(readBackup(value), throwsFormatException);
+  });
+
+  test('rejects payment identifiers in metadata without blocking ordinary labels', () async {
+    for (final field in ['alias', 'institution']) {
+      final account = sampleBackup();
+      (account['accounts'] as List).single[field] = 'name@bank';
+      await expectLater(readBackup(account), throwsFormatException);
+      final instrument = sampleBackup();
+      instrument['instruments'] = [
+        {'id': 'instrument-1', 'account_id': 'account-1', 'kind': 'debitCard',
+          'institution': null, 'alias': null, 'suffix': '1234', field: 'name@bank'},
+      ];
+      await expectLater(readBackup(instrument), throwsFormatException);
+    }
+    final entry = sampleBackup();
+    (entry['entries'] as List).single['merchant_label'] = 'name@bank';
+    await expectLater(readBackup(entry), throwsFormatException);
+    final ordinary = sampleBackup();
+    (ordinary['accounts'] as List).single['alias'] = 'Coffee @ Home';
+    (ordinary['entries'] as List).single['merchant_label'] = 'Coffee @ Home';
+    expect((await readBackup(ordinary)).entries.single.observation.merchantLabel, 'Coffee @ Home');
   });
 }
