@@ -53,6 +53,25 @@ void main() {
     expect(updated.reportingLabelOverride, isNull);
   });
 
+  test('private category text may contain numbers and is trimmed', () async {
+    final repository = LedgerRepository(await _CategoryDatabase().open());
+    final id = await repository.createCustomCategory(
+      name: '  FY 2025-26 taxes  ', primaryLabel: '  Budget 2026  ',
+    );
+    var category = (await repository.categories()).singleWhere((row) => row.id == id);
+    expect(category.name, 'FY 2025-26 taxes');
+    expect(category.primaryLabel, 'Budget 2026');
+
+    await repository.updateCustomCategory(
+      id: id, name: '  Piano 2025  ', primaryLabel: '  Family 12345  ',
+    );
+    await repository.setCategoryReportingLabelOverride(id: id, label: '  FY 2025-26  ');
+    category = (await repository.categories()).singleWhere((row) => row.id == id);
+    expect(category.name, 'Piano 2025');
+    expect(category.primaryLabel, 'Family 12345');
+    expect(category.reportingLabelOverride, 'FY 2025-26');
+  });
+
   test('rejects invalid edits and protects built-in and referenced categories', () async {
     final fixture = _CategoryDatabase();
     final repository = LedgerRepository(await fixture.open());
@@ -66,12 +85,12 @@ void main() {
 
     await expectLater(repository.createCustomCategory(name: '  ', primaryLabel: 'Personal'), throwsArgumentError);
     await expectLater(repository.createCustomCategory(name: 'Sample', primaryLabel: '  '), throwsArgumentError);
-    await expectLater(repository.createCustomCategory(name: 'Card 12345', primaryLabel: 'Personal'), throwsArgumentError);
     await expectLater(repository.updateCustomCategory(id: id, name: ' ', primaryLabel: 'Personal'), throwsArgumentError);
     await expectLater(repository.setCategoryReportingLabelOverride(id: id, label: '  '), throwsArgumentError);
     await expectLater(repository.updateCustomCategory(id: builtinId, name: 'Changed', primaryLabel: 'Personal'), throwsStateError);
     await expectLater(repository.deleteCustomCategory(builtinId), throwsStateError);
-    await expectLater(repository.deleteCustomCategory(id), throwsA(isA<Exception>()));
+    await expectLater(repository.deleteCustomCategory('missing'), throwsStateError);
+    await expectLater(repository.deleteCustomCategory(id), throwsA(isA<CustomCategoryInUse>()));
     expect((await repository.categories()).any((category) => category.id == id), isTrue);
     fixture.referencedIds.clear();
     await repository.deleteCustomCategory(id);
@@ -114,7 +133,9 @@ class _CategoryDatabase {
       case 'query':
         if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
         if (sql.contains('FROM ledger_categories')) {
-          final result = rows.values.where((row) => !sql.contains('WHERE') || values.contains(row['id']));
+          final result = rows.values.where((row) =>
+              (!sql.contains('WHERE') || values.contains(row['id'])) &&
+              (!sql.contains('is_builtin = 0') || row['is_builtin'] == 0));
           return result.map(Map<String, Object?>.of).toList();
         }
         if (sql.contains('FROM ledger_entries')) {
@@ -160,7 +181,10 @@ class _CategoryDatabase {
           final id = values.first as String;
           final row = rows[id];
           if (row == null || (sql.contains('is_builtin = 0') && row['is_builtin'] != 0)) return 0;
-          if (referencedIds.contains(id)) throw PlatformException(code: 'sqlite_error', message: 'FOREIGN KEY constraint failed');
+          if (referencedIds.contains(id)) {
+            if (sql.contains('NOT EXISTS')) return 0;
+            throw PlatformException(code: 'sqlite_error', message: 'FOREIGN KEY constraint failed');
+          }
           return rows.remove(id) == null ? 0 : 1;
         }
     }
