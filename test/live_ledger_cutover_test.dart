@@ -41,16 +41,22 @@ void main() {
             oldTransactionInserts++;
           }
           final ledgerInsert = RegExp(
-            r'^INSERT INTO ledger_entries\s*\(([^)]+)\)',
+            r'^INSERT INTO ledger_entries\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)',
           ).firstMatch(sql);
           if (ledgerInsert != null) {
-            final columns = ledgerInsert.group(1)!.split(',').map((column) {
-              return column.trim();
-            });
-            ledgerRows.add(Map.fromIterables(
-              columns,
-              List<Object?>.from(args!['arguments'] as List),
-            ));
+            final columns = ledgerInsert.group(1)!.split(',').map((c) => c.trim());
+            final tokens = ledgerInsert.group(2)!.split(',');
+            final values = List<Object?>.from(args!['arguments'] as List);
+            var valueIndex = 0;
+            final row = Map<String, Object?>.fromIterables(columns, tokens.map((token) {
+              switch (token.trim().toUpperCase()) {
+                case '?': return values[valueIndex++];
+                case 'NULL': return null;
+                default: throw StateError('Unexpected ledger insert value token.');
+              }
+            }));
+            expect(valueIndex, values.length);
+            ledgerRows.add(row);
           }
           return 1;
         default:
