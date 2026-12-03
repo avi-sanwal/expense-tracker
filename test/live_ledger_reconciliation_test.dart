@@ -288,7 +288,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Expense').hitTestable().last);
     await tester.pumpAndSettle();
-    final save = find.text('Save and mark reviewed');
+    final save = find.text('Save changes');
     await tester.ensureVisible(save);
     await tester.pumpAndSettle();
     await tester.tap(save.hitTestable());
