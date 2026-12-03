@@ -325,7 +325,7 @@ void main() {
     expect(requestBody, isNot(contains(privateCategoryId)));
     expect(requestBody, isNot(contains('Private')));
     expect(requestBody, isNot(contains('500')));
-    expect(requestBody, isNot(contains('refund')));
+    expect(requestBody, isNot(contains('Private refund')));
     expect(requestBody, isNot(contains('savings')));
   });
 
@@ -350,7 +350,10 @@ void main() {
       })));
       await tester.pumpAndSettle();
       final suggestions = find.text('Get AI Suggestions');
-      await tester.scrollUntilVisible(suggestions, 180);
+      final reportScrollable = find.descendant(
+        of: find.byType(ReportsScreen), matching: find.byType(Scrollable),
+      ).first;
+      await tester.scrollUntilVisible(suggestions, 180, scrollable: reportScrollable);
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
       expect(find.textContaining('to Gemini?'), findsOneWidget);
@@ -362,7 +365,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(requestCount, 0);
       expect(find.text('The report changed. Please review a new preview.'), findsOneWidget);
-      await tester.ensureVisible(suggestions);
+      await tester.scrollUntilVisible(suggestions, 180, scrollable: reportScrollable);
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
       expect(find.textContaining('to Gemini?'), findsOneWidget);

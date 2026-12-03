@@ -128,6 +128,9 @@ void main() {
       await tester.scrollUntilVisible(suggestions, 150);
       await tester.tap(suggestions.hitTestable());
       await tester.pumpAndSettle();
+      expect(requestBody, isNull);
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
     }, () => MockClient((request) async {
       requestBody = request.body;
       return http.Response(jsonEncode({
