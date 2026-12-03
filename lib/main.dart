@@ -292,6 +292,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       context,
       transaction,
       matchedTransfer: matchedTransfer,
+      paymentSplit: _paymentSplitsByEntryId[transaction.id],
     );
     if (!mounted || result == null) return;
     await _reload();
