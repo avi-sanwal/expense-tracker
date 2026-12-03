@@ -119,6 +119,45 @@ it('uses a generated signer with fake OAuth and integrity, then replaces stale c
   expect(await count('receipts')).toBe(1);
 });
 
+it('counts the reservation when Google denies a valid key and issuer pairing', async () => {
+  const merchantId = 'synthetic-wrong-issuer';
+  const value = {
+    ...envelope,
+    requestId: 'synthetic-wrong-issuer-request',
+    merchantDigest: 'b'.repeat(64),
+  };
+  await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)')
+    .bind(merchantId, value.merchantDigest).run();
+  await env.DB.prepare('INSERT INTO merchant_registry_metadata VALUES (?, 1, ?)')
+    .bind(merchantId, 'single').run();
+  const before = await reserved('global');
+  const calls: string[] = [];
+  const worker = createConfiguredMerchantEntry({
+    nowMillis: () => now,
+    fetcher: async (url) => {
+      calls.push(url);
+      return Response.json({ error: 'invalid_grant', error_description: 'synthetic private reason' },
+        { status: 400 });
+    },
+  });
+  const response = await worker.fetch(request(value), {
+    DB: env.DB,
+    MERCHANT_WRITE_CONFIGURATION: JSON.stringify(config),
+    MERCHANT_OAUTH_ISSUER: 'wrong-issuer@example.invalid',
+    MERCHANT_OAUTH_PKCS8: await testKey(),
+  });
+  expect(response.status).toBe(503);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  expect(await response.text()).toBe('{"error":"unavailable"}');
+  expect(calls).toEqual(['https://oauth2.googleapis.com/token']);
+  expect(await reserved('global')).toBe(before + 1);
+  expect(await reserved(`merchant:${merchantId}`)).toBe(1);
+  expect(await env.DB.prepare('SELECT 1 FROM receipts WHERE request_id = ?')
+    .bind(value.requestId).first()).toBeNull();
+  expect(await env.DB.prepare('SELECT 1 FROM tallies WHERE merchant_id = ?')
+    .bind(merchantId).first()).toBeNull();
+});
+
 function request(value: ContributionEnvelope) {
   return new Request(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -128,6 +167,11 @@ function request(value: ContributionEnvelope) {
 
 async function count(table: 'verification_budget' | 'receipts') {
   return env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first('n');
+}
+
+async function reserved(key: string): Promise<number> {
+  return await env.DB.prepare('SELECT count FROM verification_budget WHERE key = ?')
+    .bind(key).first<number>('count') ?? 0;
 }
 
 async function testKey(): Promise<string> {

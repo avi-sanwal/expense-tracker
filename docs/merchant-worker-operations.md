@@ -23,11 +23,20 @@ operator-confirmed exclusive provider capacity after headroom.
 Provision and rotate the signing key through Worker secrets. The alternate entry
 imports it as a non-extractable key and uses it only to sign assertions for the
 existing Google OAuth token source. A change to the D1 binding, policy, issuer,
-or key replaces the cached entry. Invalid provisioning returns a fixed
-unavailable response before quota or provider calls.
+or key replaces the cached entry. The entry rejects missing or malformed
+provisioning before reserving verification quota or calling Google. Local
+validation checks the key's format and strength. Google checks whether it is
+authorized for the configured issuer. If Google denies the OAuth exchange,
+the request returns the same unavailable response. The bounded verification
+reservation is still counted, and no contribution receipt or tally is written.
 
 Before activation, confirm the selected Cloudflare D1 binding and migrations,
 the Play Integrity project and credential flow, the provider reset window and
 exclusive capacity, and the configured edge request size and rate limits.
+As a separate activation check, perform an authorized credential smoke check
+in the intended deployment environment. Verify that the exact provisioned key
+and issuer can obtain a token with the required Play Integrity scope without
+enabling public contribution writes. Record the outcome without recording the
+key, assertion, or token.
 Review Worker observability, Logpush, and WAF payload logging in the deployed
 environment. Keep the write route disabled until these checks pass.
