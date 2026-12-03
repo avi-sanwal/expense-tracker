@@ -581,6 +581,44 @@ class LedgerRepository {
     });
   }
 
+  Future<void> updateAccountMetadata({
+    required Account expected,
+    required String? alias,
+    required String? institution,
+    required String? suffix,
+  }) async {
+    _validateAccountMetadata(alias);
+    _validateAccountMetadata(institution);
+    final updated = Account(id: expected.id, type: expected.type,
+        currency: expected.currency, alias: alias, institution: institution, suffix: suffix);
+    final changed = await _db.update('ledger_accounts', {
+      'alias': updated.alias, 'institution': updated.institution, 'suffix': updated.suffix,
+    }, where: 'id = ? AND type = ? AND currency = ? '
+        'AND alias IS ? AND institution IS ? AND suffix IS ?',
+        whereArgs: [expected.id, expected.type.name, expected.currency,
+          expected.alias, expected.institution, expected.suffix]);
+    if (changed != 1) throw StateError('Account has changed or is unavailable.');
+  }
+
+  Future<void> updateInstrumentMetadata({
+    required PaymentInstrument expected,
+    required String? alias,
+    required String? institution,
+    required String? suffix,
+  }) async {
+    _validateAccountMetadata(alias);
+    _validateAccountMetadata(institution);
+    final updated = PaymentInstrument(id: expected.id, accountId: expected.accountId,
+        kind: expected.kind, alias: alias, institution: institution, suffix: suffix);
+    final changed = await _db.update('ledger_instruments', {
+      'alias': updated.alias, 'institution': updated.institution, 'suffix': updated.suffix,
+    }, where: 'id = ? AND account_id = ? AND kind = ? '
+        'AND alias IS ? AND institution IS ? AND suffix IS ?',
+        whereArgs: [expected.id, expected.accountId, expected.kind.name,
+          expected.alias, expected.institution, expected.suffix]);
+    if (changed != 1) throw StateError('Payment instrument has changed or is unavailable.');
+  }
+
   Future<List<Account>> accounts() async {
     final rows = await _db.query('ledger_accounts');
     return rows.map((row) => Account(
