@@ -36,7 +36,7 @@ Widget _setup({
 
 Future<void> _reachTargets(WidgetTester tester) async {
   await _tap(tester, 'Continue');
-  await _tap(tester, 'Continue without access');
+  await _tap(tester, 'Continue');
 }
 
 void main() {
@@ -88,7 +88,7 @@ void main() {
     var attempts = 0;
     var finished = false;
     await tester.pumpWidget(_setup(onProgress: ({required step, monthlyLimit, yearlyLimit}) async {
-      if (attempts++ == 0) throw Exception('sample failure');
+      if (attempts++ == 0) throw StateError('Setup is no longer in progress.');
     }, onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {
       finished = true;
       expect(telemetryEnabled, isFalse);
@@ -165,7 +165,7 @@ void main() {
     await tester.pumpWidget(_setup(onFinish: ({
       required monthlyLimit, required yearlyLimit, required telemetryEnabled,
     }) async {
-      if (attempts++ == 0) throw Exception('Simulated storage failure');
+      if (attempts++ == 0) throw StateError('Simulated storage failure');
       savedMonthly = monthlyLimit;
     }));
 

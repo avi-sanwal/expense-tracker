@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../core/logging/app_logger.dart';
 import '../../models/app_preferences.dart';
@@ -83,9 +84,12 @@ class _SetupScreenState extends State<SetupScreen> {
           _savedYearly = yearly;
         }
       });
-    } on Exception {
-      AppLogger.error('SetupScreen', 'Could not save setup progress');
-      if (mounted) setState(() => _saveFailed = true);
+    } on DatabaseException {
+      _showSaveFailure('Could not save setup progress');
+    } on StateError {
+      _showSaveFailure('Could not save setup progress');
+    } on ArgumentError {
+      _showSaveFailure('Could not save setup progress');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -103,13 +107,20 @@ class _SetupScreenState extends State<SetupScreen> {
         yearlyLimit: _savedYearly,
         telemetryEnabled: !useExistingLimits && widget.telemetryRecipient != null && _telemetryEnabled,
       );
-    } on Exception {
-      AppLogger.error('SetupScreen', 'Could not finish setup');
-      if (!mounted) return;
-      setState(() => _saveFailed = true);
+    } on DatabaseException {
+      _showSaveFailure('Could not finish setup');
+    } on StateError {
+      _showSaveFailure('Could not finish setup');
+    } on ArgumentError {
+      _showSaveFailure('Could not finish setup');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _showSaveFailure(String message) {
+    AppLogger.error('SetupScreen', message);
+    if (mounted) setState(() => _saveFailed = true);
   }
 
   Widget _limitField(TextEditingController controller, String label) => TextFormField(
@@ -233,7 +244,6 @@ class _SetupScreenState extends State<SetupScreen> {
                         SetupStep.options => () => _finish(useExistingLimits: false),
                       },
                       child: Text(_saving ? 'Saving...' : switch (_step) {
-                        SetupStep.notifications => 'Continue without access',
                         SetupStep.options => 'Finish setup',
                         _ => 'Continue',
                       }),
