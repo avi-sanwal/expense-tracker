@@ -22,21 +22,20 @@ void main() {
     expect(resolve(treatment: LedgerEntryTreatment.transfer).categoryId, isNull);
   });
 
-  test('ambiguity remains reviewable, trusted MCC resolves, suggestions never assign', () async {
+  test('ambiguity remains reviewable, trusted MCC resolves, local misses remain unresolved', () async {
     final map = await MccCategoryMap.loadFromAsset(catalog: await BuiltInCategoryCatalog.loadFromAsset());
-    ExpenseCategoryResolution resolve({List<String> hits = const [], TrustedSourceMcc? mcc, String? proposal}) =>
+    ExpenseCategoryResolution resolve({List<String> hits = const [], TrustedSourceMcc? mcc}) =>
         resolveExpenseCategory(treatment: LedgerEntryTreatment.expense, selectedCategoryId: null, merchantKey: null, accountId: null,
-          approvedRules: const [], applicableBundledCategoryIds: hits, sourceMcc: mcc, mccMap: map, unverifiedSuggestionId: proposal);
+          approvedRules: const [], applicableBundledCategoryIds: hits, sourceMcc: mcc, mccMap: map);
     final conflict = resolve(hits: ['one', 'two'], mcc: TrustedSourceMcc('5411'));
     expect(conflict.source, ExpenseCategorySource.ambiguous);
     expect(conflict.needsReview, isTrue);
     expect(resolve(hits: ['one', 'one']).categoryId, 'one');
     expect(resolve(mcc: TrustedSourceMcc('5411')).source, ExpenseCategorySource.mcc);
-    final suggestion = resolve(proposal: 'suggested');
-    expect(suggestion.categoryId, isNull);
-    expect(suggestion.proposalId, 'suggested');
-    expect(suggestion.needsReview, isTrue);
-    expect(resolve().source, ExpenseCategorySource.unresolved);
+    final miss = resolve();
+    expect(miss.source, ExpenseCategorySource.unresolved);
+    expect(miss.categoryId, isNull);
+    expect(miss.needsReview, isTrue);
     expect(() => TrustedSourceMcc('not an MCC'), throwsArgumentError);
   });
 

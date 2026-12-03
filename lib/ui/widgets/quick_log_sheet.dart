@@ -8,6 +8,7 @@ import '../../core/local_id.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
+import '../../modules/categorisation/expense_category_resolver.dart';
 import '../../modules/ingestion/alert_parser.dart';
 import '../../modules/ingestion/ledger_intake.dart';
 
@@ -44,6 +45,11 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
 
   bool _pasteAlert = false;
   bool _saving = false;
+  bool _suggesting = false;
+  String? _suggestedCategoryId;
+  String? _suggestedCategoryName;
+  String? _selectedCategoryId;
+  String? _suggestionMessage;
   ParsedAlert? _preview;
   String? _alertError;
   String? _saveError;
@@ -89,6 +95,7 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
           capturedAt: capturedAt,
           merchantLabel: merchant,
           treatment: LedgerEntryTreatment.expense,
+          categoryId: _selectedCategoryId,
         ),
       );
     } on DatabaseException {
@@ -97,6 +104,59 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
       return;
     }
     if (mounted) Navigator.of(context).pop('Expense saved.');
+  }
+
+  Future<void> _suggestCategory() async {
+    if (_saving || _suggesting) return;
+    final merchant = _merchant.text.trim();
+    if (merchant.isEmpty) {
+      setState(() => _suggestionMessage = 'Enter a merchant to get a suggestion.');
+      return;
+    }
+    setState(() {
+      _suggesting = true;
+      _suggestionMessage = null;
+      _suggestedCategoryId = null;
+      _suggestedCategoryName = null;
+    });
+    try {
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      final rules = await repository.categoryRules();
+      final resolution = resolveExpenseCategory(
+        treatment: LedgerEntryTreatment.expense,
+        selectedCategoryId: _selectedCategoryId,
+        merchantKey: merchant,
+        accountId: null,
+        approvedRules: rules,
+        applicableBundledCategoryIds: const [],
+        sourceMcc: null,
+        mccMap: null,
+      );
+      final categories = await repository.categories();
+      if (!mounted) return;
+      final matches = categories.where((category) => category.id == resolution.categoryId);
+      setState(() {
+        if (resolution.categoryId == null) {
+          _suggestionMessage = 'No category suggestion available.';
+        } else if (matches.length != 1) {
+          _suggestionMessage = 'The suggested category is unavailable.';
+        } else {
+          _suggestedCategoryId = matches.single.id;
+          _suggestedCategoryName = matches.single.name;
+        }
+      });
+    } on DatabaseException {
+      AppLogger.error('QuickLog', 'Could not load category suggestion');
+      if (mounted) setState(() => _suggestionMessage = 'Could not load a category suggestion. Try again.');
+    } on StateError {
+      AppLogger.error('QuickLog', 'Could not resolve category suggestion');
+      if (mounted) setState(() => _suggestionMessage = 'Could not load a category suggestion. Try again.');
+    } on ArgumentError {
+      AppLogger.error('QuickLog', 'Invalid category suggestion data');
+      if (mounted) setState(() => _suggestionMessage = 'Could not load a category suggestion. Try again.');
+    } finally {
+      if (mounted) setState(() => _suggesting = false);
+    }
   }
 
   void _previewAlert() {
@@ -152,7 +212,13 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
           const SizedBox(height: 8),
           TextFormField(
             controller: _merchant,
-            enabled: !_saving,
+            enabled: !_saving && !_suggesting,
+            onChanged: (_) => setState(() {
+              _selectedCategoryId = null;
+              _suggestedCategoryId = null;
+              _suggestedCategoryName = null;
+              _suggestionMessage = null;
+            }),
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
               labelText: 'Merchant / Description',
@@ -162,6 +228,25 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
                 ? 'Enter a merchant or description.'
                 : null,
           ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: _saving || _suggesting ? null : _suggestCategory,
+            child: Text(_suggesting ? 'Finding suggestion...' : 'Suggest category'),
+          ),
+          if (_suggestedCategoryName case final name?) ...[
+            Text('Suggested category: $name'),
+            if (_selectedCategoryId != _suggestedCategoryId)
+              TextButton(
+                onPressed: _saving || _suggesting ? null : () => setState(() => _selectedCategoryId = _suggestedCategoryId),
+                child: const Text('Use suggestion'),
+              )
+            else
+              TextButton(
+                onPressed: _saving || _suggesting ? null : () => setState(() => _selectedCategoryId = null),
+                child: const Text('Clear category'),
+              ),
+          ],
+          if (_suggestionMessage case final message?) Semantics(liveRegion: true, child: Text(message)),
           const SizedBox(height: 12),
           TextFormField(
             controller: _amount,
@@ -181,7 +266,7 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
           ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _saving ? null : _saveManual,
+            onPressed: _saving || _suggesting ? null : _saveManual,
             child: Text(_saving ? 'Saving...' : 'Save Manual Entry'),
           ),
         ],
