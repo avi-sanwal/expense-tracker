@@ -12,7 +12,13 @@ class BackupFileUnavailable implements Exception {
   const BackupFileUnavailable();
 }
 
-typedef BackupStreamChooser = Future<Stream<List<int>>?> Function();
+class BackupInput {
+  const BackupInput({required this.stream, required this.release});
+  final Stream<List<int>> stream;
+  final Future<void> Function() release;
+}
+
+typedef BackupStreamChooser = Future<BackupInput?> Function();
 typedef BackupFileSaver = Future<bool> Function(Uint8List bytes);
 
 /// The chooser must provide a bounded source without an unbounded cache copy.
@@ -40,9 +46,13 @@ class V1BackupFiles {
   /// Returns null only when the user cancels; malformed data throws FormatException.
   Future<V1Backup?> choose() async {
     try {
-      final stream = await chooseStream();
-      if (stream == null) return null;
-      return await V1Backup.read(stream);
+      final input = await chooseStream();
+      if (input == null) return null;
+      try {
+        return await V1Backup.read(input.stream);
+      } finally {
+        await input.release();
+      }
     } on FormatException {
       throw const FormatException('Invalid backup file.');
     } on PlatformException {
@@ -52,6 +62,37 @@ class V1BackupFiles {
     } on FileSystemException {
       throw const BackupFileUnavailable();
     }
+  }
+}
+
+const _backupChannel = MethodChannel('com.expenselog/backup_document');
+
+/// Opens a bounded Android document copy owned by the native reader.
+Future<BackupInput?> chooseAndroidBackup() async {
+  try {
+    final picked = await _backupChannel.invokeMapMethod<String, Object?>('pick');
+    if (picked?['status'] == 'cancelled') return null;
+    final path = picked?['path'];
+    if (picked?['status'] != 'ready' || path is! String || path.isEmpty) {
+      throw const BackupFileUnavailable();
+    }
+    return BackupInput(
+      stream: File(path).openRead(),
+      release: () async {
+        try {
+          final result = await _backupChannel.invokeMapMethod<String, Object?>('release', {'path': path});
+          if (result?['status'] != 'released') throw const BackupFileUnavailable();
+        } on PlatformException {
+          throw const BackupFileUnavailable();
+        } on MissingPluginException {
+          throw const BackupFileUnavailable();
+        }
+      },
+    );
+  } on PlatformException {
+    throw const BackupFileUnavailable();
+  } on MissingPluginException {
+    throw const BackupFileUnavailable();
   }
 }
 
