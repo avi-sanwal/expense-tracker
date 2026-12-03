@@ -3,11 +3,13 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/db/ledger_repository.dart';
+import '../../core/local_id.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/inr_paise_parser.dart';
-import '../../models/transaction_item.dart';
-import '../../modules/categorisation/heuristic_categoriser.dart';
+import '../../models/ledger_entry.dart';
 import '../../modules/ingestion/alert_parser.dart';
+import '../../modules/ingestion/ledger_intake.dart';
 
 Future<String?> showQuickLogSheet(
   BuildContext context, {
@@ -19,18 +21,12 @@ Future<String?> showQuickLogSheet(
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,
-    builder: (_) => _QuickLogSheet(
-      learnedRules: learnedRules,
-      modelGeneratedRules: modelGeneratedRules,
-    ),
+    builder: (_) => const _QuickLogSheet(),
   );
 }
 
 class _QuickLogSheet extends StatefulWidget {
-  const _QuickLogSheet({required this.learnedRules, required this.modelGeneratedRules});
-
-  final Map<String, String> learnedRules;
-  final Map<String, String> modelGeneratedRules;
+  const _QuickLogSheet();
 
   @override
   State<_QuickLogSheet> createState() => _QuickLogSheetState();
@@ -80,26 +76,23 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
       return;
     }
     final merchant = _merchant.text.trim();
-    final category = HeuristicCategoriser.categorize(
-      merchant,
-      widget.learnedRules,
-      modelGeneratedRules: widget.modelGeneratedRules,
-    );
+    final capturedAt = DateTime.now();
     setState(() {
       _saving = true;
       _saveError = null;
     });
     try {
-      await AppDatabase.instance.insertTransaction(
-        TransactionItem(
-          amount: amountPaise / 100,
-          type: category.type,
-          merchant: merchant,
-          source: 'manual',
-          timestamp: DateTime.now(),
-          autoCategory: category.category,
-          finalCategory: category.category,
-          needsReview: category.needsReview,
+      final database = await AppDatabase.instance.database;
+      await LedgerRepository(database).insertEntry(
+        manualLedgerEntry(
+          id: newLocalId(),
+          amountPaise: amountPaise,
+          direction: LedgerIntakeDirection.debit,
+          sourceDate: DateTime(capturedAt.year, capturedAt.month, capturedAt.day),
+          sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+          capturedAt: capturedAt,
+          merchantLabel: merchant,
+          treatment: LedgerEntryTreatment.expense,
         ),
       );
     } on DatabaseException {
@@ -156,6 +149,8 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const Text('Treatment: Expense'),
+          const SizedBox(height: 8),
           TextFormField(
             controller: _merchant,
             enabled: !_saving,
