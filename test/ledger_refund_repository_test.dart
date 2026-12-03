@@ -8,6 +8,20 @@ import 'package:sqflite/sqflite.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('rejects a changed refund amount even when the target still has capacity', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('credit', 400, 'refund');
+    await expectLater(repository.linkRefund(
+      refundEntryId: 'credit', expenseEntryId: 'expense',
+      expectedRefundAmount: MinorUnitMoney(
+        minorUnits: 300, currencyCode: 'INR', currencyPrecision: 2,
+      ),
+    ), throwsStateError);
+    expect(await repository.refundLinks(), isEmpty);
+  });
+
   test('refund target lookup uses one snapshot and exact remaining balances', () async {
     final fixture = _RefundDatabase();
     final repository = LedgerRepository(await fixture.open());
