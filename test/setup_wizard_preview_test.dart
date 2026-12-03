@@ -27,9 +27,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'hasNotificationAccess': return false;
-        case 'getNotificationApps': return [
-          {'packageName': 'sample.bank', 'label': 'Sample bank', 'selected': true},
-        ];
+        case 'getSelectedNotificationAppLabels': return ['Sample bank'];
         default: throw StateError('Unexpected notification operation');
       }
     });

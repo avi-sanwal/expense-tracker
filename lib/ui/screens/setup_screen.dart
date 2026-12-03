@@ -136,8 +136,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
       AppLogger.error('SetupScreen', 'Notification access status unavailable');
     }
     try {
-      final apps = await AlertParser.getNotificationApps();
-      labels = [for (final app in apps) if (app.selected) app.label];
+      labels = await AlertParser.getSelectedNotificationAppLabels();
     } on PlatformException {
       AppLogger.error('SetupScreen', 'Could not load notification apps');
     } on MissingPluginException {
