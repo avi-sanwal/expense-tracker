@@ -49,6 +49,7 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
   String? _suggestedCategoryId;
   String? _suggestedCategoryName;
   String? _selectedCategoryId;
+  bool _hasCategoryOverride = false;
   String? _suggestionMessage;
   ParsedAlert? _preview;
   String? _alertError;
@@ -79,31 +80,71 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
     }
     final merchant = _merchant.text.trim();
     final capturedAt = DateTime.now();
+    final selectedCategoryId = _selectedCategoryId;
+    final hasCategoryOverride = _hasCategoryOverride;
     setState(() {
       _saving = true;
       _saveError = null;
     });
     try {
       final database = await AppDatabase.instance.database;
-      await LedgerRepository(database).insertEntry(
-        manualLedgerEntry(
-          id: newLocalId(),
-          amountPaise: amountPaise,
-          direction: LedgerIntakeDirection.debit,
-          sourceDate: DateTime(capturedAt.year, capturedAt.month, capturedAt.day),
-          sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
-          capturedAt: capturedAt,
-          merchantLabel: merchant,
-          treatment: LedgerEntryTreatment.expense,
-          categoryId: _selectedCategoryId,
-        ),
-      );
+      await database.transaction((transaction) async {
+        final repository = LedgerRepository.inTransaction(transaction);
+        final automatic = await _resolveManualCategory(repository, merchant);
+        await repository.insertEntry(
+          manualLedgerEntry(
+            id: newLocalId(),
+            amountPaise: amountPaise,
+            direction: LedgerIntakeDirection.debit,
+            sourceDate: DateTime(capturedAt.year, capturedAt.month, capturedAt.day),
+            sourceDatePrecision: LedgerEntryDatePrecision.calendarDate,
+            capturedAt: capturedAt,
+            merchantLabel: merchant,
+            treatment: LedgerEntryTreatment.expense,
+            categoryId: selectedCategoryId,
+            automaticCategoryId: automatic.categoryId,
+            hasCategoryOverride: hasCategoryOverride,
+          ),
+        );
+      });
     } on DatabaseException {
-      AppLogger.error('QuickLog', 'Could not save manual transaction');
-      _showSaveError('Could not save this entry. Try again.');
+      _manualSaveFailed();
+      return;
+    } on StateError {
+      _manualSaveFailed();
+      return;
+    } on ArgumentError {
+      _manualSaveFailed();
       return;
     }
     if (mounted) Navigator.of(context).pop('Expense saved.');
+  }
+
+  void _manualSaveFailed() {
+    AppLogger.error('QuickLog', 'Could not save manual transaction');
+    _showSaveError('Could not save this entry. Try again.');
+  }
+
+  Future<ExpenseCategoryResolution> _resolveManualCategory(
+    LedgerRepository repository,
+    String merchant, {
+    String? selectedCategoryId,
+  }) async => resolveExpenseCategory(
+    treatment: LedgerEntryTreatment.expense,
+    selectedCategoryId: selectedCategoryId,
+    merchantKey: merchant,
+    accountId: null,
+    approvedRules: await repository.categoryRules(),
+    applicableBundledCategoryIds: const [],
+    sourceMcc: null,
+    mccMap: null,
+  );
+
+  void _setCategoryOverride(String? categoryId) {
+    setState(() {
+      _selectedCategoryId = categoryId;
+      _hasCategoryOverride = true;
+    });
   }
 
   Future<void> _suggestCategory() async {
@@ -121,16 +162,8 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
     });
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
-      final rules = await repository.categoryRules();
-      final resolution = resolveExpenseCategory(
-        treatment: LedgerEntryTreatment.expense,
-        selectedCategoryId: _selectedCategoryId,
-        merchantKey: merchant,
-        accountId: null,
-        approvedRules: rules,
-        applicableBundledCategoryIds: const [],
-        sourceMcc: null,
-        mccMap: null,
+      final resolution = await _resolveManualCategory(
+        repository, merchant, selectedCategoryId: _selectedCategoryId,
       );
       final categories = await repository.categories();
       if (!mounted) return;
@@ -215,6 +248,7 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
             enabled: !_saving && !_suggesting,
             onChanged: (_) => setState(() {
               _selectedCategoryId = null;
+              _hasCategoryOverride = false;
               _suggestedCategoryId = null;
               _suggestedCategoryName = null;
               _suggestionMessage = null;
@@ -236,18 +270,20 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
           if (_suggestedCategoryName case final name?) ...[
             Semantics(
               liveRegion: true,
-              child: Text(_selectedCategoryId == _suggestedCategoryId
+              child: Text(_hasCategoryOverride && _selectedCategoryId == null
+                  ? 'Selected category: Uncategorized'
+                  : _selectedCategoryId == _suggestedCategoryId
                   ? 'Selected category: $name'
                   : 'Suggested category: $name'),
             ),
             if (_selectedCategoryId != _suggestedCategoryId)
               TextButton(
-                onPressed: _saving || _suggesting ? null : () => setState(() => _selectedCategoryId = _suggestedCategoryId),
+                onPressed: _saving || _suggesting ? null : () => _setCategoryOverride(_suggestedCategoryId),
                 child: const Text('Use suggestion'),
               )
             else
               TextButton(
-                onPressed: _saving || _suggesting ? null : () => setState(() => _selectedCategoryId = null),
+                onPressed: _saving || _suggesting ? null : () => _setCategoryOverride(null),
                 child: const Text('Clear category'),
               ),
           ],
