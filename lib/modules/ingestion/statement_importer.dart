@@ -136,8 +136,9 @@ class ImportPreviewResult {
 class ParsedTable {
   final List<String> headers;
   final List<List<String>> rows;
+  final String? accountSuffix;
 
-  const ParsedTable({required this.headers, required this.rows});
+  const ParsedTable({required this.headers, required this.rows, this.accountSuffix});
 }
 
 class LedgerStatementPreview {
@@ -229,14 +230,16 @@ class StatementImporter {
       }
       final sheet = excel.tables.values.first;
       final allRows = sheet.rows
-          .map((row) => row.map((cell) => cell?.value?.toString().trim() ?? '').toList())
+          .map((row) {
+            final label = row.isEmpty ? '' : row.first?.value?.toString().trim().toLowerCase() ?? '';
+            final metadata = label == 'statement account number' || label == 'statement account ending';
+            return [for (var i = 0; i < row.length; i++)
+              if (metadata && i == 1 && row[i]?.value is! TextCellValue) ''
+              else row[i]?.value?.toString().trim() ?? ''];
+          })
           .where((r) => r.any((c) => c.isNotEmpty))
           .toList();
-      if (allRows.length < 2) {
-        throw const FormatException('Excel sheet must contain a header row and at least one data row.');
-      }
-      AppLogger.info('StatementImporter', 'Parsed ${allRows.length - 1} Excel rows');
-      return ParsedTable(headers: allRows.first, rows: allRows.skip(1).toList());
+      return _parseTableRows(allRows, 'Excel');
     }
 
     final csvString = utf8.decode(bytes);
@@ -245,11 +248,37 @@ class StatementImporter {
         .map((row) => row.map((cell) => cell?.toString().trim() ?? '').toList())
         .where((r) => r.any((c) => c.isNotEmpty))
         .toList();
-    if (allRows.length < 2) {
-      throw const FormatException('CSV file must contain a header row and at least one data row.');
+    return _parseTableRows(allRows, 'CSV');
+  }
+
+  static ParsedTable _parseTableRows(List<List<String>> rows, String kind) {
+    var start = 0;
+    var metadataCount = 0;
+    String? suffix;
+    while (start < rows.length && rows[start].isNotEmpty) {
+      final row = rows[start];
+      final label = row.first.trim().toLowerCase();
+      if (label != 'statement account number' && label != 'statement account ending') break;
+      metadataCount++;
+      final value = row.length > 1 ? row[1].trim() : '';
+      final validLength = label == 'statement account ending'
+          ? value.length == 4 : value.length >= 4 && value.length <= 128;
+      if (metadataCount == 1 && validLength &&
+          RegExp(r'^[0-9]+$').hasMatch(value) && row.skip(2).every((cell) => cell.isEmpty)) {
+        suffix = value.substring(value.length - 4);
+      } else {
+        suffix = null;
+      }
+      start++;
     }
-    AppLogger.info('StatementImporter', 'Parsed ${allRows.length - 1} CSV rows');
-    return ParsedTable(headers: allRows.first, rows: allRows.skip(1).toList());
+    if (rows.length - start < 2) {
+      throw FormatException(kind == 'CSV'
+          ? 'CSV file must contain a header row and at least one data row.'
+          : 'Excel sheet must contain a header row and at least one data row.');
+    }
+    final dataRows = rows.skip(start + 1).toList();
+    AppLogger.info('StatementImporter', 'Parsed ${dataRows.length} $kind rows');
+    return ParsedTable(headers: rows[start], rows: dataRows, accountSuffix: suffix);
   }
 
   static BankTemplate autoDetectTemplate(List<String> headers) {
