@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/logging/app_logger.dart';
+import '../../models/inr_paise_parser.dart';
 import '../../models/transaction_item.dart';
 import '../../modules/categorisation/heuristic_categoriser.dart';
 import '../../modules/ingestion/alert_parser.dart';
@@ -36,6 +37,9 @@ class _QuickLogSheet extends StatefulWidget {
 }
 
 class _QuickLogSheetState extends State<_QuickLogSheet> {
+  static const _invalidAmountMessage =
+      'Enter a positive rupee amount with no fractional paise, such as 12.50.';
+
   final _manualForm = GlobalKey<FormState>();
   final _merchant = TextEditingController();
   final _amount = TextEditingController();
@@ -70,6 +74,11 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
 
   Future<void> _saveManual() async {
     if (_saving || !_manualForm.currentState!.validate()) return;
+    final amountPaise = parseRupeesToPaise(_amount.text);
+    if (amountPaise == null || amountPaise <= 0) {
+      _manualForm.currentState!.validate();
+      return;
+    }
     final merchant = _merchant.text.trim();
     final category = HeuristicCategoriser.categorize(
       merchant,
@@ -83,7 +92,7 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
     try {
       await AppDatabase.instance.insertTransaction(
         TransactionItem(
-          amount: double.parse(_amount.text.trim()),
+          amount: amountPaise / 100,
           type: category.type,
           merchant: merchant,
           source: 'manual',
@@ -169,9 +178,9 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
               border: OutlineInputBorder(),
             ),
             validator: (value) {
-              final amount = double.tryParse(value?.trim() ?? '');
-              if (amount == null || !amount.isFinite || amount <= 0) {
-                return 'Enter a valid amount greater than zero.';
+              final amountPaise = parseRupeesToPaise(value ?? '');
+              if (amountPaise == null || amountPaise <= 0) {
+                return _invalidAmountMessage;
               }
               return null;
             },

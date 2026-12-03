@@ -60,15 +60,49 @@ void main() {
     await tester.tap(find.text('Save Manual Entry'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a merchant or description.'), findsOneWidget);
-    expect(find.text('Enter a valid amount greater than zero.'), findsOneWidget);
+    expect(
+      find.text(
+        'Enter a positive rupee amount with no fractional paise, such as 12.50.',
+      ),
+      findsOneWidget,
+    );
     expect(saved, isEmpty);
 
     await tester.enterText(find.byType(TextField).first, 'Sample manual entry');
     await tester.enterText(find.byType(TextField).last, 'Infinity');
     await tester.tap(find.text('Save Manual Entry'));
     await tester.pumpAndSettle();
-    expect(find.text('Enter a valid amount greater than zero.'), findsOneWidget);
+    expect(
+      find.text(
+        'Enter a positive rupee amount with no fractional paise, such as 12.50.',
+      ),
+      findsOneWidget,
+    );
     expect(saved, isEmpty);
+
+    await tester.enterText(find.byType(TextField).last, '24.501');
+    await tester.tap(find.text('Save Manual Entry'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Enter a positive rupee amount with no fractional paise, such as 12.50.',
+      ),
+      findsOneWidget,
+    );
+    expect(saved, isEmpty);
+
+    for (final invalidAmount in ['0', '-1']) {
+      await tester.enterText(find.byType(TextField).last, invalidAmount);
+      await tester.tap(find.text('Save Manual Entry'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Enter a positive rupee amount with no fractional paise, such as 12.50.',
+        ),
+        findsOneWidget,
+      );
+      expect(saved, isEmpty);
+    }
 
     await tester.enterText(find.byType(TextField).last, '24.50');
     await tester.tap(find.text('Save Manual Entry'));
