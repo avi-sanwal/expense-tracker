@@ -6,8 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   testWidgets('capture private category management', (tester) async {
+    final catalog = installLedgerCategoryAsset();
     await tester.runAsync(() async {
       final font = await File('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf').readAsBytes();
       final loader = FontLoader('PreviewSans')
@@ -36,7 +39,8 @@ void main() {
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM ledger_categories')) return [
             {'id': 'private', 'name': 'Music lessons', 'primary_label': 'Family', 'is_builtin': 0, 'reporting_label_override': null},
-            {'id': 'builtin', 'name': 'Food Delivery', 'primary_label': 'Food & Dining', 'is_builtin': 1, 'reporting_label_override': null},
+            for (final category in catalog.categories)
+              {'id': category.uuid, 'name': category.primaryName, 'primary_label': category.primaryLabel, 'is_builtin': 1, 'reporting_label_override': null},
           ];
           return <Map<String, Object?>>[];
         case 'execute': return null;
@@ -57,12 +61,13 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('Music lessons'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Search built-in categories'), findsOneWidget);
     await expectLater(
       find.byType(Scaffold),
       matchesGoldenFile('goldens/private-categories-preview.png'),
     );
     final privateRow = find.byKey(const ValueKey('category-private'));
-    await tester.tap(find.descendant(of: privateRow, matching: find.byTooltip('Edit reporting label')));
+    await tester.tap(find.descendant(of: privateRow, matching: find.byTooltip('Edit reporting label: Music lessons')));
     await tester.pumpAndSettle();
     expect(find.text('Picker name stays the same'), findsOneWidget);
     await expectLater(
