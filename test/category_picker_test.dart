@@ -96,7 +96,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(selections.last, first.uuid);
 
-    await tester.enterText(search, '');
+    final countBeforeEmptySearch = selections.length;
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.enterText(search, 'unmatched category sample');
+      await tester.pumpAndSettle();
+      expect(find.text('No categories found.'), findsOneWidget);
+      expect(find.ancestor(
+        of: find.text('No categories found.'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.liveRegion == true,
+        ),
+      ), findsWidgets);
+      expect(find.text('Uncategorized'), findsOneWidget);
+      expect(selections, hasLength(countBeforeEmptySearch));
+      await tester.tap(find.text('Clear search'));
+      await tester.pumpAndSettle();
+      expect(find.text('No categories found.'), findsNothing);
+      expect(find.text(catalog.groups.first.name), findsOneWidget);
+      expect(selections, hasLength(countBeforeEmptySearch));
+    } finally {
+      semantics.dispose();
+    }
+
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Uncategorized'));
     await tester.tap(find.text('Uncategorized'));
