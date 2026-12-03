@@ -852,11 +852,16 @@ class LedgerRepository {
     required String refundEntryId,
     required String expenseEntryId,
     LedgerPaymentComponentKind? componentKind,
-  }) => _atomic((transaction) => _addRefundLink(transaction, (
-    refundEntryId: refundEntryId,
-    expenseEntryId: expenseEntryId,
-    componentKind: componentKind,
-  )));
+    MinorUnitMoney? expectedRefundAmount,
+  }) => _atomic((transaction) => _addRefundLink(
+    transaction,
+    (
+      refundEntryId: refundEntryId,
+      expenseEntryId: expenseEntryId,
+      componentKind: componentKind,
+    ),
+    expectedRefundAmount: expectedRefundAmount,
+  ));
 
   Future<List<RefundLink>> refundLinks() async {
     final rows = await _db.query('ledger_refund_links');
@@ -997,7 +1002,11 @@ Future<void> _requireRefundUnlinkedForDuplicateReview(
   }
 }
 
-Future<void> _addRefundLink(DatabaseExecutor db, RefundLink link) async {
+Future<void> _addRefundLink(
+  DatabaseExecutor db,
+  RefundLink link, {
+  MinorUnitMoney? expectedRefundAmount,
+}) async {
   final (refundId, expenseId, kind) =
       (link.refundEntryId, link.expenseEntryId, link.componentKind);
   if (refundId == expenseId) throw StateError('A refund requires a separate expense.');
@@ -1009,6 +1018,10 @@ Future<void> _addRefundLink(DatabaseExecutor db, RefundLink link) async {
   final refund = await _eligibleRefundEndpoint(db, refundId, allowTransfer: false);
   final expense = await _eligibleRefundEndpoint(db, expenseId, allowTransfer: kind != null);
   final refundAmount = _paymentAmountFromRow(refund);
+  if (expectedRefundAmount != null &&
+      _moneyValue(refundAmount) != _moneyValue(expectedRefundAmount)) {
+    throw StateError('Refund amount has changed.');
+  }
   final expenseAmount = _paymentAmountFromRow(expense);
   if (refund['selected_treatment'] != LedgerEntryTreatment.refund.name ||
       refundAmount.minorUnits <= 0 ||
