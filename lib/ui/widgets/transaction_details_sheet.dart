@@ -10,6 +10,7 @@ import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
+import '../../modules/reports/ledger_spending_report.dart' show ledgerReportingDay;
 import '../format_ledger_money.dart';
 import '../screens/categories_screen.dart';
 import 'category_picker.dart';
@@ -716,26 +717,32 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
 
   Future<LedgerEntry?> _chooseManualTransfer(List<LedgerEntry> entries) {
     LedgerEntry? selected;
+    String evidence(LedgerEntry entry) {
+      final money = (entry.confirmedAmount ?? entry.observation.amount)!;
+      final day = ledgerReportingDay(entry)!;
+      return '${_refundAccountName(entry.userSelectedAccountId)}\n'
+          '${DateFormat.yMMMd().format(day)} · ${formatLedgerMinorUnits(BigInt.from(money.minorUnits), (currencyCode: money.currencyCode, currencyPrecision: money.currencyPrecision))}';
+    }
     return showDialog<LedgerEntry>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
         title: const Text('Choose transfer entry'),
-        content: entries.isEmpty ? const Text('No eligible transfer entry found.') : SizedBox(
-          width: double.maxFinite, height: MediaQuery.sizeOf(context).height * 0.45,
-          child: ListView.builder(itemCount: entries.length, itemBuilder: (context, index) {
+        content: SizedBox(
+          width: double.maxFinite, height: MediaQuery.sizeOf(context).height * 0.5,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Confirm both entries are the same transfer.'),
+            Text('Current entry: ${evidence(widget.transaction)}'),
+            const SizedBox(height: 8),
+            Expanded(child: entries.isEmpty ? const Text('No eligible transfer entry found.') : ListView.builder(itemCount: entries.length, itemBuilder: (context, index) {
             final entry = entries[index];
-            final money = (entry.confirmedAmount ?? entry.observation.amount)!;
-            final day = entry.confirmedReportDate ??
-                (entry.observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
-                    ? entry.observation.sourceDate!.toLocal() : entry.observation.sourceDate!);
             return ListTile(
               selected: selected == entry,
               title: Text(entry.observation.merchantLabel ?? 'Unlabeled transaction'),
-              subtitle: Text('${_refundAccountName(entry.userSelectedAccountId)}\n'
-                  '${DateFormat.yMMMd().format(day)} · ${formatLedgerMinorUnits(BigInt.from(money.minorUnits), (currencyCode: money.currencyCode, currencyPrecision: money.currencyPrecision))}'),
+              subtitle: Text(evidence(entry)),
               trailing: selected == entry ? const Icon(Icons.check) : null,
               onTap: () => update(() => selected = entry),
             );
-          }),
+          })),
+          ]),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           if (entries.isNotEmpty) FilledButton(onPressed: selected == null ? null : () => Navigator.pop(dialogContext, selected), child: const Text('Link transfer'))],
