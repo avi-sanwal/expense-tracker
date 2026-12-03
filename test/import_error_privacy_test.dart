@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:expense_log_app/core/logging/app_logger.dart';
 import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
@@ -143,7 +142,14 @@ void main() {
     await tester.tap(find.text('Choose CSV or Excel File'));
     await tester.pumpAndSettle();
     final importButton = find.text('Import 1 transaction');
+    await tester.scrollUntilVisible(
+      importButton,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await tester.ensureVisible(importButton);
+    expect(importButton, findsOneWidget);
     failCommit = true;
     await tester.tap(importButton);
     await tester.pumpAndSettle();

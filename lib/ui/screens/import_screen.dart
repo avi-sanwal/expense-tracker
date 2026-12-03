@@ -191,9 +191,8 @@ class _ImportScreenState extends State<ImportScreen> {
     String fallback,
   ) {
     if (error is FormatException &&
-        error.message is String &&
         safeFormatMessages.contains(error.message)) {
-      return error.message as String;
+      return error.message;
     }
     return fallback;
   }
