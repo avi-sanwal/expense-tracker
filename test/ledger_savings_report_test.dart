@@ -109,6 +109,35 @@ void main() {
       'candidate': LedgerSavingsReviewReason.pendingDuplicate,
     });
   });
+
+  test('requires one-sided treatment confirmation but accepts linked evidence', () {
+    final report = LedgerSavingsReport.forPeriod([
+      _movement('unclassified',
+        anchor: _entry('unclassified', -100, account: bank.id, treatment: null),
+        from: bank, to: investment, principal: _money(100)),
+      _movement('needs-review',
+        anchor: _entry('needs-review', -200, account: bank.id, needsReview: true),
+        from: bank, to: investment, principal: _money(200)),
+      _movement('confirmed',
+        anchor: _entry('confirmed', -300, account: bank.id),
+        from: bank, to: investment, principal: _money(300)),
+      _movement('linked',
+        anchor: _entry('linked-out', -400, account: bank.id,
+          treatment: null, needsReview: true),
+        peer: _entry('linked-in', 400, account: investment.id,
+          treatment: null, needsReview: true),
+        from: bank, to: investment, principal: _money(400)),
+    ], startDate: start, endDateExclusive: end);
+
+    expect(report.netMinorUnitsByCurrency.values.single, BigInt.from(700));
+    expect(report.includedMovements.map((movement) => movement.id),
+        ['confirmed', 'linked']);
+    expect({for (final review in report.reviewMovements)
+      review.movement.id: review.reason}, {
+      'unclassified': LedgerSavingsReviewReason.unresolvedTreatment,
+      'needs-review': LedgerSavingsReviewReason.unresolvedTreatment,
+    });
+  });
 }
 
 Account _account(String id, AccountType type, {String currency = 'INR'}) =>
@@ -124,6 +153,8 @@ LedgerEntry _entry(String id, int units, {
   bool instant = false,
   bool undated = false,
   bool possibleDuplicate = false,
+  LedgerEntryTreatment? treatment = LedgerEntryTreatment.transfer,
+  bool needsReview = false,
 }) => LedgerEntry(
   id: id,
   observation: LedgerEntryObservation(
@@ -135,7 +166,8 @@ LedgerEntry _entry(String id, int units, {
     provenance: const LedgerEntryProvenance(source: LedgerEntrySource.statement),
   ),
   userSelectedAccountId: account,
-  userSelectedTreatment: LedgerEntryTreatment.transfer,
+  userSelectedTreatment: treatment,
+  needsReview: needsReview,
   possibleDuplicate: possibleDuplicate,
 );
 

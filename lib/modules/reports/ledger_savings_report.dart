@@ -29,6 +29,7 @@ final class LedgerSavingsMovement {
 enum LedgerSavingsReviewReason {
   conflictingEvidence,
   unknownAccount,
+  unresolvedTreatment,
   unresolvedPrincipal,
   pendingDuplicate,
   unknownDate,
@@ -100,6 +101,10 @@ final class LedgerSavingsReport {
         reason = LedgerSavingsReviewReason.pendingDuplicate;
       } else if (from == null || to == null) {
         reason = LedgerSavingsReviewReason.unknownAccount;
+      } else if (movement.peer == null &&
+          (movement.anchor.userSelectedTreatment != LedgerEntryTreatment.transfer ||
+              movement.anchor.needsReview)) {
+        reason = LedgerSavingsReviewReason.unresolvedTreatment;
       } else if (principal == null) {
         reason = LedgerSavingsReviewReason.unresolvedPrincipal;
       } else if (!_supportsPrincipal(movement, from, to, principal)) {
