@@ -75,6 +75,7 @@ void main() {
             readComponents = true;
             return components;
           }
+          if (sql.contains('confirmed_savings_counterparty_id IS NOT NULL')) return <Map<String, Object?>>[];
           if (sql.contains('FROM ledger_entries')) return [entry];
           return <Map<String, Object?>>[];
         default:

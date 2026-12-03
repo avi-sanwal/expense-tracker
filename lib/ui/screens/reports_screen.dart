@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import '../../core/db/ledger_repository.dart'
     show DuplicateReview, LedgerCategory, RefundLink, TransferLink;
 import '../../models/inr_paise_parser.dart';
+import '../../models/account_identity.dart';
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
@@ -16,9 +17,12 @@ import '../../modules/categories/built_in_category_catalog.dart';
 import '../../modules/reports/ledger_spending_report.dart';
 import '../../modules/reports/category_report_projection.dart';
 import '../format_ledger_money.dart';
+import '../widgets/savings_report_view.dart';
 
 class ReportsScreen extends StatefulWidget {
   final List<LedgerEntry> entries;
+  final List<Account> accounts;
+  final Map<String, String> savingsCounterparties;
   final List<LedgerCategory> categories;
   final List<DuplicateReview> duplicateReviews;
   final List<TransferLink> transferLinks;
@@ -31,6 +35,8 @@ class ReportsScreen extends StatefulWidget {
   const ReportsScreen({
     super.key,
     required this.entries,
+    this.accounts = const [],
+    this.savingsCounterparties = const {},
     required this.categories,
     required this.duplicateReviews,
     required this.transferLinks,
@@ -536,6 +542,16 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
           for (final expense in drillDownItems)
             _buildExpenseDetail(expense, dateFormat),
         ],
+        const SizedBox(height: 20),
+        SavingsReportView(
+          month: month,
+          entries: widget.entries,
+          accounts: widget.accounts,
+          confirmedCounterparties: widget.savingsCounterparties,
+          transferLinks: widget.transferLinks,
+          duplicateReviews: widget.duplicateReviews,
+          paymentSplitsByEntryId: widget.paymentSplitsByEntryId,
+        ),
         const SizedBox(height: 20),
         ListenableBuilder(
           listenable: _offlineModel,

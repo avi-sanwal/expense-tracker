@@ -54,6 +54,7 @@ void main() {
           if (sql.contains('FROM targets')) {
             return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
           }
+          if (sql.contains('confirmed_savings_counterparty_id IS NOT NULL')) return <Map<String, Object?>>[];
           if (sql.contains('FROM ledger_entries')) {
             readLedger = true;
             return [entry];
