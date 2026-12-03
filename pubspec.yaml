@@ -34,6 +34,7 @@ flutter:
   assets:
     - assets/rules/categorisation_rules.json
     - assets/categories/built_in_categories.json
+    - assets/rules/mcc_category_map.json
     - assets/licenses/llama_cpp.txt
     - assets/licenses/qwen3_5.txt
 
