@@ -42,7 +42,7 @@ export async function validatePublicRegistry(input: unknown): Promise<PublicRegi
       const name = text(alias.name, 200);
       const provenance = text(alias.provenance, 512);
       const normalized = name.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
-      if (normalized.length === 0 || aliases.has(normalized)) throw new Error('Invalid public registry');
+      if (!/[\p{L}\p{N}]/u.test(normalized) || aliases.has(normalized)) throw new Error('Invalid public registry');
       aliases.add(normalized);
       if (aliases.size > 10000) throw new Error('Invalid public registry');
       publicAliases.push({ name, provenance, normalizedKey: normalized });

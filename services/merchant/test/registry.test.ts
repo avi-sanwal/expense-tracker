@@ -25,6 +25,7 @@ it('uses the app alias key for punctuation, whitespace, and Unicode text', async
   const merchant = (id: string, name: string) => ({ id, categoryMode: 'single', aliases: [alias(name)] });
   await expect(validatePublicRegistry({ version: 1, merchants: [merchant('one', 'Sample-Shop'), merchant('two', 'sample   shop')] })).rejects.toThrow();
   await expect(validatePublicRegistry({ version: 1, merchants: [merchant('one', '---')] })).rejects.toThrow();
+  await expect(validatePublicRegistry({ version: 1, merchants: [merchant('one', '\u0301')] })).rejects.toThrow();
   const result = await validatePublicRegistry({ version: 1, merchants: [merchant('one', 'नमस्ते-दुकान १२३')] });
   expect(result.merchants[0].aliases[0].normalizedKey).toBe('नमस्ते दुकान १२३');
 });
