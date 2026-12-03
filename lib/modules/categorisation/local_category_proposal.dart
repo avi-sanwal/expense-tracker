@@ -59,7 +59,15 @@ Future<LocalCategoryProposal> suggestLocalCategory({
       'If uncertain choose none. Return only the requested JSON.\n'
       'Categories: ${jsonEncode(names)}\nMerchant: ${jsonEncode(boundedMerchant)}';
   final reply = await generate(prompt, schema: schema, maxTokens: 64);
-  final decoded = jsonDecode(reply);
+  if (reply.length > 1024) {
+    throw const FormatException('Invalid local category suggestion.');
+  }
+  Object? decoded;
+  try {
+    decoded = jsonDecode(reply);
+  } on FormatException {
+    throw const FormatException('Invalid local category suggestion.');
+  }
   if (decoded is! Map<String, dynamic> || decoded.length != 1 || decoded['category'] is! String) {
     throw const FormatException('Invalid local category suggestion.');
   }

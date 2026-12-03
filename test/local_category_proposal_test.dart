@@ -34,6 +34,19 @@ void main() {
         generate: (prompt, {required schema, required maxTokens}) async => reply), throwsFormatException);
     }
   });
+  test('malformed and oversized replies do not appear in errors', () async {
+    const marker = 'private-sample-marker';
+    for (final reply in ['{ $marker', '${'x' * 4096}$marker']) {
+      try {
+        await suggestLocalCategory(entry: entry(), catalog: catalog, approvedRules: const [],
+          generate: (prompt, {required schema, required maxTokens}) async => reply);
+        fail('Expected an invalid suggestion error');
+      } on FormatException catch (error) {
+        expect(error.toString(), isNot(contains(marker)));
+        expect(error.source, isNull);
+      }
+    }
+  });
   test('does not run for non-expenses, reviewed items or approved matching rules', () async {
     var calls = 0;
     Future<String> generate(String prompt, {required Map<String, Object?> schema, required int maxTokens}) async {
