@@ -44,6 +44,11 @@ void main() {
     await tester.pumpAndSettle();
     final private = find.byKey(const ValueKey('report-category-private'));
     final public = find.byKey(const ValueKey('report-category-public'));
+    final reportScrollable = find.descendant(
+      of: find.byType(ReportsScreen), matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(private, 150, scrollable: reportScrollable);
+    await tester.pumpAndSettle();
     expect(find.text('Lessons (Private): -₹80'), findsOneWidget);
     expect(find.text('Lessons (Built-in): ₹30'), findsOneWidget);
     await tester.ensureVisible(private);

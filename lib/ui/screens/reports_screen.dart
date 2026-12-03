@@ -560,7 +560,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                   : 'No positive category totals in this month.')),
             ),
           )
-        else
+        else ...[
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -595,8 +595,10 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
               ),
             ),
           ),
-        const SizedBox(height: 12),
-        const Text('Chart shows positive net totals.'),
+          const SizedBox(height: 12),
+          const Text('Chart shows positive net totals.'),
+        ],
+        if (chartCategories.isEmpty) const SizedBox(height: 12),
         Wrap(
           spacing: 8,
           runSpacing: 8,
