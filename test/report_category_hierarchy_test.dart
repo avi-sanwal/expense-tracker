@@ -39,6 +39,7 @@ void main() {
     final group = find.text('Learning: -₹50');
     await tester.ensureVisible(group);
     await tester.pumpAndSettle();
+    expect(find.text('Uncategorized: ₹5', skipOffstage: false), findsOneWidget);
     await tester.tap(group);
     await tester.pumpAndSettle();
     final private = find.byKey(const ValueKey('report-category-private'));
@@ -59,6 +60,5 @@ void main() {
     expect(find.text('private refund'), findsNothing);
     expect(find.text('dollar purchase'), findsNothing);
     expect(find.text('old purchase'), findsNothing);
-    expect(find.text('Uncategorized: ₹5'), findsOneWidget);
   });
 }
