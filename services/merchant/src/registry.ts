@@ -1,4 +1,4 @@
-type PublicAlias = { name: string; provenance: string };
+type PublicAlias = { name: string; provenance: string; normalizedKey: string };
 type PublicMerchant = { id: string; digest: string; categoryMode: 'single' | 'multi'; aliases: PublicAlias[] };
 type PublicRegistry = { version: 1; merchants: PublicMerchant[] };
 
@@ -41,11 +41,11 @@ export async function validatePublicRegistry(input: unknown): Promise<PublicRegi
       const alias = record(raw, ['name', 'provenance']);
       const name = text(alias.name, 200);
       const provenance = text(alias.provenance, 512);
-      const normalized = name.toLowerCase().replace(/\s+/g, ' ');
-      if (aliases.has(normalized)) throw new Error('Invalid public registry');
+      const normalized = name.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+      if (normalized.length === 0 || aliases.has(normalized)) throw new Error('Invalid public registry');
       aliases.add(normalized);
       if (aliases.size > 10000) throw new Error('Invalid public registry');
-      publicAliases.push({ name, provenance });
+      publicAliases.push({ name, provenance, normalizedKey: normalized });
     }
     const bytes = new TextEncoder().encode(`expense-log:merchant:v1:${id}`);
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
