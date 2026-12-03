@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:expense_log_app/modules/categorisation/heuristic_categoriser.dart';
 import 'package:expense_log_app/ui/screens/import_screen.dart';
@@ -35,6 +34,7 @@ class _SamplePicker extends FilePickerPlatform {
     int compressionQuality = 0,
     AndroidOptions androidOptions = const AndroidOptions(),
     DarwinOptions darwinOptions = const DarwinOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
     WindowsOptions windowsOptions = const WindowsOptions(),
     WebOptions webOptions = const WebOptions(),
   }) async => _SampleFile();
