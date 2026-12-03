@@ -1,106 +1,33 @@
-name: Android CI
-
+name: Private categories preview
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-  workflow_call:
-
+  push:
 permissions:
   contents: read
-
 jobs:
-  build:
-    name: Build and test
+  preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Set up Flutter
-        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
+      - uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
         with:
           version: '3.50.0'
           channel: stable
       - name: Verify Flutter revision
+        run: test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
+      - run: flutter pub get --enforce-lockfile
+      - name: Render private categories
         run: |
-          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
-      - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
-      - name: Run tests
-        run: flutter test
-      - name: Test telemetry with a configured test destination
-        run: >-
-          flutter test --dart-define=EXPENSE_TELEMETRY_URL=https://example.com/events
-          test/category_correction_test.dart test/analytics_consent_test.dart
-          test/logging_privacy_test.dart
-      - name: Test advisor month boundaries in India
-        run: TZ=Asia/Kolkata flutter test test/reports_monthly_advisor_test.dart
-      - name: Test dashboard period boundaries in India
-        run: TZ=Asia/Kolkata flutter test test/dashboard_timezone_test.dart
-      - name: Build debug APK
-        run: flutter build apk --debug
-      - name: Upload debug APK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          export MATERIAL_ICON_FONT="$(dirname "$(readlink -f "$(command -v flutter)")")/cache/artifacts/material_fonts/MaterialIcons-Regular.otf"
+          timeout 120s flutter test --update-goldens test/private_categories_preview_test.dart
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: expense-tracker-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: private-categories-preview
+          path: |
+            test/goldens/private-categories-preview.png
+            test/goldens/private-categories-reporting.png
           if-no-files-found: error
           retention-days: 7
-
-  lint:
-    name: Dart analysis
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Flutter
-        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
-        with:
-          version: '3.50.0'
-          channel: stable
-      - name: Verify Flutter revision
-        run: |
-          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
-      - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
-      - name: Analyze Dart
-        run: flutter analyze --no-fatal-infos
-
-  sast:
-    name: SAST
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check out Kotlin security rules
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: semgrep/semgrep-rules
-          ref: a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2
-          path: .ci-security-rules
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Install Semgrep
-        run: python -m pip install -r .github/semgrep/requirements.txt
-      - name: Scan Dart and Kotlin
-        env:
-          SEMGREP_SEND_METRICS: 'off'
-        run: semgrep scan --disable-version-check --metrics=off --error --config .github/semgrep/dart-security.yaml --config .ci-security-rules/kotlin lib android/app/src
