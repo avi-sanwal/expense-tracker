@@ -38,16 +38,26 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
   )''');
   await db.execute('''CREATE TABLE ledger_entries (
     id TEXT PRIMARY KEY NOT NULL,
-    minor_units INTEGER NOT NULL,
-    currency_code TEXT NOT NULL,
-    currency_precision INTEGER NOT NULL CHECK(currency_precision BETWEEN 0 AND 4),
-    source_date TEXT NOT NULL,
-    source_date_precision TEXT NOT NULL,
+    minor_units INTEGER,
+    currency_code TEXT,
+    currency_precision INTEGER,
+    source_date TEXT,
+    source_date_precision TEXT,
     source TEXT NOT NULL,
     source_reference TEXT,
+    captured_at TEXT,
+    merchant_label TEXT,
+    needs_review INTEGER NOT NULL DEFAULT 0 CHECK(needs_review IN (0, 1)),
+    possible_duplicate INTEGER NOT NULL DEFAULT 0 CHECK(possible_duplicate IN (0, 1)),
     selected_account_id TEXT REFERENCES ledger_accounts(id),
     selected_treatment TEXT,
-    selected_category_id TEXT REFERENCES ledger_categories(id)
+    selected_category_id TEXT REFERENCES ledger_categories(id),
+    CHECK((minor_units IS NULL AND currency_code IS NULL AND currency_precision IS NULL)
+      OR (minor_units IS NOT NULL AND currency_code IS NOT NULL AND currency_precision IS NOT NULL
+        AND currency_precision BETWEEN 0 AND 4)),
+    CHECK((source_date IS NULL AND source_date_precision IS NULL)
+      OR (source_date IS NOT NULL AND source_date_precision IS NOT NULL
+        AND source_date_precision IN ('calendarDate', 'instant')))
   )''');
   await db.execute('''CREATE TABLE ledger_duplicate_reviews (
     candidate_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
@@ -150,21 +160,26 @@ class LedgerRepository {
 
   Future<void> insertEntry(LedgerEntry entry) async {
     final observation = entry.observation;
+    _validateMetadata(observation.merchantLabel);
     final date = observation.sourceDate;
-    final storedDate = observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
+    final storedDate = date == null ? null : observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
         ? date.toUtc().toIso8601String()
         : '${date.year.toString().padLeft(4, '0')}-'
             '${date.month.toString().padLeft(2, '0')}-'
             '${date.day.toString().padLeft(2, '0')}';
     await _db.insert('ledger_entries', {
       'id': entry.id,
-      'minor_units': observation.amount.minorUnits,
-      'currency_code': observation.amount.currencyCode,
-      'currency_precision': observation.amount.currencyPrecision,
+      'minor_units': observation.amount?.minorUnits,
+      'currency_code': observation.amount?.currencyCode,
+      'currency_precision': observation.amount?.currencyPrecision,
       'source_date': storedDate,
-      'source_date_precision': observation.sourceDatePrecision.name,
+      'source_date_precision': observation.sourceDatePrecision?.name,
       'source': observation.provenance.source.name,
       'source_reference': observation.provenance.sourceReference,
+      'captured_at': observation.capturedAt?.toUtc().toIso8601String(),
+      'merchant_label': observation.merchantLabel,
+      'needs_review': entry.needsReview ? 1 : 0,
+      'possible_duplicate': entry.possibleDuplicate ? 1 : 0,
       'selected_account_id': entry.userSelectedAccountId,
       'selected_treatment': entry.userSelectedTreatment?.name,
       'selected_category_id': entry.userSelectedCategoryId,
@@ -175,18 +190,23 @@ class LedgerRepository {
     final rows = await _db.query('ledger_entries');
     return rows.map((row) {
       final treatment = row['selected_treatment'] as String?;
+      final sourceDate = row['source_date'] as String?;
+      final datePrecision = row['source_date_precision'] as String?;
+      final capturedAt = row['captured_at'] as String?;
+      final minorUnits = row['minor_units'] as int?;
       return LedgerEntry(
         id: row['id'] as String,
         observation: LedgerEntryObservation(
-          amount: MinorUnitMoney(
-            minorUnits: row['minor_units'] as int,
+          amount: minorUnits == null ? null : MinorUnitMoney(
+            minorUnits: minorUnits,
             currencyCode: row['currency_code'] as String,
             currencyPrecision: row['currency_precision'] as int,
           ),
-          sourceDate: DateTime.parse(row['source_date'] as String),
-          sourceDatePrecision: LedgerEntryDatePrecision.values.byName(
-            row['source_date_precision'] as String,
-          ),
+          sourceDate: sourceDate == null ? null : DateTime.parse(sourceDate),
+          sourceDatePrecision: datePrecision == null ? null :
+              LedgerEntryDatePrecision.values.byName(datePrecision),
+          capturedAt: capturedAt == null ? null : DateTime.parse(capturedAt),
+          merchantLabel: row['merchant_label'] as String?,
           provenance: LedgerEntryProvenance(
             source: LedgerEntrySource.values.byName(row['source'] as String),
             sourceReference: row['source_reference'] as String?,
@@ -197,6 +217,8 @@ class LedgerRepository {
             ? null
             : LedgerEntryTreatment.values.byName(treatment),
         userSelectedCategoryId: row['selected_category_id'] as String?,
+        needsReview: row['needs_review'] == 1,
+        possibleDuplicate: row['possible_duplicate'] == 1,
       );
     }).toList();
   }

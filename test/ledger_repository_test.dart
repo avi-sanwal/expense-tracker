@@ -92,6 +92,7 @@ void main() {
 
     await repository.insertEntry(LedgerEntry(
       id: 'calendar',
+      needsReview: true,
       observation: LedgerEntryObservation(
         amount: MinorUnitMoney(
           minorUnits: 1,
@@ -106,6 +107,36 @@ void main() {
     expect(writes.last['arguments'], contains('2026-01-02'));
     expect((await repository.entries()).last.observation.sourceDate,
         DateTime(2026, 1, 2));
+    expect((await repository.entries()).last.needsReview, isTrue);
+    expect((await repository.entries()).last.possibleDuplicate, isFalse);
+
+    final capture = DateTime(2026, 1, 3, 12);
+    await repository.insertEntry(LedgerEntry(
+      id: 'capture-only',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+        capturedAt: capture,
+        merchantLabel: 'Sample Store',
+      ),
+      needsReview: true,
+      possibleDuplicate: true,
+    ));
+    final captured = (await repository.entries()).last;
+    expect(captured.observation.amount, isNull);
+    expect(captured.observation.sourceDate, isNull);
+    expect(captured.observation.sourceDatePrecision, isNull);
+    expect(captured.observation.capturedAt, capture.toUtc());
+    expect(captured.observation.merchantLabel, 'Sample Store');
+    expect(captured.needsReview, isTrue);
+    expect(captured.possibleDuplicate, isTrue);
+    expect(writes.last['arguments'], contains(capture.toUtc().toIso8601String()));
+    await expectLater(repository.insertEntry(LedgerEntry(
+      id: 'unsafe',
+      observation: LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+        merchantLabel: 'Account 123456789',
+      ),
+    )), throwsArgumentError);
 
     await expectLater(
       repository.insertAccount(Account(
@@ -116,6 +147,6 @@ void main() {
       )),
       throwsArgumentError,
     );
-    expect(writes, hasLength(2));
+    expect(writes, hasLength(3));
   });
 }

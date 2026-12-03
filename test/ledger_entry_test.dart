@@ -84,6 +84,25 @@ void main() {
   });
 
   group('LedgerEntry', () {
+    test('allows capture-only evidence and rejects inconsistent source dates', () {
+      final capture = DateTime.utc(2026, 1, 2, 3);
+      final observation = LedgerEntryObservation(
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+        capturedAt: capture,
+      );
+      expect(observation.amount, isNull);
+      expect(observation.sourceDate, isNull);
+      expect(observation.sourceDatePrecision, isNull);
+      expect(observation.capturedAt, capture);
+      expect(() => LedgerEntryObservation(
+        sourceDate: DateTime.utc(2026),
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+      ), throwsArgumentError);
+      expect(() => LedgerEntryObservation(
+        sourceDatePrecision: LedgerEntryDatePrecision.instant,
+        provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+      ), throwsArgumentError);
+    });
     test('separates observation from user selections', () {
       final sourceDate = DateTime.utc(2026, 12, 1);
       final entry = LedgerEntry(
@@ -106,11 +125,11 @@ void main() {
         userSelectedCategoryId: 'category-1',
       );
 
-      expect(entry.observation.amount.minorUnits, -12345);
-      expect(entry.observation.amount.currencyCode, 'KWD');
-      expect(entry.observation.amount.currencyPrecision, 3);
+      expect(entry.observation.amount!.minorUnits, -12345);
+      expect(entry.observation.amount!.currencyCode, 'KWD');
+      expect(entry.observation.amount!.currencyPrecision, 3);
       expect(entry.observation.sourceDate, sourceDate);
-      expect(entry.observation.sourceDate.isUtc, isTrue);
+      expect(entry.observation.sourceDate!.isUtc, isTrue);
       expect(
         entry.observation.sourceDatePrecision,
         LedgerEntryDatePrecision.instant,
@@ -145,7 +164,7 @@ void main() {
       expect(entry.userSelectedAccountId, isNull);
       expect(entry.userSelectedTreatment, isNull);
       expect(entry.userSelectedCategoryId, isNull);
-      expect(entry.observation.sourceDate.isUtc, isFalse);
+      expect(entry.observation.sourceDate!.isUtc, isFalse);
       expect(
         entry.observation.sourceDatePrecision,
         LedgerEntryDatePrecision.calendarDate,
