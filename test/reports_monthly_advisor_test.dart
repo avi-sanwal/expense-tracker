@@ -98,7 +98,9 @@ void main() {
     await tester.pumpAndSettle();
     final tips = find.text('Get offline tips');
     await tester.scrollUntilVisible(tips, 180);
-    await tester.tap(tips);
+    await tester.ensureVisible(tips);
+    await tester.pumpAndSettle();
+    await tester.tap(tips.hitTestable());
     await tester.pumpAndSettle();
 
     expect(offline.prompt, contains('Period: $previousLabel'));

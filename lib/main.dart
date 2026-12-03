@@ -159,6 +159,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   List<LedgerEntry> _items = [];
   List<DuplicateReview> _duplicateReviews = [];
   List<TransferLink> _transferLinks = [];
+  Map<String, String> _savingsCounterparties = {};
   List<RefundLink> _refundLinks = [];
   Map<String, LedgerPaymentSplit> _paymentSplitsByEntryId = {};
   List<Account> _accounts = [];
@@ -224,6 +225,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           entries: await repository.entries(),
           duplicateReviews: await repository.duplicateCandidates(),
           transferLinks: await repository.transferLinks(),
+          savingsCounterparties: await repository.savingsCounterparties(),
           refundLinks: await repository.refundLinks(),
           paymentSplitsByEntryId: await repository.paymentSplitsByEntryId(),
           accounts: await repository.accounts(),
@@ -236,6 +238,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _items = snapshot.entries;
         _duplicateReviews = snapshot.duplicateReviews;
         _transferLinks = snapshot.transferLinks;
+        _savingsCounterparties = snapshot.savingsCounterparties;
         _refundLinks = snapshot.refundLinks;
         _paymentSplitsByEntryId = snapshot.paymentSplitsByEntryId;
         _accounts = snapshot.accounts;
@@ -720,6 +723,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _buildDashboard(),
       ReportsScreen(
         entries: _items,
+        accounts: _accounts,
+        savingsCounterparties: _savingsCounterparties,
         categories: _categories,
         duplicateReviews: _duplicateReviews,
         transferLinks: _transferLinks,

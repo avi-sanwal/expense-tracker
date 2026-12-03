@@ -42,6 +42,7 @@ void main() {
         case 'openDatabase': return {'id': 1};
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('confirmed_savings_counterparty_id IS NOT NULL')) return <Map<String, Object?>>[];
           if (sql.contains('FROM ledger_entries')) {
             if (sql.contains('WHERE id = ?')) {
               return rows.where((row) => row['id'] == values.single).toList();

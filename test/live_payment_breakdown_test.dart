@@ -85,6 +85,7 @@ void main() {
             expect(values, [outgoingId]);
             return components.map(Map<String, Object?>.of).toList();
           }
+          if (sql.contains('confirmed_savings_counterparty_id IS NOT NULL')) return <Map<String, Object?>>[];
           if (sql.contains('FROM ledger_entries')) {
             return values.isEmpty ? [outgoing, incoming, editable] : [outgoing];
           }

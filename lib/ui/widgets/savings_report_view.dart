@@ -20,6 +20,7 @@ class SavingsReportView extends StatelessWidget {
     required this.transferLinks,
     this.duplicateReviews = const [],
     this.paymentSplitsByEntryId = const {},
+    this.confirmedCounterparties = const {},
     this.additionalMovements = const [],
   });
 
@@ -29,6 +30,7 @@ class SavingsReportView extends StatelessWidget {
   final List<TransferLink> transferLinks;
   final List<DuplicateReview> duplicateReviews;
   final Map<String, LedgerPaymentSplit> paymentSplitsByEntryId;
+  final Map<String, String> confirmedCounterparties;
   final List<LedgerSavingsMovement> additionalMovements;
 
   @override
@@ -36,7 +38,8 @@ class SavingsReportView extends StatelessWidget {
     final report = LedgerSavingsReport.forPeriod(
       [
         ...ledgerSavingsMovements(entries, accounts: accounts, transferLinks: transferLinks,
-          paymentSplitsByEntryId: paymentSplitsByEntryId),
+          paymentSplitsByEntryId: paymentSplitsByEntryId,
+          confirmedCounterparties: confirmedCounterparties),
         ...additionalMovements,
       ],
       startDate: DateTime(month.year, month.month),
