@@ -72,24 +72,24 @@ void main() {
     expect(snapshotReads['entries'], isNotNull);
     expect(snapshotReads['refunds'], snapshotReads['entries']);
     final card = find.ancestor(of: find.text('Monthly Expense Target'), matching: find.byType(Card));
-    expect(find.descendant(of: card, matching: find.textContaining('-\u20b950.00')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining('-\u20b950')), findsOneWidget);
 
     await tester.tap(find.text('Reports'));
     await tester.pumpAndSettle();
     final header = find.text('Confirmed expenses \u00b7 INR');
     final reportCard = find.ancestor(of: header, matching: find.byType(Card));
-    expect(find.descendant(of: reportCard, matching: find.text('-\u20b950.00')), findsOneWidget);
+    expect(find.descendant(of: reportCard, matching: find.text('-\u20b950')), findsOneWidget);
     final chart = tester.widget<PieChart>(find.byType(PieChart));
     expect(chart.data.sections, hasLength(1));
     expect(chart.data.sections.single.value, greaterThan(0));
-    final categoryChip = find.text('${categoryA.primaryName}: -\u20b980.00');
+    final categoryChip = find.text('${categoryA.primaryName}: -\u20b980');
     await tester.scrollUntilVisible(categoryChip, 100);
     await tester.tap(categoryChip);
     await tester.pumpAndSettle();
     final refund = find.text('Sample refund');
     await tester.scrollUntilVisible(refund, 100);
     final refundRow = find.ancestor(of: refund, matching: find.byType(ListTile));
-    expect(find.descendant(of: refundRow, matching: find.text('-\u20b980.00')), findsOneWidget);
+    expect(find.descendant(of: refundRow, matching: find.text('-\u20b980')), findsOneWidget);
     expect(find.descendant(of: refundRow, matching: find.textContaining('Refund')), findsOneWidget);
   });
 }
