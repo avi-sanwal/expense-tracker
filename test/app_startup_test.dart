@@ -95,6 +95,8 @@ void main() {
           if (sql.contains('FROM app_preferences')) return [{'id': 1, 'setup_completed': completed ? 1 : 0,
             'setup_step': 'options', 'telemetry_endpoint': null}];
           if (sql.contains('FROM targets')) return [{'monthly_limit': 25000.0, 'yearly_limit': 300000.0}];
+          if (sql.contains('FROM ledger_entries') &&
+              sql.contains('confirmed_savings_counterparty_id IS NOT NULL')) return <Map<String, Object?>>[];
           if (sql.contains('FROM ledger_entries')) return [{'id': 'review-entry', 'source': 'statement',
             'needs_review': 1, 'possible_duplicate': 0}];
           return <Map<String, Object?>>[];
