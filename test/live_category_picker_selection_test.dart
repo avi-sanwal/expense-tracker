@@ -111,7 +111,9 @@ void main() {
     await openPicker();
     await tester.enterText(find.widgetWithText(TextField, 'Search categories'), privateName);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(privateName));
+    await tester.tap(find.ancestor(
+      of: find.text(privateName), matching: find.byType(ListTile),
+    ));
     await tester.pumpAndSettle();
     expect(find.text('Category: $privateName'), findsOneWidget);
     await save();
