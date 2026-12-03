@@ -134,14 +134,25 @@ class _CategoryDatabase {
         if (sql.startsWith('UPDATE ledger_categories')) {
           final assignments = RegExp(r'SET\s+(.+?)\s+WHERE', caseSensitive: false)
               .firstMatch(sql)!.group(1)!.split(',');
-          final id = values[assignments.length] as String;
+          final placeholderCount = assignments.where((assignment) =>
+              assignment.split('=')[1].trim() == '?').length;
+          final id = values[placeholderCount] as String;
           final row = rows[id];
           if (row == null) return 0;
           final predicate = sql.substring(sql.indexOf('WHERE'));
           if (predicate.contains('is_builtin = 0') && row['is_builtin'] != 0) return 0;
           if (predicate.contains('is_builtin = 1') && row['is_builtin'] != 1) return 0;
-          for (var i = 0; i < assignments.length; i++) {
-            row[assignments[i].split('=').first.trim()] = values[i];
+          var index = 0;
+          for (final assignment in assignments) {
+            final parts = assignment.split('=');
+            final expression = parts[1].trim();
+            if (expression == '?') {
+              row[parts[0].trim()] = values[index++];
+            } else if (expression.toUpperCase() == 'NULL') {
+              row[parts[0].trim()] = null;
+            } else {
+              throw StateError('Unexpected category assignment');
+            }
           }
           return 1;
         }

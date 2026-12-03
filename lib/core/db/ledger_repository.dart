@@ -85,10 +85,6 @@ Future<void> seedLedgerCategories(
       whereArgs: [category.uuid],
     );
     if (updated == 0) {
-      final existing = await executor.query(
-        'ledger_categories', columns: ['id'], where: 'id = ?', whereArgs: [category.uuid],
-      );
-      if (existing.isNotEmpty) throw StateError('Category ID conflicts with a built-in category.');
       await executor.insert('ledger_categories', {
         'id': category.uuid,
         'name': category.primaryName,
