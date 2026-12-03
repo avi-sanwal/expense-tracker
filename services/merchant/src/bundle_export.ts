@@ -30,6 +30,11 @@ export async function exportVerifiedMerchantMappings(
         SELECT 1 FROM current_mappings other
         WHERE other.merchant_id = c.merchant_id AND other.scope <> c.scope
       )
+      AND NOT EXISTS (
+        SELECT 1 FROM current_merchant_suppressions suppression
+        WHERE suppression.merchant_id = c.merchant_id AND suppression.scope = c.scope
+          AND suppression.category_id = r.category_id
+      )
     ORDER BY m.digest, c.scope
   `).all<VerifiedMerchantMapping>();
 
