@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'support/ledger_category_asset.dart';
+
 void main() {
   testWidgets('dashboard reads its monthly expense from the ledger', (
     tester,
@@ -96,6 +98,7 @@ void main() {
     tester,
   ) async {
     await HeuristicCategoriser.loadFromAsset();
+    installLedgerCategoryAsset();
     final now = DateTime.now();
     final sourceDate = '${now.year.toString().padLeft(4, '0')}-'
         '${now.month.toString().padLeft(2, '0')}-01';
