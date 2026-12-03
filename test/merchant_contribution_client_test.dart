@@ -118,4 +118,13 @@ void main() {
         requestToken: (_) async => null), throwsArgumentError);
     }
   });
+
+  test('TLS handshake failure returns unavailable and closes the client', () async {
+    final fake = FakeClient((_) async => throw const HandshakeException('private transport detail'));
+    final client = MerchantContributionClient(origin: Uri.parse('https://example.invalid'), categories: categories,
+      requestToken: (_) async => 'token', createClient: () => fake);
+    final prepared = client.prepare(match: match('single'), categoryId: category, requestId: requestId);
+    expect((await client.submit(prepared, enabled: true, confirmed: true)).status, MerchantContributionStatus.unavailable);
+    expect(fake.closed, isTrue);
+  });
 }

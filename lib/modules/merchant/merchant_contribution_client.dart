@@ -88,6 +88,8 @@ final class MerchantContributionClient {
       return _unavailable;
     } on SocketException {
       return _unavailable;
+    } on TlsException {
+      return _unavailable;
     } on FormatException {
       return _unavailable;
     } finally {
