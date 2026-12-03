@@ -297,6 +297,36 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
         : first.currencyPrecision.compareTo(second.currencyPrecision);
   }
 
+  String _groupName(CategoryReportGroup group) =>
+      group.kind == CategoryReportGroupKind.label &&
+          (group.label == 'Uncategorized' || group.label == 'Category unavailable')
+      ? '${group.label} (reporting label)' : group.label;
+
+  String _categoryDisplayName(CategoryReportCategory category, List<CategoryReportCategory> peers) {
+    final status = category.isBuiltIn == null ? '' : category.isBuiltIn! ? ' (Built-in)' : ' (Private)';
+    final duplicates = peers.where((other) =>
+        other.name == category.name && other.isBuiltIn == category.isBuiltIn).toList();
+    if (duplicates.length < 2 || category.id == null) return '${category.name}$status';
+    String suffix(String id) => id.length <= 4 ? id : id.substring(id.length - 4);
+    final shortId = suffix(category.id!);
+    final collision = duplicates.where((other) => other.id != null && suffix(other.id!) == shortId).length > 1;
+    return '${category.name}$status (ID ${collision ? category.id : shortId})';
+  }
+
+  int _compareGroups(CategoryReportGroup a, CategoryReportGroup b) {
+    final total = b.minorUnits.compareTo(a.minorUnits);
+    if (total != 0) return total;
+    final label = a.label.compareTo(b.label);
+    return label != 0 ? label : a.kind.index.compareTo(b.kind.index);
+  }
+
+  int _compareCategories(CategoryReportCategory a, CategoryReportCategory b) {
+    final total = b.minorUnits.compareTo(a.minorUnits);
+    if (total != 0) return total;
+    final name = a.name.compareTo(b.name);
+    return name != 0 ? name : (a.id ?? '').compareTo(b.id ?? '');
+  }
+
   @override
   Widget build(BuildContext context) {
     final monthFormat = DateFormat.yMMMM();
@@ -409,12 +439,12 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
             ),
         if (selectedGroup != null) ...[
           const SizedBox(height: 16),
-          Text('Categories: ${selectedGroup.label}'),
+          Text('Categories: ${_groupName(selectedGroup)}'),
           Wrap(children: [
-            for (final category in selectedGroup.categories)
+            for (final category in (selectedGroup.categories.toList()..sort(_compareCategories)))
               ChoiceChip(
                 key: ValueKey('report-category-${category.id ?? 'uncategorized'}'),
-                label: Text('${category.name}${category.isBuiltIn == null ? '' : category.isBuiltIn! ? ' (Built-in)' : ' (Private)'}: ${_formatAmount(category.minorUnits, _selectedCurrency!)}'),
+                label: Text('${_categoryDisplayName(category, selectedGroup.categories)}: ${_formatAmount(category.minorUnits, _selectedCurrency!)}'),
                 selected: _hasSelectedCategory && _selectedCategoryId == category.id,
                 onSelected: (_) => setState(() {
                   _hasSelectedCategory = true;
@@ -426,7 +456,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
         if (selectedCategory != null) ...[
           const SizedBox(height: 16),
           Text(
-            'Details: ${selectedCategory.name} (${drillDownItems.length})',
+            'Details: ${_categoryDisplayName(selectedCategory, selectedGroup!.categories)} (${drillDownItems.length})',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
@@ -455,7 +485,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
   }) {
     final currentAmount = current?.totalMinorUnits ?? BigInt.zero;
     final previousAmount = previous?.totalMinorUnits ?? BigInt.zero;
-    final categories = projection?.groups ?? const <CategoryReportGroup>[];
+    final categories = (projection?.groups.toList() ?? <CategoryReportGroup>[])..sort(_compareGroups);
     final chartCategories = categories
         .where((entry) => entry.minorUnits > BigInt.zero)
         .toList();
@@ -529,7 +559,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                                   selectedCurrency
                               ? 64
                               : 54,
-                          title: entry.$2.label.split(' ').first,
+                          title: _groupName(entry.$2),
                           titleStyle: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -551,7 +581,7 @@ ${categoryLines.isEmpty ? 'No confirmed expense categories recorded' : categoryL
                 _selectedGroup == (entry.kind, entry.label) && selectedCurrency;
             return ChoiceChip(
               label: Text(
-                '${entry.label}: ${_formatAmount(entry.minorUnits, currency)}',
+                '${_groupName(entry)}: ${_formatAmount(entry.minorUnits, currency)}',
               ),
               selected: selected,
               onSelected: (_) => setState(() {
