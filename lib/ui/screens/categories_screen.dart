@@ -7,6 +7,12 @@ import '../../core/logging/app_logger.dart';
 import '../../core/privacy/metadata.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 
+Future<String?> showCreatePrivateCategory(BuildContext context) => showDialog<String>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => const _CategoryForm(category: null, editingReportingLabel: false),
+);
+
 class CategoriesScreen extends StatefulWidget {
   const CategoriesScreen({super.key});
 
@@ -68,7 +74,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     LedgerCategory? category,
     bool editingReportingLabel = false,
   }) async {
-    final changed = await showDialog<bool>(
+    final changed = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _CategoryForm(
@@ -76,7 +82,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         editingReportingLabel: editingReportingLabel,
       ),
     );
-    if (changed == true && mounted) {
+    if (changed != null && mounted) {
       setState(() => _message = null);
       await _load();
     }
@@ -263,12 +269,13 @@ class _CategoryFormState extends State<_CategoryForm> {
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
       final category = widget.category;
+      String? savedId = category?.id;
       if (widget.editingReportingLabel) {
         await repository.setCategoryReportingLabelOverride(
           id: category!.id, label: clear ? null : _label.text,
         );
       } else if (category == null) {
-        await repository.createCustomCategory(
+        savedId = await repository.createCustomCategory(
           name: _name.text, primaryLabel: _label.text,
         );
       } else {
@@ -276,7 +283,7 @@ class _CategoryFormState extends State<_CategoryForm> {
           id: category.id, name: _name.text, primaryLabel: _label.text,
         );
       }
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, savedId);
     } on ArgumentError {
       if (mounted) {
         setState(() => _error = 'Could not save category. Check the entered values.');
@@ -294,7 +301,9 @@ class _CategoryFormState extends State<_CategoryForm> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
     title: Text(widget.editingReportingLabel
         ? 'Reporting label'
         : widget.category == null ? 'Add private category' : 'Edit private category'),
@@ -302,6 +311,8 @@ class _CategoryFormState extends State<_CategoryForm> {
       child: Form(
         key: _form,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (widget.category == null)
+            const Text('Private categories stay on this device.'),
           if (widget.editingReportingLabel) ...[
             Text('Category: ${widget.category!.name}'),
             const Text('Picker name stays the same'),
@@ -333,5 +344,6 @@ class _CategoryFormState extends State<_CategoryForm> {
       ),
       FilledButton(onPressed: _busy ? null : _save, child: const Text('Save')),
     ],
+    ),
   );
 }
