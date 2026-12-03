@@ -36,7 +36,21 @@ void main() {
           final columns = RegExp(r'\(([^)]+)\)').firstMatch(sql)!
               .group(1)!.split(',').map((column) => column.trim()).toList();
           final values = args['arguments'] as List;
-          storedRows.add(Map.fromIterables(columns, values));
+          final placeholders = RegExp(r'VALUES\s*\(([^)]+)\)', caseSensitive: false)
+              .firstMatch(sql)!.group(1)!.split(',');
+          var argumentIndex = 0;
+          final row = <String, Object?>{};
+          for (var i = 0; i < columns.length; i++) {
+            final placeholder = placeholders[i].trim();
+            if (placeholder == '?') {
+              row[columns[i]] = values[argumentIndex++];
+            } else if (placeholder.toUpperCase() == 'NULL') {
+              row[columns[i]] = null;
+            } else {
+              throw StateError('Unexpected insert value: $placeholder');
+            }
+          }
+          storedRows.add(row);
           return 1;
         default:
           throw StateError('Unexpected operation: ${call.method}');
