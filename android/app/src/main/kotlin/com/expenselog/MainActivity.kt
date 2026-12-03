@@ -14,9 +14,29 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var playIntegrityBridge: PlayIntegrityBridge? = null
+    private var backupReader: BackupDocumentReader? = null
+    private var backupChannel: MethodChannel? = null
+    private val backupRequestCode = 49173
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        backupReader = BackupDocumentReader(this, backupRequestCode)
+        backupChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.expenselog/backup_document")
+        backupChannel?.setMethodCallHandler { call, result ->
+            val reader = backupReader
+            if (reader == null) {
+                result.success(mapOf("status" to "unavailable"))
+            } else when (call.method) {
+                "pick" -> reader.pick(result)
+                "release" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null) result.success(mapOf("status" to "invalid_path"))
+                    else reader.release(path, result)
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         playIntegrityBridge = PlayIntegrityBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
@@ -97,9 +117,18 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        backupChannel?.setMethodCallHandler(null)
+        backupChannel = null
+        backupReader?.dispose()
+        backupReader = null
         playIntegrityBridge?.dispose()
         playIntegrityBridge = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (backupReader?.onActivityResult(requestCode, resultCode, data) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun selectedNotificationPackages(): Set<String> =
