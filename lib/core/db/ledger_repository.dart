@@ -14,6 +14,36 @@ typedef DuplicateReview = ({
 
 typedef TransferLink = ({String outgoingEntryId, String incomingEntryId});
 
+typedef LedgerSelections = ({
+  String? accountId,
+  LedgerEntryTreatment? treatment,
+  String? categoryId,
+  bool needsReview,
+  bool possibleDuplicate,
+});
+
+/// An opaque snapshot returned by deletion and accepted by undo.
+class DeletedLedgerEntry {
+  DeletedLedgerEntry._(this._entry, this._duplicates, this._transfers, this._peers);
+
+  final Map<String, Object?> _entry;
+  final List<Map<String, Object?>> _duplicates;
+  final List<Map<String, Object?>> _transfers;
+  final Map<String, _PeerState> _peers;
+}
+
+typedef _PeerState = ({String? accountId, String? treatment, bool checkTreatment});
+
+Future<_PeerState> _peerState(DatabaseExecutor db, String id, bool checkTreatment) async {
+  final rows = await db.query('ledger_entries', where: 'id = ?', whereArgs: [id]);
+  if (rows.length != 1) throw StateError('Linked ledger entry has changed.');
+  return (
+    accountId: rows.single['selected_account_id'] as String?,
+    treatment: rows.single['selected_treatment'] as String?,
+    checkTreatment: checkTreatment,
+  );
+}
+
 Future<void> createLedgerSchema(DatabaseExecutor db) async {
   await db.execute('''CREATE TABLE ledger_categories (
     id TEXT PRIMARY KEY NOT NULL,
@@ -91,10 +121,101 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
 class LedgerRepository {
   LedgerRepository(Database db) : _db = db;
 
-  /// Use only within the callback that owns [transaction].
+  /// Use only within the callback that owns [transaction]. Propagate failures
+  /// so the owner rolls back all operations in that transaction.
   LedgerRepository.inTransaction(Transaction transaction) : _db = transaction;
 
   final DatabaseExecutor _db;
+
+  Future<T> _atomic<T>(Future<T> Function(DatabaseExecutor) operation) async {
+    final executor = _db;
+    if (executor is Database) return executor.transaction(operation);
+    return operation(executor);
+  }
+
+  Future<void> updateSelections({
+    required String id,
+    required LedgerSelections expected,
+    required LedgerSelections updated,
+  }) async {
+    final changesTransferEvidence = expected.accountId != updated.accountId ||
+        expected.treatment != updated.treatment;
+    final changesAccount = expected.accountId != updated.accountId;
+    final changed = await _db.update('ledger_entries', {
+      'selected_account_id': updated.accountId,
+      'selected_treatment': updated.treatment?.name,
+      'selected_category_id': updated.categoryId,
+      'needs_review': updated.needsReview ? 1 : 0,
+      'possible_duplicate': updated.possibleDuplicate ? 1 : 0,
+    }, where: 'id = ? AND selected_account_id IS ? AND selected_treatment IS ? '
+        'AND selected_category_id IS ? AND needs_review = ? AND possible_duplicate = ?'
+        '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
+        '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
+        whereArgs: [id, expected.accountId, expected.treatment?.name,
+          expected.categoryId, expected.needsReview ? 1 : 0,
+          expected.possibleDuplicate ? 1 : 0,
+          if (changesTransferEvidence) ...[id, id],
+          if (changesAccount) ...[id, id]]);
+    if (changed != 1) throw StateError('Ledger selections or links have changed.');
+  }
+
+  Future<DeletedLedgerEntry> deleteEntry({required String id, required LedgerSelections expected}) => _atomic((transaction) async {
+    final entries = await transaction.query('ledger_entries', where: 'id = ?', whereArgs: [id]);
+    if (entries.length != 1) throw StateError('Ledger entry is no longer available.');
+    final entry = entries.single;
+    if (entry['selected_account_id'] != expected.accountId ||
+        entry['selected_treatment'] != expected.treatment?.name ||
+        entry['selected_category_id'] != expected.categoryId ||
+        entry['needs_review'] != (expected.needsReview ? 1 : 0) ||
+        entry['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0)) {
+      throw StateError('Ledger entry has changed.');
+    }
+    const duplicateWhere = 'candidate_entry_id = ? OR original_entry_id = ?';
+    const transferWhere = 'outgoing_entry_id = ? OR incoming_entry_id = ?';
+    final duplicates = await transaction.query('ledger_duplicate_reviews',
+        where: duplicateWhere, whereArgs: [id, id]);
+    final transfers = await transaction.query('ledger_transfers',
+        where: transferWhere, whereArgs: [id, id]);
+    final peerIds = <String>{
+      for (final row in duplicates)
+        if (row['decision'] != 'keepBoth') row['candidate_entry_id'] as String,
+      for (final row in duplicates)
+        if (row['decision'] != 'keepBoth') row['original_entry_id'] as String,
+      for (final row in transfers) row['outgoing_entry_id'] as String,
+      for (final row in transfers) row['incoming_entry_id'] as String,
+    }..remove(id);
+    final transferPeers = <String>{
+      for (final row in transfers) row['outgoing_entry_id'] as String,
+      for (final row in transfers) row['incoming_entry_id'] as String,
+    }..remove(id);
+    await transaction.delete('ledger_duplicate_reviews', where: duplicateWhere, whereArgs: [id, id]);
+    await transaction.delete('ledger_transfers', where: transferWhere, whereArgs: [id, id]);
+    final deleted = await transaction.delete('ledger_entries', where: 'id = ?', whereArgs: [id]);
+    if (deleted != 1) throw StateError('Ledger entry is no longer available.');
+    final peers = <String, _PeerState>{};
+    for (final peerId in peerIds) {
+      peers[peerId] = await _peerState(transaction, peerId, transferPeers.contains(peerId));
+    }
+    return DeletedLedgerEntry._(entry, duplicates, transfers, peers);
+  });
+
+  Future<void> restoreDeletedEntry(DeletedLedgerEntry snapshot) => _atomic((transaction) async {
+    for (final peer in snapshot._peers.entries) {
+      final expected = peer.value;
+      final current = await _peerState(transaction, peer.key, expected.checkTreatment);
+      if (current.accountId != expected.accountId ||
+          (expected.checkTreatment && current.treatment != expected.treatment)) {
+        throw StateError('Linked ledger entry has changed.');
+      }
+    }
+    await transaction.insert('ledger_entries', snapshot._entry);
+    for (final row in snapshot._duplicates) {
+      await transaction.insert('ledger_duplicate_reviews', row);
+    }
+    for (final row in snapshot._transfers) {
+      await transaction.insert('ledger_transfers', row);
+    }
+  });
 
   Future<void> seedCategories(BuiltInCategoryCatalog catalog) async {
     Future<void> seed(DatabaseExecutor executor) async {
