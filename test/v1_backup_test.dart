@@ -26,6 +26,8 @@ Map<String, Object?> sampleBackup() => {
       'source_reference_kind': null, 'captured_at': null,
       'merchant_label': 'Sample shop', 'selected_account_id': 'account-1',
       'selected_treatment': 'expense', 'selected_category_id': categoryId,
+      'automatic_category_id': categoryId, 'category_override': true,
+      'confirmed_savings_counterparty_id': null,
       'needs_review': false, 'possible_duplicate': false,
       'confirmed_amount': null, 'confirmed_report_date': null},
   ],
@@ -51,6 +53,57 @@ void main() {
     expect(restored['accounts'].single['suffix'], '1234');
     expect(restored['categories'].single['name'], 'Music lessons');
     expect(backup.categoryRules.map((rule) => rule.key), ['sample shop', 'sample shop']);
+    expect(backup.entries.single.automaticCategoryId, categoryId);
+    expect(backup.entries.single.hasCategoryOverride, isTrue);
+    expect(backup.savingsCounterparties, isEmpty);
+  });
+
+  test('preserves explicit Uncategorized and validates durable field references', () async {
+    final value = sampleBackup();
+    final entry = (value['entries'] as List).single;
+    entry['selected_category_id'] = null;
+    final backup = await readBackup(value);
+    expect(backup.entries.single.hasCategoryOverride, isTrue);
+    expect(backup.entries.single.userSelectedCategoryId, isNull);
+    expect(backup.entries.single.automaticCategoryId, categoryId);
+
+    entry['automatic_category_id'] = 'b2ec940d-2627-4951-9263-65035bd72a84';
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['automatic_category_id'] = categoryId;
+    entry['confirmed_savings_counterparty_id'] = 'missing-account';
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['confirmed_savings_counterparty_id'] = null;
+    entry['category_override'] = false;
+    entry['selected_category_id'] = categoryId;
+    await expectLater(readBackup(value), throwsFormatException);
+  });
+
+  test('validates one-sided savings against actual reviewed transfer accounts', () async {
+    final value = sampleBackup();
+    (value['accounts'] as List).add({
+      'id': 'account-2', 'type': 'investment', 'currency': 'INR',
+      'institution': null, 'alias': null, 'suffix': null,
+    });
+    final entry = (value['entries'] as List).single;
+    entry['selected_treatment'] = 'transfer';
+    entry['confirmed_savings_counterparty_id'] = 'account-2';
+    expect((await readBackup(value)).savingsCounterparties['entry-1'], 'account-2');
+    entry['needs_review'] = true;
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['needs_review'] = false;
+    entry['confirmed_savings_counterparty_id'] = 'account-1';
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['confirmed_savings_counterparty_id'] = 'account-2';
+    (value['accounts'] as List).last['currency'] = 'USD';
+    await expectLater(readBackup(value), throwsFormatException);
+    (value['accounts'] as List).last['currency'] = 'INR';
+    entry['source_date'] = null;
+    entry['source_date_precision'] = null;
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['source_date'] = '2026-12-01';
+    entry['source_date_precision'] = 'calendarDate';
+    entry['possible_duplicate'] = true;
+    await expectLater(readBackup(value), throwsFormatException);
   });
 
   test('rejects invalid category UUIDs, rule references and duplicate normalized slots', () async {
@@ -89,6 +142,9 @@ void main() {
     await expectLater(readBackup(legacy), throwsFormatException);
     final raw = sampleBackup()..['raw_notification'] = 'sample';
     await expectLater(readBackup(raw), throwsFormatException);
+    final missingFields = sampleBackup();
+    (missingFields['entries'] as List).single.remove('category_override');
+    await expectLater(readBackup(missingFields), throwsFormatException);
     final dangling = sampleBackup();
     (dangling['accounts'] as List).clear();
     await expectLater(readBackup(dangling), throwsFormatException);

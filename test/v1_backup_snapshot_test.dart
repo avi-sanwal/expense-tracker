@@ -38,6 +38,7 @@ void main() {
           ];
           if (sql.contains('FROM ledger_accounts')) return [
             {'id': 'account-1', 'type': 'bankSavings', 'currency': 'INR', 'institution': null, 'alias': 'Everyday', 'suffix': '1234'},
+            {'id': 'account-2', 'type': 'investment', 'currency': 'INR', 'institution': null, 'alias': 'Savings', 'suffix': null},
           ];
           if (sql.contains('FROM ledger_category_rules')) return [
             {'normalized_key': 'sample shop', 'account_id': 'account-1', 'category_id': category, 'origin': 'userWritten'},
@@ -46,19 +47,28 @@ void main() {
             {'entry_id': 'entry-1', 'kind': 'fee', 'minor_units': -50,
               'effective_minor_units': -9007199254740993, 'effective_currency_code': 'INR', 'effective_currency_precision': 2},
           ];
+          if (sql.contains('confirmed_savings_counterparty_id IS NOT NULL')) return [
+            {'id': 'entry-4', 'confirmed_savings_counterparty_id': 'account-2'},
+          ];
           if (sql.contains('FROM ledger_entries')) return [
             {'id': 'entry-1', 'minor_units': -9007199254740993, 'currency_code': 'INR', 'currency_precision': 2,
               'source_date': '2026-12-01', 'source_date_precision': 'calendarDate', 'source': 'statement',
               'source_reference': 'private-untyped', 'source_reference_kind': null,
               'merchant_label': merchant, 'selected_account_id': 'account-1',
-              'selected_treatment': 'expense', 'selected_category_id': category, 'needs_review': 0, 'possible_duplicate': 0},
+              'selected_treatment': 'expense', 'selected_category_id': null,
+              'automatic_category_id': category, 'category_override': 1, 'needs_review': 0, 'possible_duplicate': 0},
             {'id': 'entry-2', 'minor_units': 25, 'currency_code': 'INR', 'currency_precision': 2,
               'source_date': '2026-12-01', 'source_date_precision': 'calendarDate', 'source': 'statement',
               'source_reference': '123456789012', 'source_reference_kind': 'impsRrn',
               'merchant_label': 'Sample refund', 'selected_account_id': 'account-1',
-              'selected_treatment': 'refund', 'selected_category_id': category, 'needs_review': 0, 'possible_duplicate': 0},
+              'selected_treatment': 'refund', 'selected_category_id': category, 'category_override': 1,
+              'needs_review': 0, 'possible_duplicate': 0},
             {'id': 'entry-3', 'minor_units': 100, 'currency_code': 'INR', 'currency_precision': 2,
               'source_date': '2026-12-01', 'source_date_precision': 'calendarDate', 'source': 'manual',
+              'needs_review': 0, 'possible_duplicate': 0},
+            {'id': 'entry-4', 'minor_units': -200, 'currency_code': 'INR', 'currency_precision': 2,
+              'source_date': '2026-12-01', 'source_date_precision': 'calendarDate', 'source': 'manual',
+              'selected_account_id': 'account-1', 'selected_treatment': 'transfer',
               'needs_review': 0, 'possible_duplicate': 0},
           ];
           if (sql.contains('FROM ledger_refund_links')) return [
@@ -96,7 +106,11 @@ void main() {
     expect(backup.duplicates.single.decision, 'keepBoth');
     expect(backup.instruments.single.suffix, '5678');
     expect(backup.transfers.single.incomingId, 'entry-3');
-    expect(queries, hasLength(10));
+    expect(backup.savingsCounterparties['entry-4'], 'account-2');
+    expect(backup.entries.first.automaticCategoryId, category);
+    expect(backup.entries.first.hasCategoryOverride, isTrue);
+    expect(backup.entries.first.userSelectedCategoryId, isNull);
+    expect(queries, hasLength(11));
     expect(queries.every((query) => !query.contains('app_preferences') && !query.contains('analytics_queue') && !query.contains('FROM transactions')), isTrue);
     merchant = 'name@bank';
     try {
