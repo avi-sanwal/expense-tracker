@@ -62,7 +62,7 @@ void main() {
     });
 
     final repository = LedgerRepository(await AppDatabase.instance.database);
-    final localInstant = DateTime(2026, 1, 2, 3, 4, 5);
+    final localInstant = DateTime.utc(2025, 12, 31, 19);
     await repository.insertEntry(LedgerEntry(
       id: 'entry',
       observation: LedgerEntryObservation(
@@ -73,6 +73,7 @@ void main() {
         ),
         sourceDate: localInstant,
         sourceDatePrecision: LedgerEntryDatePrecision.instant,
+        sourceCivilDate: DateTime.utc(2026, 1, 1),
         provenance: const LedgerEntryProvenance(
           source: LedgerEntrySource.statement,
           sourceReference: '987654321012345',
@@ -89,6 +90,8 @@ void main() {
     final saved = (await repository.entries()).single;
     expect(saved.observation.provenance.sourceReference, '987654321012345');
     expect(saved.observation.sourceDate, localInstant.toUtc());
+    expect(saved.observation.sourceCivilDate, DateTime(2026, 1, 1));
+    expect(writes.first['arguments'], contains('2026-01-01'));
 
     await repository.insertEntry(LedgerEntry(
       id: 'calendar',
@@ -137,6 +140,16 @@ void main() {
         merchantLabel: 'Account 123456789',
       ),
     )), throwsArgumentError);
+
+    for (final label in ['Account １２３４５６', 'Account 1234\u00a05678', 'Account 1234..--5678']) {
+      await expectLater(repository.insertEntry(LedgerEntry(
+        id: 'unsafe-variant',
+        observation: LedgerEntryObservation(
+          provenance: const LedgerEntryProvenance(source: LedgerEntrySource.notification),
+          merchantLabel: label,
+        ),
+      )), throwsArgumentError);
+    }
 
     await expectLater(
       repository.insertAccount(Account(
