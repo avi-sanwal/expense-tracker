@@ -1,0 +1,8 @@
+[
+  {"input":"Sample-Shop", "key":"sample shop"},
+  {"input":"Sample   Shop", "key":"sample shop"},
+  {"input":"नमस्ते-दुकान १२३", "key":"नमस्ते दुकान १२३"},
+  {"input":"Café", "key":"café"},
+  {"input":"Café", "key":"café"},
+  {"input":"---", "key":""}
+]

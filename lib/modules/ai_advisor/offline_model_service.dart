@@ -61,6 +61,7 @@ class OfflineModelService extends ChangeNotifier {
   String? _error;
 
   bool get enabled => _enabled;
+  bool get enabling => _enabling != null;
   bool get ready => _enabled && _model != null;
   bool get downloading => _progress != null;
   bool get busy => _busy;
