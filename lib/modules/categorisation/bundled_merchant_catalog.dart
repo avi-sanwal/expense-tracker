@@ -14,6 +14,7 @@ final class BundledMerchantMatch {
     required this.mode,
     this.verifiedCategoryId,
     this.verifiedRevision,
+    this.needsCategoryReview = false,
   });
 
   final String merchantId;
@@ -21,6 +22,7 @@ final class BundledMerchantMatch {
   final MerchantCategoryMode mode;
   final String? verifiedCategoryId;
   final int? verifiedRevision;
+  final bool needsCategoryReview;
 }
 
 final class BundledMerchantCatalog {
@@ -92,6 +94,7 @@ final class BundledMerchantCatalog {
     };
     final seenMappings = <String>{};
     final candidates = <String, ({String categoryId, int revision})>{};
+    final unknownCategories = <String>{};
     for (final mapping in mappings) {
       final row = _record(mapping, const {
         'merchantId', 'digest', 'scope', 'categoryId', 'revision',
@@ -107,8 +110,12 @@ final class BundledMerchantCatalog {
         throw _invalidBundle;
       }
       final installedCategory = publicCategories[category];
-      if (merchant.mode == MerchantCategoryMode.single && installedCategory != null) {
-        candidates[id] = (categoryId: installedCategory, revision: revision);
+      if (merchant.mode == MerchantCategoryMode.single) {
+        if (installedCategory == null) {
+          unknownCategories.add(id);
+        } else {
+          candidates[id] = (categoryId: installedCategory, revision: revision);
+        }
       }
     }
     final matches = {
@@ -119,6 +126,7 @@ final class BundledMerchantCatalog {
           mode: entry.value.mode,
           verifiedCategoryId: candidates[entry.key]?.categoryId,
           verifiedRevision: candidates[entry.key]?.revision,
+          needsCategoryReview: unknownCategories.contains(entry.key),
         ),
     };
     return BundledMerchantCatalog._({

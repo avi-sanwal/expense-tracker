@@ -30,6 +30,7 @@ void main() {
     expect(match.mode, MerchantCategoryMode.single);
     expect(match.verifiedCategoryId, categoryId);
     expect(match.verifiedRevision, 7);
+    expect(match.needsCategoryReview, isFalse);
     expect(catalog.matchAlias('Sample'), isNull);
     expect(catalog.matchAlias('Paid to Sample Shop'), isNull);
     expect(catalog.matchAlias('Unknown shop'), isNull);
@@ -42,13 +43,16 @@ void main() {
     expect(result.merchantId, 'sample-shop');
     expect(result.verifiedCategoryId, isNull);
     expect(result.verifiedRevision, isNull);
+    expect(result.needsCategoryReview, isFalse);
 
     final unlisted = load([_merchant('sample-shop', 'Sample Shop')], [
       _mapping(_unlistedCategory),
     ]);
     expect(unlisted.matchAlias('Sample Shop')!.verifiedCategoryId, isNull);
+    expect(unlisted.matchAlias('Sample Shop')!.needsCategoryReview, isTrue);
     final unmapped = load([_merchant('sample-shop', 'Sample Shop')], []);
     expect(unmapped.matchAlias('Sample Shop')!.verifiedCategoryId, isNull);
+    expect(unmapped.matchAlias('Sample Shop')!.needsCategoryReview, isFalse);
   });
 
   test('matches shared worker alias normalization vectors', () {
