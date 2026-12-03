@@ -7,9 +7,13 @@ import 'package:sqflite/sqflite.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('stale recorded duplicate resolution shows a safe error', (tester) async {
+  testWidgets('replacing the original after comparison rejects a stale duplicate decision', (tester) async {
     final rows = [
-      for (final (id, merchant) in [('candidate', 'Stale Candidate'), ('original', 'Original')])
+      for (final (id, merchant) in [
+        ('candidate', 'Stale Candidate'),
+        ('original', 'Displayed Original'),
+        ('replacement', 'Replacement Original'),
+      ])
         <String, Object?>{
           'id': id, 'merchant_label': merchant, 'source': 'notification',
           'minor_units': -10000, 'currency_code': 'INR', 'currency_precision': 2,
@@ -18,6 +22,9 @@ void main() {
           'needs_review': 0, 'possible_duplicate': id == 'candidate' ? 1 : 0,
         },
     ];
+    final reviewRow = <String, Object?>{
+      'candidate_entry_id': 'candidate', 'original_entry_id': 'original',
+    };
     final oldFactory = databaseFactoryOrNull;
     const dbChannel = MethodChannel('com.tekartik.sqflite');
     const notificationChannel = MethodChannel('com.expenselog/notifications_stream');
@@ -34,14 +41,19 @@ void main() {
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM ledger_entries')) return rows;
           if (sql.contains('FROM ledger_duplicate_reviews')) {
-            return [{'candidate_entry_id': 'candidate', 'original_entry_id': 'original'}];
+            return [Map<String, Object?>.of(reviewRow)];
           }
           return <Map<String, Object?>>[];
         case 'update':
           expect(sql, startsWith('UPDATE ledger_duplicate_reviews'));
-          expect(args?['arguments'], ['keepBoth', 'candidate']);
-          return 0;
-        case 'execute': return null;
+          final values = args!['arguments'] as List;
+          expect(values.take(2), ['duplicate', 'candidate']);
+          if (sql.contains('original_entry_id = ?') &&
+              values[2] != reviewRow['original_entry_id']) return 0;
+          reviewRow['decision'] = values.first;
+          return 1;
+        case 'execute':
+          return sql.startsWith('BEGIN') ? {'transactionId': 1} : null;
         default:
           throw StateError('Unexpected database operation: ${call.method}');
       }
@@ -56,13 +68,19 @@ void main() {
     await tester.pumpAndSettle();
     final review = find.text('Review duplicate');
     await tester.scrollUntilVisible(review, 100, scrollable: find.byType(Scrollable).first);
-    await tester.tap(review);
+    await tester.ensureVisible(review);
     await tester.pumpAndSettle();
-    expect(find.text('Possible original'), findsOneWidget);
-    await tester.tap(find.text('Keep separate'));
+    await tester.tap(review.hitTestable());
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.text('Displayed Original')), findsOneWidget);
+    reviewRow['original_entry_id'] = 'replacement';
+    await tester.tap(find.text('Mark duplicate'));
     await tester.pumpAndSettle();
 
     expect(find.text('Could not update this transaction. Please try again.'), findsOneWidget);
+    expect(reviewRow['original_entry_id'], 'replacement');
+    expect(reviewRow['decision'], isNull);
     expect(tester.takeException(), isNull);
   });
 }
