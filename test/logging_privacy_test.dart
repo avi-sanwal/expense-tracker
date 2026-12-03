@@ -65,10 +65,10 @@ void main() {
     databaseFactory = previousFactory;
   });
 
-  test('transaction diagnostics omit merchant and amount', () async {
+  test('alert save result and diagnostics omit merchant and amount', () async {
     final result = await AlertParser.processAndSave('Rs. 731 paid at PRIVATE SHOP');
 
-    expect(result, contains('PRIVATE SHOP'));
+    expect(result, isTrue);
     final logs = AppLogger.entries.map((entry) => entry.formatLine()).join('\n');
     expect(logs, isNot(contains('PRIVATE SHOP')));
     expect(logs, isNot(contains('731')));
@@ -110,10 +110,9 @@ void main() {
       final result = await http.runWithClient(
         () => AiAdvisorService.getSpendingSuggestions(
           provider: provider,
-          categoryTotals: const {},
-          monthlySpent: 0,
-          monthlyLimit: 100,
-          monthlySavings: 0,
+          monthlyExpensesByCurrency: const {},
+          categoryTotalsByCurrency: const {},
+          monthlyTargetPaise: BigInt.from(10000),
         ),
         () => MockClient((_) async => http.Response(body, 200)),
       );
@@ -124,10 +123,9 @@ void main() {
       final result = await http.runWithClient(
         () => AiAdvisorService.getSpendingSuggestions(
           provider: provider,
-          categoryTotals: const {},
-          monthlySpent: 0,
-          monthlyLimit: 100,
-          monthlySavings: 0,
+          monthlyExpensesByCurrency: const {},
+          categoryTotalsByCurrency: const {},
+          monthlyTargetPaise: BigInt.from(10000),
         ),
         () => MockClient((_) async => http.Response('sample-private-response', 503)),
       );
@@ -142,10 +140,9 @@ void main() {
       final result = await http.runWithClient(
         () => AiAdvisorService.getSpendingSuggestions(
           provider: provider,
-          categoryTotals: const {},
-          monthlySpent: 0,
-          monthlyLimit: 100,
-          monthlySavings: 0,
+          monthlyExpensesByCurrency: const {},
+          categoryTotalsByCurrency: const {},
+          monthlyTargetPaise: BigInt.from(10000),
         ),
         () => MockClient((_) async => http.Response('sample-private-response', 200)),
       );
@@ -164,10 +161,9 @@ void main() {
         final result = await http.runWithClient(
           () => AiAdvisorService.getSpendingSuggestions(
             provider: provider,
-            categoryTotals: const {},
-            monthlySpent: 0,
-            monthlyLimit: 100,
-            monthlySavings: 0,
+            monthlyExpensesByCurrency: const {},
+            categoryTotalsByCurrency: const {},
+            monthlyTargetPaise: BigInt.from(10000),
           ),
           () => MockClient((_) async => http.Response(body, 200)),
         );
@@ -184,10 +180,9 @@ void main() {
       final result = await http.runWithClient(
         () => AiAdvisorService.getSpendingSuggestions(
           provider: provider,
-          categoryTotals: const {},
-          monthlySpent: 0,
-          monthlyLimit: 100,
-          monthlySavings: 0,
+          monthlyExpensesByCurrency: const {},
+          categoryTotalsByCurrency: const {},
+          monthlyTargetPaise: BigInt.from(10000),
         ),
         () => MockClient((_) async => throw http.ClientException(
               'sample-private-exception',

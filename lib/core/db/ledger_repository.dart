@@ -23,6 +23,16 @@ typedef LedgerSelections = ({
   bool possibleDuplicate,
 });
 
+typedef LedgerCorrections = ({DateTime? reportDate, MinorUnitMoney? amount});
+
+Map<String, Object?> _correctionValues(LedgerCorrections corrections) => {
+  'confirmed_amount_minor_units': corrections.amount?.minorUnits,
+  'confirmed_currency_code': corrections.amount?.currencyCode,
+  'confirmed_currency_precision': corrections.amount?.currencyPrecision,
+  'confirmed_report_date': corrections.reportDate == null
+      ? null : _calendarDate(corrections.reportDate!),
+};
+
 /// An opaque snapshot returned by deletion and accepted by undo.
 class DeletedLedgerEntry {
   DeletedLedgerEntry._(this._entry, this._duplicates, this._transfers, this._peers);
@@ -99,6 +109,7 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     source_civil_date TEXT,
     source TEXT NOT NULL,
     source_reference TEXT,
+    source_reference_kind TEXT,
     captured_at TEXT,
     merchant_label TEXT,
     needs_review INTEGER NOT NULL DEFAULT 0 CHECK(needs_review IN (0, 1)),
@@ -106,13 +117,24 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     selected_account_id TEXT REFERENCES ledger_accounts(id),
     selected_treatment TEXT,
     selected_category_id TEXT REFERENCES ledger_categories(id),
+    confirmed_amount_minor_units INTEGER,
+    confirmed_currency_code TEXT,
+    confirmed_currency_precision INTEGER,
+    confirmed_report_date TEXT,
     CHECK((minor_units IS NULL AND currency_code IS NULL AND currency_precision IS NULL)
       OR (minor_units IS NOT NULL AND currency_code IS NOT NULL AND currency_precision IS NOT NULL
         AND currency_precision BETWEEN 0 AND 4)),
+    CHECK((confirmed_amount_minor_units IS NULL AND confirmed_currency_code IS NULL AND confirmed_currency_precision IS NULL)
+      OR (confirmed_amount_minor_units IS NOT NULL AND confirmed_currency_code IS NOT NULL
+        AND confirmed_currency_precision IS NOT NULL AND confirmed_currency_precision BETWEEN 0 AND 4)),
     CHECK((source_date IS NULL AND source_date_precision IS NULL)
       OR (source_date IS NOT NULL AND source_date_precision IS NOT NULL
         AND source_date_precision IN ('calendarDate', 'instant'))),
-    CHECK(source_civil_date IS NULL OR source_date_precision IS 'instant')
+    CHECK(source_civil_date IS NULL OR source_date_precision IS 'instant'),
+    CHECK(source_reference_kind IS NULL OR
+      (source_reference_kind = 'impsRrn' AND source = 'statement' AND
+       source_reference IS NOT NULL AND length(source_reference) = 12 AND
+       source_reference NOT GLOB '*[^0-9]*'))
   )''');
   await db.execute('''CREATE TABLE ledger_duplicate_reviews (
     candidate_entry_id TEXT PRIMARY KEY NOT NULL REFERENCES ledger_entries(id),
@@ -162,7 +184,16 @@ class LedgerRepository {
     required String id,
     required LedgerSelections expected,
     required LedgerSelections updated,
+    LedgerCorrections? expectedCorrections,
+    LedgerCorrections? updatedCorrections,
   }) async {
+    if ((expectedCorrections == null) != (updatedCorrections == null)) {
+      throw ArgumentError('Expected and updated corrections must be supplied together.');
+    }
+    final expectedValues = expectedCorrections == null
+        ? <String, Object?>{} : _correctionValues(expectedCorrections);
+    final correctionWhere = expectedValues.entries.map((entry) =>
+        ' AND ${entry.key} ${entry.value == null ? 'IS NULL' : '= ?'}').join();
     final changesTransferEvidence = expected.accountId != updated.accountId ||
         expected.treatment != updated.treatment;
     final changesAccount = expected.accountId != updated.accountId;
@@ -172,10 +203,11 @@ class LedgerRepository {
       'selected_category_id': updated.categoryId,
       'needs_review': updated.needsReview ? 1 : 0,
       'possible_duplicate': updated.possibleDuplicate ? 1 : 0,
+      if (updatedCorrections != null) ..._correctionValues(updatedCorrections),
     }, where: 'id = ? AND selected_account_id ${expected.accountId == null ? 'IS NULL' : '= ?'} '
         'AND selected_treatment ${expected.treatment == null ? 'IS NULL' : '= ?'} '
         'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
-        'AND needs_review = ? AND possible_duplicate = ?'
+        'AND needs_review = ? AND possible_duplicate = ?$correctionWhere'
         '${changesTransferEvidence ? ' AND NOT EXISTS (SELECT 1 FROM ledger_transfers WHERE outgoing_entry_id = ? OR incoming_entry_id = ?)' : ''}'
         '${changesAccount ? " AND NOT EXISTS (SELECT 1 FROM ledger_duplicate_reviews WHERE (candidate_entry_id = ? OR original_entry_id = ?) AND (decision IS NULL OR decision = 'duplicate'))" : ''}',
         whereArgs: [id, if (expected.accountId != null) expected.accountId,
@@ -183,20 +215,25 @@ class LedgerRepository {
           if (expected.categoryId != null) expected.categoryId,
           expected.needsReview ? 1 : 0,
           expected.possibleDuplicate ? 1 : 0,
+          ...expectedValues.values.where((value) => value != null),
           if (changesTransferEvidence) ...[id, id],
           if (changesAccount) ...[id, id]]);
     if (changed != 1) throw StateError('Ledger selections or links have changed.');
   }
 
-  Future<DeletedLedgerEntry> deleteEntry({required String id, required LedgerSelections expected}) => _atomic((transaction) async {
+  Future<DeletedLedgerEntry> deleteEntry({required String id, required LedgerSelections expected,
+    LedgerCorrections? expectedCorrections}) => _atomic((transaction) async {
     final entries = await transaction.query('ledger_entries', where: 'id = ?', whereArgs: [id]);
     if (entries.length != 1) throw StateError('Ledger entry is no longer available.');
     final entry = entries.single;
+    final corrections = expectedCorrections == null
+        ? <String, Object?>{} : _correctionValues(expectedCorrections);
     if (entry['selected_account_id'] != expected.accountId ||
         entry['selected_treatment'] != expected.treatment?.name ||
         entry['selected_category_id'] != expected.categoryId ||
         entry['needs_review'] != (expected.needsReview ? 1 : 0) ||
-        entry['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0)) {
+        entry['possible_duplicate'] != (expected.possibleDuplicate ? 1 : 0) ||
+        corrections.entries.any((value) => entry[value.key] != value.value)) {
       throw StateError('Ledger entry has changed.');
     }
     const duplicateWhere = 'candidate_entry_id = ? OR original_entry_id = ?';
@@ -310,6 +347,15 @@ class LedgerRepository {
 
   Future<void> insertEntry(LedgerEntry entry) async {
     final observation = entry.observation;
+    final provenance = observation.provenance;
+    if (provenance.sourceReferenceKind != null &&
+        (provenance.sourceReferenceKind != LedgerReferenceKind.impsRrn ||
+         provenance.source != LedgerEntrySource.statement ||
+         provenance.sourceReference == null ||
+         provenance.sourceReference!.length != 12 ||
+         !RegExp(r'^[0-9]{12}$').hasMatch(provenance.sourceReference!))) {
+      throw ArgumentError('Invalid trusted source reference.');
+    }
     _validateMetadata(observation.merchantLabel);
     final date = observation.sourceDate;
     final storedDate = date == null ? null : observation.sourceDatePrecision == LedgerEntryDatePrecision.instant
@@ -326,6 +372,7 @@ class LedgerRepository {
           ? null : _calendarDate(observation.sourceCivilDate!),
       'source': observation.provenance.source.name,
       'source_reference': observation.provenance.sourceReference,
+      'source_reference_kind': observation.provenance.sourceReferenceKind?.name,
       'captured_at': observation.capturedAt?.toUtc().toIso8601String(),
       'merchant_label': observation.merchantLabel,
       'needs_review': entry.needsReview ? 1 : 0,
@@ -333,11 +380,15 @@ class LedgerRepository {
       'selected_account_id': entry.userSelectedAccountId,
       'selected_treatment': entry.userSelectedTreatment?.name,
       'selected_category_id': entry.userSelectedCategoryId,
+      ..._correctionValues((amount: entry.confirmedAmount, reportDate: entry.confirmedReportDate)),
     });
   }
 
-  Future<List<LedgerEntry>> entries() async {
-    final rows = await _db.query('ledger_entries');
+  Future<List<LedgerEntry>> entries({Set<String>? ids}) async {
+    if (ids != null && ids.isEmpty) return [];
+    final rows = await _db.query('ledger_entries',
+      where: ids == null ? null : 'id IN (${List.filled(ids.length, '?').join(',')})',
+      whereArgs: ids?.toList());
     return rows.map((row) {
       final treatment = row['selected_treatment'] as String?;
       final sourceDate = row['source_date'] as String?;
@@ -345,6 +396,8 @@ class LedgerRepository {
       final sourceCivilDate = row['source_civil_date'] as String?;
       final capturedAt = row['captured_at'] as String?;
       final minorUnits = row['minor_units'] as int?;
+      final confirmedUnits = row['confirmed_amount_minor_units'] as int?;
+      final confirmedDate = row['confirmed_report_date'] as String?;
       return LedgerEntry(
         id: row['id'] as String,
         observation: LedgerEntryObservation(
@@ -362,6 +415,8 @@ class LedgerRepository {
           provenance: LedgerEntryProvenance(
             source: LedgerEntrySource.values.byName(row['source'] as String),
             sourceReference: row['source_reference'] as String?,
+            sourceReferenceKind: row['source_reference_kind'] == null ? null :
+                LedgerReferenceKind.values.byName(row['source_reference_kind'] as String),
           ),
         ),
         userSelectedAccountId: row['selected_account_id'] as String?,
@@ -371,6 +426,12 @@ class LedgerRepository {
         userSelectedCategoryId: row['selected_category_id'] as String?,
         needsReview: row['needs_review'] == 1,
         possibleDuplicate: row['possible_duplicate'] == 1,
+        confirmedAmount: confirmedUnits == null ? null : MinorUnitMoney(
+          minorUnits: confirmedUnits,
+          currencyCode: row['confirmed_currency_code'] as String,
+          currencyPrecision: row['confirmed_currency_precision'] as int,
+        ),
+        confirmedReportDate: confirmedDate == null ? null : DateTime.parse(confirmedDate),
       );
     }).toList();
   }
@@ -383,6 +444,18 @@ class LedgerRepository {
       'candidate_entry_id': candidateEntryId,
       'original_entry_id': originalEntryId,
     });
+  }
+
+  Future<void> keepUnlinkedPossibleDuplicate(String entryId) async {
+    final changed = await _db.update(
+      'ledger_entries',
+      {'possible_duplicate': 0},
+      where: 'id = ? AND possible_duplicate = 1 AND NOT EXISTS '
+          '(SELECT 1 FROM ledger_duplicate_reviews '
+          'WHERE candidate_entry_id = ? OR original_entry_id = ?)',
+      whereArgs: [entryId, entryId, entryId],
+    );
+    if (changed != 1) throw StateError('Duplicate review is no longer available.');
   }
 
   Future<List<DuplicateReview>> duplicateCandidates() async {
@@ -401,26 +474,37 @@ class LedgerRepository {
 
   Future<void> resolveDuplicateCandidate({
     required String candidateEntryId,
+    required String originalEntryId,
     required DuplicateReviewDecision decision,
   }) async {
+    const eligibleOriginal = ''' AND EXISTS (
+      SELECT 1 FROM ledger_entries AS original
+      LEFT JOIN ledger_duplicate_reviews AS original_review
+        ON original_review.candidate_entry_id = original.id
+      WHERE original.id = ledger_duplicate_reviews.original_entry_id
+        AND (original_review.decision = 'keepBoth'
+          OR (original_review.candidate_entry_id IS NULL AND original.possible_duplicate = 0))
+    )''';
     final changed = await _db.update(
       'ledger_duplicate_reviews',
       {'decision': decision.name},
-      where: 'candidate_entry_id = ? AND decision IS NULL',
-      whereArgs: [candidateEntryId],
+      where: 'candidate_entry_id = ? AND original_entry_id = ? AND decision IS NULL'
+          '${decision == DuplicateReviewDecision.duplicate ? eligibleOriginal : ''}',
+      whereArgs: [candidateEntryId, originalEntryId],
     );
     if (changed != 1) throw StateError('Duplicate review is no longer pending.');
   }
 
   Future<void> reopenDuplicateCandidate({
     required String candidateEntryId,
+    required String originalEntryId,
     required DuplicateReviewDecision decision,
   }) async {
     final changed = await _db.update(
       'ledger_duplicate_reviews',
       {'decision': null},
-      where: 'candidate_entry_id = ? AND decision = ?',
-      whereArgs: [candidateEntryId, decision.name],
+      where: 'candidate_entry_id = ? AND original_entry_id = ? AND decision = ?',
+      whereArgs: [candidateEntryId, originalEntryId, decision.name],
     );
     if (changed != 1) throw StateError('Duplicate review decision has changed.');
   }

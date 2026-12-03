@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
-import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
+import '../../core/db/ledger_repository.dart';
+import '../../core/local_id.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
-import '../../models/transaction_item.dart';
 import '../categorisation/heuristic_categoriser.dart';
+import 'ledger_intake.dart';
 
 enum AlertMovementDirection { debit, credit }
 
@@ -40,17 +41,6 @@ class NotificationSource {
   final bool selected;
 
   const NotificationSource({required this.packageName, required this.label, required this.selected});
-}
-
-class AlertSaveResult {
-  const AlertSaveResult({required this.category, required this.possibleDuplicate});
-
-  final String category;
-  final bool possibleDuplicate;
-
-  String get message => possibleDuplicate
-      ? 'Alert saved. Review the possible duplicate on the dashboard.'
-      : 'Alert saved.';
 }
 
 class AlertParser {
@@ -151,10 +141,15 @@ class AlertParser {
             direction: direction,
           );
 
-    final merchMatch = RegExp(
-      r'(?:\bat\b|\btowards\b|\bto\b|\bfrom\b|\bpaid on\b|\bordered:\b)\s+([A-Za-z0-9\s&._-]{2,40}?)(?:\s+on\b|\s+via\b|\s+ref\b|[.,]|$)',
-      caseSensitive: false,
-    ).firstMatch(text);
+    final containsPrivateHandle = RegExp(
+      r'\b[\w.-]+@[\w.-]+\b',
+    ).hasMatch(text);
+    final merchMatch = containsPrivateHandle
+        ? null
+        : RegExp(
+            r'(?:\bat\b|\btowards\b|\bto\b|\bfrom\b|\bpaid on\b|\bordered:\b)\s+([A-Za-z0-9\s&._-]{2,40}?)(?:\s+on\b|\s+via\b|\s+ref\b|[.,]|$)',
+            caseSensitive: false,
+          ).firstMatch(text);
     final merchant = merchMatch?.group(1)?.trim() ?? '';
 
     return ParsedAlert(
@@ -205,44 +200,28 @@ class AlertParser {
         : AlertMovementDirection.credit;
   }
 
-  static Future<String> processAndSave(String rawText, {String source = 'notification'}) async {
+  static Future<bool> processAndSave(
+    String rawText, {
+    LedgerEntrySource source = LedgerEntrySource.notification,
+  }) async {
     final parsed = parseText(rawText);
-    if (parsed == null) return 'Ignored (invalid transaction alert).';
-    try {
-      final result = await saveParsedAlert(parsed, source: source);
-      final reviewNote = result.possibleDuplicate ? ' - possible duplicate. Please review.' : '';
-      return 'Logged ₹${parsed.amount.toStringAsFixed(0)} at ${parsed.merchant} (${result.category})$reviewNote';
-    } on DatabaseException {
-      AppLogger.error('AlertParser', 'Could not save transaction alert');
-      return 'Could not save transaction alert.';
-    }
+    if (parsed == null) return false;
+    await saveParsedAlert(parsed, source: source);
+    return true;
   }
 
-  static Future<AlertSaveResult> saveParsedAlert(
+  static Future<String> saveParsedAlert(
     ParsedAlert parsed, {
-    required String source,
+    required LedgerEntrySource source,
   }) async {
-    final db = AppDatabase.instance;
-    final rules = await db.getCategoryRules();
-    final result = HeuristicCategoriser.categorize(
-      parsed.merchant,
-      rules.userOwned,
-      modelGeneratedRules: rules.modelGenerated,
+    final database = await AppDatabase.instance.database;
+    final intake = alertLedgerEntry(
+      id: newLocalId(),
+      alert: parsed,
+      source: source,
     );
-
-    final possibleDuplicate = await db.insertAlertWithPossibleDuplicate(
-      TransactionItem(
-        amount: parsed.amount,
-        type: result.type,
-        merchant: parsed.merchant,
-        source: source,
-        timestamp: parsed.timestamp,
-        autoCategory: result.category,
-        finalCategory: result.category,
-        needsReview: result.needsReview,
-      ),
-    );
-    AppLogger.info('AlertParser', 'Saved transaction alert');
-    return AlertSaveResult(category: result.category, possibleDuplicate: possibleDuplicate);
+    await LedgerRepository(database).insertEntry(intake.entry);
+    AppLogger.info('AlertParser', 'Saved alert entry for review');
+    return 'Alert saved. Review the entry.';
   }
 }
