@@ -65,6 +65,48 @@ void main() {
     });
   });
 
+  test('conflicting historical IMPS reference does not hide an in-file repeat', () {
+    const account = 'account';
+    const reference = '012345678901';
+    final items = [
+      _entry('first', account, -100, impsRrn: reference),
+      _entry('second', account, -100, impsRrn: reference),
+    ];
+    final history = [_entry('historical', account, -100, impsRrn: '012345678902')];
+
+    expect(findPossibleStatementDuplicates(items, history, account), {
+      'second': {'first'},
+    });
+  });
+
+  test('different exact statement instants exclude a historical match', () {
+    const account = 'account';
+    final instant = DateTime.utc(2026, 1, 2, 10);
+    final items = [
+      _entry('first', account, -100, instant: instant),
+      _entry('second', account, -100, instant: instant),
+    ];
+    final history = [
+      _entry('historical', account, -100, instant: DateTime.utc(2026, 1, 2, 11)),
+    ];
+
+    expect(findPossibleStatementDuplicates(items, history, account), {
+      'second': {'first'},
+    });
+  });
+
+  test('historical row without comparable reference or instant remains in review', () {
+    const account = 'account';
+    final item = _entry('item', account, -100,
+      instant: DateTime.utc(2026, 1, 2, 10), impsRrn: '012345678901',
+    );
+    final history = [_entry('historical', account, -100)];
+
+    expect(findPossibleStatementDuplicates([item], history, account), {
+      'item': {'historical'},
+    });
+  });
+
   test('unassigned statement compares matching rows only within its own file', () {
     final items = [_entry('first', null, -100), _entry('second', null, -100)];
     final history = [

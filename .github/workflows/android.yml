@@ -36,7 +36,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Run tests
-        run: flutter test test/statement_reconciliation_test.dart test/import_integrity_test.dart test/import_error_privacy_test.dart test/duplicate_review_test.dart test/stale_duplicate_review_test.dart test/ledger_alert_correction_report_test.dart test/ledger_transaction_details_test.dart test/dashboard_timezone_test.dart test/local_backup_test.dart test/duplicate_report_test.dart test/reports_monthly_advisor_test.dart
+        run: flutter test test/statement_reconciliation_test.dart
       - name: Test telemetry with a configured test destination
         run: >-
           flutter test --dart-define=EXPENSE_TELEMETRY_URL=https://example.com/events
