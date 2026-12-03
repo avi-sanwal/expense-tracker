@@ -11,6 +11,12 @@ import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../format_ledger_money.dart';
+import 'category_picker.dart';
+
+class _CategorySelection {
+  const _CategorySelection(this.id);
+  final String? id;
+}
 import 'payment_breakdown_dialog.dart';
 
 class TransactionDetailsResult {
@@ -66,7 +72,8 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   String? _enteredAmount;
   _AmountDirection? _selectedTransferDirection;
   List<Account> _accounts = [];
-  List<BuiltInCategory> _categories = [];
+  List<LedgerCategory> _categories = [];
+  BuiltInCategoryCatalog? _catalog;
   bool _loading = true;
   bool _loadFailed = false;
   bool _busy = false;
@@ -86,11 +93,13 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     try {
       final repository = LedgerRepository(await AppDatabase.instance.database);
       final accounts = await repository.accounts();
+      final categories = await repository.categories();
       final catalog = await BuiltInCategoryCatalog.loadFromAsset();
       if (!mounted) return;
       setState(() {
         _accounts = accounts;
-        _categories = catalog.categories;
+        _categories = categories;
+        _catalog = catalog;
         _loading = false;
       });
     } on Exception {
@@ -100,6 +109,39 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         _error = 'Could not load transaction choices. Please try again.';
       });
     }
+  }
+
+  String get _categoryName {
+    if (_categoryId == null) return 'Uncategorized';
+    for (final category in _categories) {
+      if (category.id == _categoryId) return category.name;
+    }
+    return 'Category unavailable';
+  }
+
+  Future<void> _pickCategory() async {
+    final catalog = _catalog;
+    if (catalog == null) return;
+    final result = await showDialog<_CategorySelection>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Choose category'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: MediaQuery.sizeOf(dialogContext).height * 0.55,
+          child: CategoryPicker(
+            catalog: catalog,
+            categories: _categories,
+            selectedId: _categoryId,
+            onSelected: (id) => Navigator.of(dialogContext).pop(_CategorySelection(id)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+        ],
+      ),
+    );
+    if (mounted && result != null) setState(() => _categoryId = result.id);
   }
 
   LedgerSelections get _expected => (
@@ -524,19 +566,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                   child: const Text('Set report date'),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
+                OutlinedButton(
                   key: const Key('ledger-category'),
-                  initialValue: _categoryId ?? '',
-                  decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
-                  isExpanded: true,
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('Uncategorized')),
-                    if (_categoryId != null && !_categories.any((category) => category.uuid == _categoryId))
-                      DropdownMenuItem(value: _categoryId, child: const Text('Unknown category')),
-                    for (final category in _categories)
-                      DropdownMenuItem(value: category.uuid, child: Text(category.primaryName)),
-                  ],
-                  onChanged: _busy || _loadFailed ? null : (value) => setState(() => _categoryId = value == '' ? null : value),
+                  onPressed: _busy || _loadFailed ? null : _pickCategory,
+                  child: Text('Category: $_categoryName'),
                 ),
               ],
               if (canEditBreakdown)

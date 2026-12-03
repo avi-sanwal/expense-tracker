@@ -86,10 +86,18 @@ void main() {
     Object? categoryValue(({String sql, List<Object?> values}) update) {
       final assignments = RegExp(r'SET\s+(.+?)\s+WHERE', caseSensitive: false)
           .firstMatch(update.sql)!.group(1)!.split(',');
-      final index = assignments.indexWhere((assignment) =>
-          assignment.trim().startsWith('selected_category_id'));
-      expect(index, greaterThanOrEqualTo(0));
-      return update.values[index];
+      var valueIndex = 0;
+      for (final assignment in assignments) {
+        final parts = assignment.split('=');
+        final expression = parts[1].trim();
+        if (parts[0].trim() == 'selected_category_id') {
+          if (expression.toUpperCase() == 'NULL') return null;
+          expect(expression, '?');
+          return update.values[valueIndex];
+        }
+        if (expression == '?') valueIndex++;
+      }
+      throw StateError('Category assignment is missing');
     }
 
     await openDetails();
