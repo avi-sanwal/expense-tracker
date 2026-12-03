@@ -11,7 +11,8 @@ export async function verifyCandidate(db: D1Database, input: VerificationInput):
   }
   let evidence: URL;
   try { evidence = new URL(input.evidenceReference); } catch { throw new Error('Invalid verification request'); }
-  if (evidence.protocol !== 'https:' || evidence.username || evidence.password) throw new Error('Invalid verification request');
+  if (evidence.protocol !== 'https:' || evidence.username || evidence.password ||
+      evidence.href.includes('?') || evidence.href.includes('#')) throw new Error('Invalid verification request');
   const { merchantId, scope, candidateRevision, evidenceReference } = input;
   const result = await db.batch<{revision: number; category_id: string}>([
     db.prepare(`INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, candidate_revision, evidence_reference)

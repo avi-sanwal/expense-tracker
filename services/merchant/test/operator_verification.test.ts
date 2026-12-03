@@ -44,3 +44,20 @@ it('allows one competing verification and rejects invalid evidence without writi
   expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
   expect((await env.DB.prepare('SELECT count(*) AS n FROM mapping_revisions WHERE merchant_id = ?').bind(id).first<{n:number}>())?.n).toBe(2);
 });
+
+it('rejects evidence URLs with queries, fragments, or credentials before writing', async () => {
+  const id = 'verify-private-url'; await merchant(id); await pending(id, 1);
+  for (const evidenceReference of [
+    'https://example.org/evidence?token=sample',
+    'https://example.org/evidence?next=https%3A%2F%2Fexample.org%2F%3Fx%3D1',
+    'https://example.org/evidence#sample',
+    'https://example.org/evidence?',
+    'https://example.org/evidence#',
+    'https://user:pass@example.org/evidence',
+  ]) {
+    await expect(verifyCandidate(env.DB, { merchantId: id, scope: id, candidateRevision: 1, evidenceReference }))
+      .rejects.toThrow('Invalid verification request');
+    expect((await env.DB.prepare('SELECT count(*) AS n FROM mapping_revisions WHERE merchant_id = ?').bind(id).first<{n:number}>())?.n).toBe(1);
+    expect(await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(id).first()).toBeNull();
+  }
+});
