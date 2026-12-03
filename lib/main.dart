@@ -132,6 +132,8 @@ class _AppStartupState extends State<_AppStartup> {
           monthlyLimit: data.targets['monthly']!,
           yearlyLimit: data.targets['yearly']!,
           telemetryRecipient: TelemetryConfig.endpoint?.host,
+          initialStep: data.preferences.setupStep,
+          onProgress: AppDatabase.instance.saveSetupProgress,
           onFinish: _finishSetup,
         );
       },
