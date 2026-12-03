@@ -220,6 +220,72 @@ void main() {
     expect(await repository.duplicateCandidates(), isEmpty);
     expect(await repository.refundLinks(), hasLength(1));
   });
+
+  for (final endpoint in ['expense', 'credit']) {
+    test('a whole-expense refund prevents linking $endpoint as a transfer', () async {
+      final fixture = _RefundDatabase();
+      final repository = LedgerRepository(await fixture.open());
+      fixture.add('expense', -1000, 'expense');
+      fixture.add('credit', 300, 'refund');
+      fixture.add('other', endpoint == 'expense' ? 1000 : -300, 'transfer');
+      await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+      await expectLater(repository.linkTransfer(
+        outgoingEntryId: endpoint == 'expense' ? endpoint : 'other',
+        incomingEntryId: endpoint == 'credit' ? endpoint : 'other',
+      ), throwsStateError);
+      expect(await repository.transferLinks(), isEmpty);
+      expect(await repository.refundLinks(), [
+        (refundEntryId: 'credit', expenseEntryId: 'expense', componentKind: null),
+      ]);
+    });
+
+    test('an existing transfer prevents a whole-expense refund involving $endpoint', () async {
+      final fixture = _RefundDatabase();
+      final repository = LedgerRepository(await fixture.open());
+      fixture.add('expense', -1000, 'expense');
+      fixture.add('credit', 300, 'refund');
+      fixture.add('other', endpoint == 'expense' ? 1000 : -300, 'transfer');
+      final outgoing = endpoint == 'expense' ? endpoint : 'other';
+      final incoming = endpoint == 'credit' ? endpoint : 'other';
+      await repository.linkTransfer(outgoingEntryId: outgoing, incomingEntryId: incoming);
+      await expectLater(repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense'), throwsStateError);
+      expect(await repository.refundLinks(), isEmpty);
+      expect(await repository.transferLinks(), [(outgoingEntryId: outgoing, incomingEntryId: incoming)]);
+    });
+  }
+
+  for (final kind in [LedgerPaymentComponentKind.fee, LedgerPaymentComponentKind.interest]) {
+    test('named ${kind.name} refund permits its payment to be linked as transfer', () async {
+      final fixture = _RefundDatabase();
+      final repository = LedgerRepository(await fixture.open());
+      fixture.add('payment', -1000, 'transfer');
+      fixture.add('incoming', 900, 'transfer');
+      fixture.add('credit', 75, 'refund');
+      fixture.components.add({'entry_id': 'payment', 'kind': kind.name, 'minor_units': -100});
+      await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'payment', componentKind: kind);
+      await repository.linkTransfer(outgoingEntryId: 'payment', incomingEntryId: 'incoming');
+      expect(await repository.refundLinks(), hasLength(1));
+      expect(await repository.transferLinks(), [(outgoingEntryId: 'payment', incomingEntryId: 'incoming')]);
+    });
+  }
+
+  test('undo does not restore a transfer after its remaining leg gains a whole refund', () async {
+    final fixture = _RefundDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    fixture.add('expense', -1000, 'expense');
+    fixture.add('incoming', 1000, 'transfer');
+    fixture.add('credit', 300, 'refund');
+    await repository.linkTransfer(outgoingEntryId: 'expense', incomingEntryId: 'incoming');
+    final snapshot = await repository.deleteEntry(id: 'incoming', expected: (
+      accountId: null, treatment: LedgerEntryTreatment.transfer,
+      categoryId: null, needsReview: false, possibleDuplicate: false,
+    ));
+    await repository.linkRefund(refundEntryId: 'credit', expenseEntryId: 'expense');
+    await expectLater(repository.restoreDeletedEntry(snapshot), throwsStateError);
+    expect(fixture.entries.containsKey('incoming'), isFalse);
+    expect(await repository.transferLinks(), isEmpty);
+    expect(await repository.refundLinks(), hasLength(1));
+  });
 }
 
 class _RefundDatabase {
@@ -227,12 +293,14 @@ class _RefundDatabase {
   final links = <Map<String, Object?>>[];
   final components = <Map<String, Object?>>[];
   final duplicates = <Map<String, Object?>>[];
+  final transfers = <Map<String, Object?>>[];
   int? transaction;
   int nextTransaction = 0;
   String? lastUpdateSql;
   Map<String, Map<String, Object?>>? savedEntries;
   List<Map<String, Object?>>? savedLinks;
   List<Map<String, Object?>>? savedDuplicates;
+  List<Map<String, Object?>>? savedTransfers;
 
   void add(String id, int amount, String treatment, {
     bool needsReview = false, bool dated = true,
@@ -276,6 +344,7 @@ class _RefundDatabase {
           savedEntries = entries.map((key, value) => MapEntry(key, Map.of(value)));
           savedLinks = links.map(Map<String, Object?>.of).toList();
           savedDuplicates = duplicates.map(Map<String, Object?>.of).toList();
+          savedTransfers = transfers.map(Map<String, Object?>.of).toList();
           return {'transactionId': transaction = ++nextTransaction};
         }
         expect(sql, anyOf('COMMIT', 'ROLLBACK'));
@@ -283,6 +352,7 @@ class _RefundDatabase {
           entries..clear()..addAll(savedEntries!);
           links..clear()..addAll(savedLinks!);
           duplicates..clear()..addAll(savedDuplicates!);
+          transfers..clear()..addAll(savedTransfers!);
         }
         transaction = null;
         return null;
@@ -299,7 +369,11 @@ class _RefundDatabase {
             return row['candidate_entry_id'] == values[0];
           }).map(Map<String, Object?>.of).toList();
         }
-        if (sql.contains('FROM ledger_transfers')) return <Map<String, Object?>>[];
+        if (sql.contains('FROM ledger_transfers')) {
+          return transfers.where((row) => values.isEmpty ||
+              row['outgoing_entry_id'] == values[0] || row['incoming_entry_id'] == values[1])
+              .map(Map<String, Object?>.of).toList();
+        }
         if (sql.contains('FROM ledger_payment_components')) {
           return components.where((row) => row['entry_id'] == values.first).toList();
         }
@@ -319,6 +393,10 @@ class _RefundDatabase {
           }).map(Map<String, Object?>.of).toList();
         }
       case 'insert':
+        if (sql.contains('INTO ledger_transfers')) {
+          transfers.add(_insertedRow(sql, values));
+          return 1;
+        }
         if (sql.contains('INTO ledger_duplicate_reviews')) {
           duplicates.add(_insertedRow(sql, values));
           return 1;
@@ -351,7 +429,12 @@ class _RefundDatabase {
               row['original_entry_id'] == values[1]);
           return before - duplicates.length;
         }
-        if (sql.startsWith('DELETE FROM ledger_transfers')) return 0;
+        if (sql.startsWith('DELETE FROM ledger_transfers')) {
+          final before = transfers.length;
+          transfers.removeWhere((row) => row['outgoing_entry_id'] == values[0] ||
+              row['incoming_entry_id'] == values[1]);
+          return before - transfers.length;
+        }
         if (sql.startsWith('DELETE FROM ledger_entries')) {
           final removed = entries.remove(values[0]);
           links.removeWhere((row) => row['refund_entry_id'] == values[0] ||
