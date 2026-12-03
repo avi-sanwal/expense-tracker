@@ -50,6 +50,33 @@ class BuiltInCategoryCatalog {
   static Future<BuiltInCategoryCatalog> loadFromAsset() async =>
       fromJsonString(await rootBundle.loadString(assetPath));
 
+  List<BuiltInCategory> categoriesInGroup(String groupName) {
+    if (!groups.any((group) => group.name == groupName)) {
+      throw ArgumentError.value(
+        groupName,
+        'groupName',
+        'Unknown category group',
+      );
+    }
+    return List.unmodifiable(
+      categories.where((category) => category.labels.contains(groupName)),
+    );
+  }
+
+  List<BuiltInCategory> searchCategories(String query) {
+    final normalizedQuery = _normalizeSearchText(query);
+    if (normalizedQuery.isEmpty) return List.unmodifiable(categories);
+
+    return List.unmodifiable(categories.where((category) {
+      if (_normalizeSearchText(category.primaryName).contains(normalizedQuery)) {
+        return true;
+      }
+      return category.synonyms.any(
+        (synonym) => _normalizeSearchText(synonym).contains(normalizedQuery),
+      );
+    }));
+  }
+
   static BuiltInCategoryCatalog fromJsonString(String jsonString) {
     final decoded = jsonDecode(jsonString);
     final root = _readMap(decoded, 'catalog');
@@ -166,6 +193,9 @@ String _readNonBlankString(Object? value, String field) {
   if (value is String && value.trim().isNotEmpty) return value;
   throw FormatException('$field must be a non-empty string');
 }
+
+String _normalizeSearchText(String value) =>
+    value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
 List<String> _readStringList(Object? value, String field) {
   final values = _readList(value, field);
