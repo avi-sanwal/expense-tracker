@@ -1,7 +1,11 @@
 package com.expenselog
 
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -14,6 +18,17 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.expenselog/notifications_control")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "hasNotificationAccess" -> {
+                        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                            manager.isNotificationListenerAccessGranted(
+                                ComponentName(this, NotificationCaptureService::class.java),
+                            )
+                        } else {
+                            packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+                        }
+                        result.success(granted)
+                    }
                     "openNotificationSettings" -> {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         result.success(true)
