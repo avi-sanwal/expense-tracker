@@ -73,6 +73,10 @@ export async function contribute(db: D1Database, input: Contribution, allowlist:
         w.category_id, 'accepted', ?, (SELECT json_group_object(category_id, count) FROM tallies WHERE merchant_id = ? AND scope = ?)
       FROM (${winner}) w WHERE ${owned} AND (NOT EXISTS (
         SELECT 1 FROM current_mappings c WHERE c.merchant_id = ? AND c.scope = ?)
+        OR EXISTS (SELECT 1 FROM current_mappings c JOIN mapping_revisions active ON active.merchant_id = c.merchant_id
+          AND active.scope = c.scope AND active.revision = c.revision JOIN current_merchant_suppressions s
+          ON s.merchant_id = active.merchant_id AND s.scope = active.scope AND s.category_id = active.category_id
+          WHERE c.merchant_id = ? AND c.scope = ? AND active.state = 'accepted' AND active.category_id <> w.category_id)
         OR (EXISTS (SELECT 1 FROM current_mappings c JOIN mapping_revisions active ON active.merchant_id = c.merchant_id
           AND active.scope = c.scope AND active.revision = c.revision WHERE c.merchant_id = ? AND c.scope = ?
           AND active.state = 'verified' AND active.category_id <> w.category_id)
@@ -82,13 +86,18 @@ export async function contribute(db: D1Database, input: Contribution, allowlist:
           AND NOT EXISTS (SELECT 1 FROM verification_decisions d WHERE d.merchant_id = prior.merchant_id
             AND d.scope = prior.scope AND d.revision = prior.revision))))`)
       .bind(merchantId, scope, merchantId, scope, policy.version, merchantId, scope, ...winnerArgs, input.requestId, operation,
-        merchantId, scope, merchantId, scope, merchantId, scope, merchantId, scope),
+        merchantId, scope, merchantId, scope, merchantId, scope, merchantId, scope, merchantId, scope),
     db.prepare(`INSERT INTO current_mappings (merchant_id, scope, revision)
       SELECT r.merchant_id, r.scope, r.revision FROM mapping_revisions r
       WHERE r.merchant_id = ? AND r.scope = ? AND r.revision = (SELECT max(revision) FROM mapping_revisions WHERE merchant_id = ? AND scope = ?)
-      AND r.state = 'accepted' AND ${owned} AND NOT EXISTS (SELECT 1 FROM current_mappings c WHERE c.merchant_id = ? AND c.scope = ?)
-      AND EXISTS (SELECT 1 FROM (${winner}) w WHERE w.category_id = r.category_id)`)
-      .bind(merchantId, scope, merchantId, scope, input.requestId, operation, merchantId, scope, ...winnerArgs),
+      AND r.state = 'accepted' AND ${owned} AND (NOT EXISTS (SELECT 1 FROM current_mappings c WHERE c.merchant_id = ? AND c.scope = ?)
+        OR EXISTS (SELECT 1 FROM current_mappings c JOIN mapping_revisions active ON active.merchant_id = c.merchant_id
+          AND active.scope = c.scope AND active.revision = c.revision JOIN current_merchant_suppressions s
+          ON s.merchant_id = active.merchant_id AND s.scope = active.scope AND s.category_id = active.category_id
+          WHERE c.merchant_id = ? AND c.scope = ? AND active.state = 'accepted' AND active.category_id <> r.category_id))
+      AND EXISTS (SELECT 1 FROM (${winner}) w WHERE w.category_id = r.category_id)
+      ON CONFLICT(merchant_id, scope) DO UPDATE SET revision = excluded.revision`)
+      .bind(merchantId, scope, merchantId, scope, input.requestId, operation, merchantId, scope, merchantId, scope, ...winnerArgs),
     db.prepare(`UPDATE receipts SET operation_id = NULL, response = COALESCE((SELECT CASE
       WHEN r.state = 'verified' AND EXISTS (SELECT 1 FROM (${winner}) w WHERE w.category_id <> r.category_id)
       THEN json_object('status', r.state, 'categoryId', r.category_id, 'revision', r.revision,

@@ -47,10 +47,45 @@ it('blocks if suppression arrives after merchant lookup but before the atomic ba
 });
 
 it('does not promote a suppressed real winner or expose a suppressed current mapping', async () => {
-  await env.DB.prepare('INSERT INTO tallies VALUES (?, ?, ?, ?) ON CONFLICT(merchant_id, scope, category_id) DO UPDATE SET count = 5').bind(tuple.merchantId, tuple.scope, a, 5).run();
+  const id = 'suppressed-winner';
+  const winnerDigest = '7'.repeat(64);
+  const winnerTuple = { merchantId: id, scope: id, categoryId: a };
+  await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind(id, winnerDigest).run();
+  await setSuppression(env.DB, winnerTuple, 'suppress');
+  await env.DB.prepare('INSERT INTO tallies VALUES (?, ?, ?, ?)').bind(id, id, a, 5).run();
   await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(tuple.merchantId, tuple.scope, 1, a, 'accepted', 'policy', JSON.stringify({ [a]: 5 })).run();
-  await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind(tuple.merchantId, tuple.scope, 1).run();
-  expect(JSON.parse(await send('other-report', b))).toEqual({ status: 'pending' });
-  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(tuple.merchantId).first<{revision:number}>())?.revision).toBe(1);
+    .bind(id, id, 1, a, 'accepted', 'policy', JSON.stringify({ [a]: 5 })).run();
+  await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind(id, id, 1).run();
+  expect(JSON.parse(await contribute(env.DB, { digest: winnerDigest, categoryId: b, requestId: 'other-report', requestHash: 'a'.repeat(64) }, allowed))).toEqual({ status: 'pending' });
+  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(id).first<{revision:number}>())?.revision).toBe(1);
+});
+
+it('promotes an unsuppressed winner when a different accepted current category is suppressed', async () => {
+  const id = 'suppressed-switch'; const switchDigest = '6'.repeat(64);
+  await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind(id, switchDigest).run();
+  await env.DB.prepare('INSERT INTO tallies VALUES (?, ?, ?, ?)').bind(id, id, a, 5).run();
+  await env.DB.prepare('INSERT INTO tallies VALUES (?, ?, ?, ?)').bind(id, id, b, 14).run();
+  await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, policy_version, tally_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, id, 1, a, 'accepted', 'policy', JSON.stringify({ [a]: 5 })).run();
+  await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind(id, id, 1).run();
+  await setSuppression(env.DB, { merchantId: id, scope: id, categoryId: a }, 'suppress');
+  const result = await contribute(env.DB, { digest: switchDigest, categoryId: b, requestId: 'switch-report', requestHash: 'a'.repeat(64) }, allowed);
+  expect(JSON.parse(result)).toEqual({ status: 'accepted', categoryId: b, revision: 2 });
+  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(id).first<{revision:number}>())?.revision).toBe(2);
+  expect((await env.DB.prepare('SELECT category_id FROM mapping_revisions WHERE merchant_id = ? AND revision = 1').bind(id).first<{category_id:string}>())?.category_id).toBe(a);
+});
+
+it('does not replace a suppressed verified current mapping with an accepted winner', async () => {
+  const id = 'suppressed-verified'; const verifiedDigest = '5'.repeat(64);
+  await env.DB.prepare('INSERT INTO merchants VALUES (?, ?)').bind(id, verifiedDigest).run();
+  await env.DB.prepare('INSERT INTO tallies VALUES (?, ?, ?, ?)').bind(id, id, a, 5).run();
+  await env.DB.prepare('INSERT INTO tallies VALUES (?, ?, ?, ?)').bind(id, id, b, 14).run();
+  await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, id, 1, a, 'pending').run();
+  await env.DB.prepare('INSERT INTO mapping_revisions (merchant_id, scope, revision, category_id, state, candidate_revision, evidence_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, id, 2, a, 'verified', 1, 'public').run();
+  await env.DB.prepare('INSERT INTO current_mappings VALUES (?, ?, ?)').bind(id, id, 2).run();
+  await setSuppression(env.DB, { merchantId: id, scope: id, categoryId: a }, 'suppress');
+  expect(JSON.parse(await contribute(env.DB, { digest: verifiedDigest, categoryId: b, requestId: 'verified-switch', requestHash: 'a'.repeat(64) }, allowed))).toEqual({ status: 'pending' });
+  expect((await env.DB.prepare('SELECT revision FROM current_mappings WHERE merchant_id = ?').bind(id).first<{revision:number}>())?.revision).toBe(2);
 });
