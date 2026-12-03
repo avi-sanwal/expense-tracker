@@ -25,6 +25,11 @@ typedef RefundLink = ({
   String expenseEntryId,
   LedgerPaymentComponentKind? componentKind,
 });
+typedef RefundTarget = ({
+  LedgerEntry entry,
+  LedgerPaymentComponentKind? componentKind,
+  BigInt remainingMinorUnits,
+});
 
 typedef LedgerCategory = ({
   String id,
@@ -219,6 +224,8 @@ class LedgerRepository {
   /// so the owner rolls back all operations in that transaction.
   LedgerRepository.inTransaction(Transaction transaction) : _db = transaction;
 
+  LedgerRepository._(this._db);
+
   final DatabaseExecutor _db;
 
   Future<T> _atomic<T>(Future<T> Function(DatabaseExecutor) operation) async {
@@ -320,6 +327,9 @@ class LedgerRepository {
       };
       for (final kind in refundedKinds) {
         final capacity = _refundCapacity(amount, split.components, kind);
+        if (capacity == null) {
+          throw StateError('The selected expense or payment charge is not available.');
+        }
         final allocated = await _allocatedRefundUnits(transaction, entryId, kind);
         if (allocated > capacity) {
           throw StateError('Payment components would invalidate a linked refund.');
@@ -815,6 +825,84 @@ class LedgerRepository {
     return List.unmodifiable(rows.map(_refundLink));
   }
 
+  /// Lists eligible targets for an existing unlinked refund. Linking rechecks
+  /// eligibility and capacity against the ledger at the time of the write.
+  Future<List<RefundTarget>> refundTargetsForEntry(String refundEntryId) =>
+      _atomic((transaction) async {
+        final reader = LedgerRepository._(transaction);
+        final entries = {
+          for (final entry in await reader.entries()) entry.id: entry,
+        };
+        final duplicateDecisions = {
+          for (final review in await reader.duplicateCandidates())
+            review.candidateEntryId: review.decision,
+        };
+        final transferIds = {
+          for (final link in await reader.transferLinks())
+            ...[link.outgoingEntryId, link.incomingEntryId],
+        };
+        final splits = await reader.paymentSplitsByEntryId();
+        final links = await reader.refundLinks();
+
+        bool isReviewed(LedgerEntry entry) => !entry.needsReview &&
+            (entry.confirmedReportDate != null || entry.observation.sourceDate != null) &&
+            _allowsRefundDuplicateStatus(
+              hasReview: duplicateDecisions.containsKey(entry.id),
+              keptBoth: duplicateDecisions[entry.id] == DuplicateReviewDecision.keepBoth,
+              possibleDuplicate: entry.possibleDuplicate,
+            );
+
+        final refund = entries[refundEntryId];
+        final credit = refund?.confirmedAmount ?? refund?.observation.amount;
+        if (refund == null || credit == null || credit.minorUnits <= 0 ||
+            refund.userSelectedTreatment != LedgerEntryTreatment.refund ||
+            !isReviewed(refund) || transferIds.contains(refundEntryId) ||
+            splits.containsKey(refundEntryId) ||
+            links.any((link) => link.refundEntryId == refundEntryId)) {
+          throw StateError('Refund must be a saved, reviewed, unlinked credit.');
+        }
+
+        final allocated = <(String, LedgerPaymentComponentKind?), BigInt>{};
+        for (final link in links) {
+          final entry = entries[link.refundEntryId];
+          final amount = entry?.confirmedAmount ?? entry?.observation.amount;
+          if (amount == null || amount.minorUnits <= 0) {
+            throw StateError('A linked refund has no valid credit amount.');
+          }
+          final key = (link.expenseEntryId, link.componentKind);
+          allocated.update(key, (sum) => sum + BigInt.from(amount.minorUnits),
+              ifAbsent: () => BigInt.from(amount.minorUnits));
+        }
+
+        final targets = <RefundTarget>[];
+        final requiredUnits = BigInt.from(credit.minorUnits);
+        for (final entry in entries.values) {
+          final amount = entry.confirmedAmount ?? entry.observation.amount;
+          if (amount == null || amount.minorUnits >= 0 ||
+              !_sameRefundCurrency(credit, amount) || !isReviewed(entry)) {
+            continue;
+          }
+          final components = splits[entry.id]?.components ?? const [];
+          final Iterable<LedgerPaymentComponentKind?> kinds = components.isEmpty
+              ? <LedgerPaymentComponentKind?>[null]
+              : components.where((component) => component.isExpense)
+                  .map((component) => component.kind);
+          for (final kind in kinds) {
+            if (!_refundTargetTreatmentAllowed(entry.userSelectedTreatment?.name, kind) ||
+                (kind == null && transferIds.contains(entry.id))) {
+              continue;
+            }
+            final capacity = _refundCapacity(amount, components, kind);
+            if (capacity == null) continue;
+            final remaining = capacity - (allocated[(entry.id, kind)] ?? BigInt.zero);
+            if (remaining >= requiredUnits) {
+              targets.add((entry: entry, componentKind: kind, remainingMinorUnits: remaining));
+            }
+          }
+        }
+        return List.unmodifiable(targets);
+      });
+
   Future<void> unlinkRefund({
     required String refundEntryId,
     required String expenseEntryId,
@@ -884,14 +972,11 @@ Future<void> _addRefundLink(DatabaseExecutor db, RefundLink link) async {
   final expense = await _eligibleRefundEndpoint(db, expenseId, allowTransfer: kind != null);
   final refundAmount = _paymentAmountFromRow(refund);
   final expenseAmount = _paymentAmountFromRow(expense);
-  final expenseTreatment = expense['selected_treatment'];
   if (refund['selected_treatment'] != LedgerEntryTreatment.refund.name ||
       refundAmount.minorUnits <= 0 ||
       expenseAmount.minorUnits >= 0 ||
-      (expenseTreatment != LedgerEntryTreatment.expense.name &&
-          (kind == null || expenseTreatment != LedgerEntryTreatment.transfer.name)) ||
-      refundAmount.currencyCode != expenseAmount.currencyCode ||
-      refundAmount.currencyPrecision != expenseAmount.currencyPrecision) {
+      !_refundTargetTreatmentAllowed(expense['selected_treatment'] as String?, kind) ||
+      !_sameRefundCurrency(refundAmount, expenseAmount)) {
     throw StateError('Refund and expense are incompatible.');
   }
   if ((await _paymentComponentRows(db, refundId)).isNotEmpty) {
@@ -901,6 +986,9 @@ Future<void> _addRefundLink(DatabaseExecutor db, RefundLink link) async {
     await _paymentComponentRows(db, expenseId), expenseAmount,
   );
   final capacity = _refundCapacity(expenseAmount, expenseComponents, kind);
+  if (capacity == null) {
+    throw StateError('The selected expense or payment charge is not available.');
+  }
   final allocated = await _allocatedRefundUnits(db, expenseId, kind);
   if (allocated + BigInt.from(refundAmount.minorUnits) > capacity) {
     throw StateError('Refunds exceed the selected expense.');
@@ -921,10 +1009,13 @@ Future<Map<String, Object?>> _eligibleRefundEndpoint(
   final duplicates = await db.query(
     'ledger_duplicate_reviews', where: 'candidate_entry_id = ?', whereArgs: [id],
   );
-  final ineligibleDuplicate = duplicates.isEmpty
-      ? row['possible_duplicate'] == 1
-      : duplicates.single['decision'] != DuplicateReviewDecision.keepBoth.name;
-  if (row['needs_review'] == 1 || ineligibleDuplicate ||
+  final eligibleDuplicate = _allowsRefundDuplicateStatus(
+    hasReview: duplicates.isNotEmpty,
+    keptBoth: duplicates.isNotEmpty &&
+        duplicates.single['decision'] == DuplicateReviewDecision.keepBoth.name,
+    possibleDuplicate: row['possible_duplicate'] == 1,
+  );
+  if (row['needs_review'] == 1 || !eligibleDuplicate ||
       (row['confirmed_report_date'] == null && row['source_date'] == null)) {
     throw StateError('Refund and expense must be dated and reviewed.');
   }
@@ -939,7 +1030,23 @@ Future<Map<String, Object?>> _eligibleRefundEndpoint(
   return row;
 }
 
-BigInt _refundCapacity(
+bool _allowsRefundDuplicateStatus({
+  required bool hasReview,
+  required bool keptBoth,
+  required bool possibleDuplicate,
+}) => hasReview ? keptBoth : !possibleDuplicate;
+
+bool _refundTargetTreatmentAllowed(
+  String? treatment,
+  LedgerPaymentComponentKind? kind,
+) => treatment == LedgerEntryTreatment.expense.name ||
+    (kind != null && treatment == LedgerEntryTreatment.transfer.name);
+
+bool _sameRefundCurrency(MinorUnitMoney first, MinorUnitMoney second) =>
+    first.currencyCode == second.currencyCode &&
+    first.currencyPrecision == second.currencyPrecision;
+
+BigInt? _refundCapacity(
   MinorUnitMoney expense,
   List<LedgerPaymentComponent> components,
   LedgerPaymentComponentKind? kind,
@@ -952,7 +1059,7 @@ BigInt _refundCapacity(
       }
     }
   }
-  throw StateError('The selected expense or payment charge is not available.');
+  return null;
 }
 
 Future<BigInt> _allocatedRefundUnits(
