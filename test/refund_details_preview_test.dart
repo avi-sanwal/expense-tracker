@@ -14,6 +14,10 @@ const _refundId = 'sample-credit';
 const _purchaseId = 'sample-purchase';
 const _paymentId = 'sample-payment';
 const _purchaseMerchant = 'Maple Stationery';
+const _savingsAccountId = 'sample-savings';
+const _cardAccountId = 'sample-card';
+const _suppliesCategoryId = 'sample-supplies';
+const _feesCategoryId = 'sample-fees';
 const _amount = 12947;
 
 void main() {
@@ -34,6 +38,7 @@ void main() {
     final database = _PreviewRefundDatabase()..install();
     final refund = LedgerEntry(
       id: _refundId,
+      userSelectedAccountId: _savingsAccountId,
       userSelectedTreatment: LedgerEntryTreatment.refund,
       observation: LedgerEntryObservation(
         amount: MinorUnitMoney(
@@ -51,6 +56,7 @@ void main() {
     await tester.pumpWidget(RepaintBoundary(
       key: _previewKey,
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF059669)),
           useMaterial3: true,
@@ -92,6 +98,10 @@ void main() {
     expect(find.text('Choose refund target'), findsOneWidget);
     expect(find.textContaining('Available: \u20b9689.45'), findsOneWidget);
     expect(find.textContaining('Available: \u20b9185.75'), findsOneWidget);
+    expect(find.textContaining('Account: Everyday savings · ending 4821'), findsOneWidget);
+    expect(find.textContaining('Category: Office supplies'), findsOneWidget);
+    expect(find.textContaining('Account: Harbor card · ending 6137'), findsOneWidget);
+    expect(find.textContaining('Category: Card costs'), findsOneWidget);
     await tap(find.descendant(of: picker, matching: find.text(_purchaseMerchant)));
     await capture('refund-target-picker');
     await tap(find.widgetWithText(FilledButton, 'Link refund'));
@@ -101,6 +111,8 @@ void main() {
     await tester.ensureVisible(find.text('Unlink refund'));
     await tester.pumpAndSettle();
     expect(find.text('Linked refund target'), findsOneWidget);
+    expect(find.textContaining('Account: Everyday savings · ending 4821'), findsOneWidget);
+    expect(find.textContaining('Category: Office supplies'), findsOneWidget);
     await capture('refund-linked-details');
   }, skip: materialIconFont == null);
 }
@@ -113,9 +125,12 @@ Future<void> _loadFont(String family, String path) async {
 class _PreviewRefundDatabase {
   final links = <Map<String, Object?>>[];
   final entries = [
-    _entry(_refundId, _purchaseMerchant, _amount, 'refund', '2026-11-26'),
-    _entry(_purchaseId, _purchaseMerchant, -68945, 'expense', '2026-11-18'),
-    _entry(_paymentId, 'Harbor Card Payment', -98100, 'transfer', '2026-11-22'),
+    _entry(_refundId, _purchaseMerchant, _amount, 'refund', '2026-11-26',
+        accountId: _savingsAccountId),
+    _entry(_purchaseId, _purchaseMerchant, -68945, 'expense', '2026-11-18',
+        accountId: _savingsAccountId, categoryId: _suppliesCategoryId),
+    _entry(_paymentId, 'Harbor Card Payment', -98100, 'transfer', '2026-11-22',
+        accountId: _cardAccountId, categoryId: _feesCategoryId),
   ];
   var _nextTransaction = 0;
 
@@ -138,6 +153,22 @@ class _PreviewRefundDatabase {
           return null;
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_accounts')) {
+            return [
+              {'id': _savingsAccountId, 'type': 'bankSavings', 'currency': 'INR',
+                'alias': 'Everyday savings', 'suffix': '4821'},
+              {'id': _cardAccountId, 'type': 'creditCard', 'currency': 'INR',
+                'alias': 'Harbor card', 'suffix': '6137'},
+            ];
+          }
+          if (sql.contains('FROM ledger_categories')) {
+            return [
+              {'id': _suppliesCategoryId, 'name': 'Office supplies',
+                'primary_label': 'Shopping', 'is_builtin': 0},
+              {'id': _feesCategoryId, 'name': 'Card costs',
+                'primary_label': 'Other', 'is_builtin': 0},
+            ];
+          }
           if (sql.contains('FROM ledger_payment_components AS component')) {
             return [{
               'entry_id': _paymentId,
@@ -179,14 +210,18 @@ class _PreviewRefundDatabase {
 }
 
 Map<String, Object?> _entry(
-  String id, String merchant, int minorUnits, String treatment, String date,
-) => {
+  String id, String merchant, int minorUnits, String treatment, String date, {
+  required String accountId,
+  String? categoryId,
+}) => {
   'id': id,
   'merchant_label': merchant,
   'minor_units': minorUnits,
   'currency_code': 'INR',
   'currency_precision': 2,
   'selected_treatment': treatment,
+  'selected_account_id': accountId,
+  'selected_category_id': categoryId,
   'source': 'manual',
   'source_date': date,
   'source_date_precision': 'calendarDate',

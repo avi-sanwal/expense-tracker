@@ -131,12 +131,35 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     });
   }
 
-  String get _categoryName {
-    if (_categoryId == null) return 'Uncategorized';
+  String _categoryName(String? categoryId) {
+    if (categoryId == null) return 'Uncategorized';
     for (final category in _categories) {
-      if (category.id == _categoryId) return category.name;
+      if (category.id == categoryId) return category.name;
     }
     return 'Category unavailable';
+  }
+
+  String _refundAccountName(String? accountId) {
+    if (accountId == null) return 'Unassigned';
+    final account = _accounts.where((account) => account.id == accountId).firstOrNull;
+    if (account == null) return 'Account unavailable';
+    final name = account.alias ?? account.institution ?? 'Account';
+    final suffix = account.suffix;
+    return suffix == null ? name : '$name · ending $suffix';
+  }
+
+  String _refundTargetSummary(LedgerEntry entry, LedgerPaymentComponentKind? kind) {
+    final amount = entry.confirmedAmount ?? entry.observation.amount;
+    final original = amount == null ? null : formatLedgerMinorUnits(
+      BigInt.from(amount.minorUnits).abs(),
+      (currencyCode: amount.currencyCode, currencyPrecision: amount.currencyPrecision),
+    );
+    return [
+      _refundTargetDescription(entry, kind),
+      'Account: ${_refundAccountName(entry.userSelectedAccountId)}',
+      'Category: ${_categoryName(entry.userSelectedCategoryId)}',
+      if (original != null) 'Original entry: $original',
+    ].join('\n');
   }
 
   Future<void> _pickCategory() async {
@@ -506,22 +529,29 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
               ? const Text('No eligible expense or payment charge can cover this refund.')
               : SizedBox(
                   width: double.maxFinite,
-                  height: MediaQuery.sizeOf(context).height * 0.45,
-                  child: ListView.builder(
-                    itemCount: targets.length,
-                    itemBuilder: (context, index) {
-                      final target = targets[index];
-                      final available = formatLedgerMinorUnits(target.remainingMinorUnits, currency);
-                      return ListTile(
-                        selected: selected == target,
-                        title: Text(target.entry.observation.merchantLabel ?? 'Unlabeled transaction'),
-                        subtitle: Text(
-                          '${_refundTargetDescription(target.entry, target.componentKind)}\n'
-                          'Available: $available',
-                        ),
-                        onTap: () => update(() => selected = target),
-                      );
-                    },
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+                    ),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: targets.length,
+                      itemBuilder: (context, index) {
+                        final target = targets[index];
+                        final available = formatLedgerMinorUnits(target.remainingMinorUnits, currency);
+                        final isSelected = selected == target;
+                        return ListTile(
+                          selected: isSelected,
+                          title: Text(target.entry.observation.merchantLabel ?? 'Unlabeled transaction'),
+                          subtitle: Text(
+                            '${_refundTargetSummary(target.entry, target.componentKind)}\n'
+                            'Available: $available',
+                          ),
+                          trailing: isSelected ? const Icon(Icons.check) : null,
+                          onTap: () => update(() => selected = target),
+                        );
+                      },
+                    ),
                   ),
                 ),
           actions: [
@@ -693,7 +723,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                 OutlinedButton(
                   key: const Key('ledger-category'),
                   onPressed: _busy || _loadFailed ? null : _pickCategory,
-                  child: Text('Category: $_categoryName'),
+                  child: Text('Category: ${_categoryName(_categoryId)}'),
                 ),
               ],
               if (canEditBreakdown)
@@ -705,7 +735,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                 const Text('Linked refund target'),
                 ListTile(
                   title: Text(linked.expense.observation.merchantLabel ?? 'Unlabeled transaction'),
-                  subtitle: Text(_refundTargetDescription(linked.expense, linked.link.componentKind)),
+                  subtitle: Text(_refundTargetSummary(linked.expense, linked.link.componentKind)),
                 ),
                 OutlinedButton(
                   onPressed: _busy ? null : _changeRefundLink,
