@@ -77,14 +77,13 @@ final class _MerchantTransactionControlsState extends State<MerchantTransactionC
       },
     );
     if (!mounted || widget.blocked) return;
-    if (suggestion == null) {
-      _show('No live category suggestion is available.');
-      return;
-    }
-    final name = widget.categories.categories.where(
+    final name = suggestion == null ? null : widget.categories.categories.where(
       (category) => category.uuid.toLowerCase() == suggestion.categoryId.toLowerCase(),
     ).firstOrNull?.primaryName;
-    if (name == null) return;
+    if (name == null || suggestion == null) {
+      _show('No usable live category suggestion. Keep the saved category or choose one locally.');
+      return;
+    }
     final status = suggestion.status == MerchantMappingStatus.verified ? 'verified' : 'accepted';
     _show('Suggested category: $name ($status merchant mapping)');
   });

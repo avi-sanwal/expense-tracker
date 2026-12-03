@@ -38,6 +38,7 @@ void main() {
     String? verifiedCategory,
     MerchantMappingStatus status = MerchantMappingStatus.accepted,
     Future<void> Function()? beforeResponse,
+    BuiltInCategoryCatalog? installedCategories,
   }) {
     final catalog = BundledMerchantCatalog.fromJsonStrings(
       registryJson: jsonEncode({
@@ -65,7 +66,7 @@ void main() {
       }),
     );
     return MerchantDetailsActions(
-      catalog: catalog, builtInCategories: categories, mccMap: mccMap,
+      catalog: catalog, builtInCategories: installedCategories ?? categories, mccMap: mccMap,
       networkMerchantIds: admitted, lookup: live.lookup,
     );
   }
@@ -243,6 +244,30 @@ void main() {
     expect(find.text('Sharing is unavailable. Check your choice in Settings.'), findsOneWidget);
     expect(requestsForToken, 0);
     expect(requests, isEmpty);
+  });
+
+  testWidgets('a found UUID absent from the installed catalog falls back locally', (tester) async {
+    final rawCatalog = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync())
+        as Map<String, dynamic>;
+    rawCatalog['categories'] = (rawCatalog['categories'] as List<dynamic>).skip(1).toList();
+    final installedCategories = BuiltInCategoryCatalog.fromJsonString(jsonEncode(rawCatalog));
+    final requests = <String>[];
+    final entry = _entry();
+    final saved = _snapshot(entry, lookup: MerchantChoice.allow);
+    final policy = actions(requests, installedCategories: installedCategories);
+    expect(await policy.lookupSuggestion(saved: saved, readCurrent: () async => saved), isNull);
+    expect(requests, [_digest]);
+    requests.clear();
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
+      entry: entry, actions: policy, categories: installedCategories,
+      readSaved: ({required bool forLookup}) async => saved,
+    ))));
+    await tester.tap(find.text('Look up merchant category'));
+    await tester.pumpAndSettle();
+    expect(requests, [_digest]);
+    expect(find.textContaining('Keep the saved category or choose one locally.'), findsOneWidget);
+    expect(find.textContaining('Suggested category:'), findsNothing);
   });
 }
 

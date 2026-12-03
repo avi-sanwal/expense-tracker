@@ -108,6 +108,7 @@ final class MerchantDetailsActions {
     final status = result.mappingStatus;
     final revision = result.revision;
     if (result.status != MerchantLookupStatus.found || category == null ||
+        !_publicCategories.contains(category.toLowerCase()) ||
         status == null || revision == null || !stillEligible(await readCurrent())) {
       return null;
     }
