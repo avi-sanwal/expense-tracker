@@ -90,7 +90,7 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
   void _save() {
     final split = _parse();
     if (split == null) {
-      setState(() => _error = 'Enter positive amounts that do not exceed the payment.');
+      setState(() => _error = 'Enter positive amounts with valid decimal places. The total cannot exceed the payment.');
       return;
     }
     Navigator.pop(context, split.components);
@@ -99,6 +99,10 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
   @override
   Widget build(BuildContext context) {
     final split = _parse();
+    final paymentAmount = formatLedgerMinorUnits(
+      BigInt.from(widget.amount.minorUnits).abs(),
+      (currencyCode: widget.amount.currencyCode, currencyPrecision: widget.amount.currencyPrecision),
+    );
     final unresolved = split == null
         ? 'Check amounts'
         : formatLedgerMinorUnits(split.unresolvedAmountMinorUnits.abs(), (
@@ -112,7 +116,8 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Enter only amounts supported by your records. Include charges only when recorded by this payment; do not count a separately recorded charge twice.'),
+            Text('Payment amount: $paymentAmount'),
+            const Text('Enter only amounts supported by your records. Include interest or fees only when first recorded by this payment to avoid counting them twice.'),
             for (final (kind, label) in [
               (LedgerPaymentComponentKind.principal, 'Principal'),
               (LedgerPaymentComponentKind.interest, 'Interest'),
@@ -127,7 +132,10 @@ class _PaymentBreakdownDialogState extends State<_PaymentBreakdownDialog> {
             const SizedBox(height: 12),
             Text('Unresolved: $unresolved'),
             if (_error case final error?)
-              Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              Semantics(
+                liveRegion: true,
+                child: Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
           ],
         ),
       ),
