@@ -1,5 +1,5 @@
 import '../../core/db/ledger_repository.dart'
-    show DuplicateReview, DuplicateReviewDecision, TransferLink;
+    show DuplicateReview, DuplicateReviewDecision, RefundLink, TransferLink;
 import '../../models/ledger_entry.dart';
 import '../../models/ledger_payment_split.dart';
 
@@ -60,6 +60,7 @@ final class LedgerSpendingReport {
     required DateTime endDateExclusive,
     Iterable<DuplicateReview> duplicateReviews = const [],
     Iterable<TransferLink> transferLinks = const [],
+    Iterable<RefundLink> refundLinks = const [],
     Map<String, LedgerPaymentSplit> paymentSplitsByEntryId = const {},
     DateTime Function(DateTime instant)? projectInstant,
   }) {
@@ -74,11 +75,17 @@ final class LedgerSpendingReport {
     final linkedTransferIds = {
       for (final link in transferLinks) ...[link.outgoingEntryId, link.incomingEntryId],
     };
+    final ledgerEntries = entries.toList();
+    final refundAdjustments = _refundAdjustments(
+      ledgerEntries, refundLinks, duplicateDecisions, linkedTransferIds,
+      paymentSplitsByEntryId,
+    );
     final groupedExpenses = <LedgerReportCurrency, List<LedgerReportedExpense>>{};
     final reviewEntries = <LedgerEntry>[];
     final undatedReviewEntries = <LedgerEntry>[];
     final unresolvedPaymentMinorUnitsByEntryId = <String, BigInt>{};
-    for (final entry in entries) {
+    final reportedRefunds = <String>{};
+    for (final entry in ledgerEntries) {
       final treatment = entry.userSelectedTreatment;
       final duplicateDecision = duplicateDecisions[entry.id];
       if (treatment == LedgerEntryTreatment.ignored ||
@@ -97,6 +104,22 @@ final class LedgerSpendingReport {
           (entry.possibleDuplicate || duplicateDecisions.containsKey(entry.id));
       final linkedTransfer = linkedTransferIds.contains(entry.id);
       final amount = entry.confirmedAmount ?? observation.amount;
+      if (treatment == LedgerEntryTreatment.refund) {
+        if (day == null) continue;
+        final adjustment = refundAdjustments[entry.id];
+        if (adjustment == null || amount == null) {
+          reviewEntries.add(entry);
+        } else {
+          final currency = (
+            currencyCode: amount.currencyCode,
+            currencyPrecision: amount.currencyPrecision,
+          );
+          if (reportedRefunds.add(entry.id)) {
+            (groupedExpenses[currency] ??= []).add(adjustment);
+          }
+        }
+        continue;
+      }
       final requiresTransferMatch =
           treatment == null || treatment == LedgerEntryTreatment.transfer;
       final requiresTreatmentReview = requiresTransferMatch && !linkedTransfer;
@@ -108,11 +131,7 @@ final class LedgerSpendingReport {
           requiresTreatmentReview || amount == null || invalidExpenseDirection;
       final split = paymentSplitsByEntryId[entry.id];
       if (split != null && !pendingDuplicate) {
-        final basis = split.observedAmount;
-        if (amount == null ||
-            basis.minorUnits != amount.minorUnits ||
-            basis.currencyCode != amount.currencyCode ||
-            basis.currencyPrecision != amount.currencyPrecision) {
+        if (amount == null || !_samePaymentBasis(split, amount)) {
           if (day != null) reviewEntries.add(entry);
           continue;
         }
@@ -182,6 +201,120 @@ final class LedgerSpendingReport {
   final List<LedgerEntry> reviewEntries;
   final List<LedgerEntry> undatedReviewEntries;
   final Map<String, BigInt> unresolvedPaymentMinorUnitsByEntryId;
+}
+
+Map<String, LedgerReportedExpense> _refundAdjustments(
+  List<LedgerEntry> entries,
+  Iterable<RefundLink> links,
+  Map<String, DuplicateReviewDecision?> duplicateDecisions,
+  Set<String> linkedTransferIds,
+  Map<String, LedgerPaymentSplit> splits,
+) {
+  final linksByRefund = <String, Set<RefundLink>>{};
+  for (final link in links) {
+    (linksByRefund[link.refundEntryId] ??= {}).add(link);
+  }
+  if (linksByRefund.isEmpty) return {};
+
+  final eligibleEntries = {
+    for (final entry in entries)
+      if (_eligibleRefundEndpoint(entry, duplicateDecisions)) entry.id: entry,
+  };
+  final byTarget = <(String, LedgerPaymentComponentKind?), ({
+    BigInt capacity,
+    List<LedgerReportedExpense> refunds,
+  })>{};
+  for (final refundLinks in linksByRefund.values) {
+    if (refundLinks.length != 1) continue;
+    final link = refundLinks.single;
+    final refund = eligibleEntries[link.refundEntryId];
+    final expense = eligibleEntries[link.expenseEntryId];
+    if (refund == null || expense == null ||
+        refund.userSelectedTreatment != LedgerEntryTreatment.refund ||
+        linkedTransferIds.contains(refund.id) || splits.containsKey(refund.id)) {
+      continue;
+    }
+    final refundAmount = refund.confirmedAmount ?? refund.observation.amount;
+    final expenseAmount = expense.confirmedAmount ?? expense.observation.amount;
+    if (refundAmount == null || expenseAmount == null ||
+        refundAmount.minorUnits <= 0 || expenseAmount.minorUnits >= 0 ||
+        refundAmount.currencyCode != expenseAmount.currencyCode ||
+        refundAmount.currencyPrecision != expenseAmount.currencyPrecision) {
+      continue;
+    }
+    final capacity = _refundTargetCapacity(
+      expense, expenseAmount, link.componentKind, splits[expense.id],
+      linkedTransferIds.contains(expense.id),
+    );
+    if (capacity == null) continue;
+    final target = (expense.id, link.componentKind);
+    final group = byTarget[target] ??= (capacity: capacity, refunds: []);
+    group.refunds.add((
+      entry: refund,
+      minorUnits: -BigInt.from(refundAmount.minorUnits),
+      categoryId: expense.userSelectedTreatment == LedgerEntryTreatment.expense
+          ? expense.userSelectedCategoryId
+          : null,
+      componentKind: link.componentKind,
+    ));
+  }
+
+  final adjustments = <String, LedgerReportedExpense>{};
+  for (final group in byTarget.values) {
+    final total = group.refunds.fold(
+      BigInt.zero, (sum, refund) => sum - refund.minorUnits,
+    );
+    if (total > group.capacity) continue;
+    for (final refund in group.refunds) {
+      adjustments[refund.entry.id] = refund;
+    }
+  }
+  return adjustments;
+}
+
+bool _eligibleRefundEndpoint(
+  LedgerEntry entry,
+  Map<String, DuplicateReviewDecision?> duplicateDecisions,
+) {
+  final decision = duplicateDecisions[entry.id];
+  final eligibleDuplicate = decision == DuplicateReviewDecision.keepBoth ||
+      (!duplicateDecisions.containsKey(entry.id) && !entry.possibleDuplicate);
+  return eligibleDuplicate && !entry.needsReview &&
+      (entry.confirmedReportDate != null || entry.observation.sourceDate != null);
+}
+
+BigInt? _refundTargetCapacity(
+  LedgerEntry expense,
+  MinorUnitMoney amount,
+  LedgerPaymentComponentKind? kind,
+  LedgerPaymentSplit? split,
+  bool linkedTransfer,
+) {
+  final treatment = expense.userSelectedTreatment;
+  if (kind == null) {
+    return treatment == LedgerEntryTreatment.expense &&
+            !linkedTransfer && split == null
+        ? -BigInt.from(amount.minorUnits)
+        : null;
+  }
+  if ((treatment != LedgerEntryTreatment.expense &&
+          treatment != LedgerEntryTreatment.transfer) ||
+      split == null || !_samePaymentBasis(split, amount)) {
+    return null;
+  }
+  for (final component in split.components) {
+    if (component.kind == kind && component.isExpense) {
+      return -BigInt.from(component.amount.minorUnits);
+    }
+  }
+  return null;
+}
+
+bool _samePaymentBasis(LedgerPaymentSplit split, MinorUnitMoney amount) {
+  final basis = split.observedAmount;
+  return basis.minorUnits == amount.minorUnits &&
+      basis.currencyCode == amount.currencyCode &&
+      basis.currencyPrecision == amount.currencyPrecision;
 }
 
 DateTime? ledgerReportingDay(
