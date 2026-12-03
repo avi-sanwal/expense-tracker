@@ -195,8 +195,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: SwitchListTile(
               title: const Text('Share category corrections'),
               subtitle: Text(
-                'Send counts of changes between built-in categories to $telemetryRecipient '
-                'to help improve automatic categorization. Turning this off clears unsent corrections.',
+                'Send already queued counts of changes between built-in categories to $telemetryRecipient '
+                'to help improve automatic categorization. This build keeps ledger corrections '
+                'on this device. Turning this off clears unsent corrections.',
               ),
               value: widget.telemetryEnabled,
               onChanged: _savingTelemetry || widget.onTelemetryChanged == null

@@ -49,6 +49,6 @@ The active Android notification listener is in `android/app/src/main/kotlin/com/
 
 First-run setup offers spending targets and optional Android notification capture. Skip setup to use the defaults. This build opens a fresh local ledger. If you update from the original v1.0.0 release, you will go through first-run setup again. The original database remains separate.
 
-Telemetry starts off. A build with a configured recipient offers an optional privacy switch during setup and in Settings. If enabled, the app automatically sends counts of corrections between bundled categories. Turning it off discards unsent corrections.
+Telemetry starts off. A build with a configured recipient offers an optional privacy switch during setup and in Settings. If enabled, the app may send already queued counts of corrections between bundled categories to that recipient. This build keeps ledger corrections on this device. Turning the switch off discards unsent corrections.
 
 Release builders can configure the HTTPS destination with `--dart-define=EXPENSE_TELEMETRY_URL=...`. The standard build supplies no destination, so it offers no upload option and collects no telemetry.

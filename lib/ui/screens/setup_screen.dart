@@ -139,8 +139,9 @@ class _SetupScreenState extends State<SetupScreen> {
             contentPadding: EdgeInsets.zero,
             title: const Text('Share category corrections'),
             subtitle: Text(
-              'Send counts of changes between built-in categories to $recipient '
-              'to help improve automatic categorization. Transaction details stay on this device.',
+              'Send already queued counts of changes between built-in categories to $recipient '
+              'to help improve automatic categorization. This build keeps ledger corrections '
+              'and transaction details on this device.',
             ),
             value: _telemetryEnabled,
             onChanged: _saving ? null : (value) => setState(() => _telemetryEnabled = value),

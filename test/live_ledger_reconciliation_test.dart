@@ -205,6 +205,8 @@ void main() {
     expect(debit['source_reference_kind'], 'impsRrn');
     expect(debit['source_reference'], reference);
     expect(links, isEmpty);
+    debit['selected_treatment'] = 'transfer';
+    debit['needs_review'] = 0;
     entryIdsRead.clear();
 
     await importStatement(
@@ -268,8 +270,13 @@ void main() {
     expect(find.text('Transaction details'), findsNothing);
     expect(links, isEmpty);
     expect(entries, hasLength(2));
+    expect(debit['selected_treatment'], 'transfer');
+    expect(debit['needs_review'], 0);
+    expect(credit['selected_treatment'], isNull);
+    await expectMonthlySpending('\u20b90');
     await revealDebit();
-    expect(find.descendant(of: debitTile, matching: find.textContaining('Treatment unconfirmed')), findsOneWidget);
+    expect(find.descendant(of: debitTile, matching: find.textContaining('No matched leg')), findsOneWidget);
+    expect(find.descendant(of: debitTile, matching: find.textContaining('Needs review')), findsOneWidget);
     expect(find.text('Needs Review (2)'), findsOneWidget);
 
     await tester.tap(debitTile.hitTestable());
