@@ -232,6 +232,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         '${_formatAmount(group.totalMinorUnits, currency)}',
       );
       for (final entry in _categoryTotalsForSharing(group).entries) {
+        if (entry.value == BigInt.zero) continue;
         categoryLines.add(
           '${_currencyLabel(currency)} / ${entry.key}: '
           '${_formatAmount(entry.value, currency)}',
