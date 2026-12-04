@@ -10,11 +10,7 @@ const digestPattern = /^[0-9a-f]{64}$/;
 const merchantIdPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export async function exportVerifiedMerchantMappings(
-  db: D1Database,
-  builtInCategoryIds: ReadonlySet<string>,
-): Promise<VerifiedMerchantMapping[]> {
-  const result = await db.prepare(`
+export const verifiedMerchantExportSql = `
     SELECT m.id AS merchantId, m.digest, c.scope, r.category_id AS categoryId, c.revision
     FROM current_mappings c
     JOIN merchants m ON m.id = c.merchant_id
@@ -36,9 +32,18 @@ export async function exportVerifiedMerchantMappings(
           AND suppression.category_id = r.category_id
       )
     ORDER BY m.digest, c.scope
-  `).all<VerifiedMerchantMapping>();
+  `;
 
-  for (const row of result.results) {
+export async function exportVerifiedMerchantMappings(
+  db: D1Database,
+  builtInCategoryIds: ReadonlySet<string>,
+): Promise<VerifiedMerchantMapping[]> {
+  const result = await db.prepare(verifiedMerchantExportSql).all<VerifiedMerchantMapping>();
+  return validateVerifiedMerchantMappings(result.results, builtInCategoryIds);
+}
+
+export function validateVerifiedMerchantMappings(rows: VerifiedMerchantMapping[], builtInCategoryIds: ReadonlySet<string>): VerifiedMerchantMapping[] {
+  for (const row of rows) {
     if (typeof row.merchantId !== 'string' || !merchantIdPattern.test(row.merchantId) ||
         row.merchantId.length > 128 || row.scope !== row.merchantId ||
         typeof row.digest !== 'string' || !digestPattern.test(row.digest) ||
@@ -48,5 +53,5 @@ export async function exportVerifiedMerchantMappings(
       throw new Error('Invalid verified merchant export data');
     }
   }
-  return result.results;
+  return rows;
 }

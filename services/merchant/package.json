@@ -8,13 +8,15 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "typecheck:scripts": "tsc -p tsconfig.scripts.json"
   },
   "keywords": [],
   "type": "module",
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.2",
     "@cloudflare/workers-types": "5.20261202.1",
+    "@types/node": "24.19.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.170.0"
