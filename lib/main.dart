@@ -14,6 +14,7 @@ import 'core/telemetry_config.dart';
 import 'models/account_identity.dart';
 import 'models/app_preferences.dart';
 import 'models/inr_paise_parser.dart';
+import 'models/ledger_category_rule.dart';
 import 'models/ledger_entry.dart';
 import 'models/ledger_payment_split.dart';
 import 'modules/ai_advisor/offline_model_service.dart';
@@ -21,33 +22,47 @@ import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
 import 'modules/ingestion/alert_parser.dart';
 import 'modules/ingestion/statement_reconciliation.dart';
+import 'modules/merchant/merchant_details_actions.dart';
 import 'modules/categories/built_in_category_catalog.dart';
 import 'modules/reports/ledger_spending_report.dart';
 import 'ui/format_ledger_money.dart';
+import 'ui/merchant_app_composition.dart';
+import 'ui/local_suggestion_eligibility.dart';
 import 'ui/screens/import_screen.dart';
 import 'ui/screens/early_backup_restore_screen.dart';
 import 'ui/screens/reports_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/setup_screen.dart';
 import 'ui/widgets/quick_log_sheet.dart';
+import 'ui/widgets/merchant_transaction_controls.dart';
 import 'ui/widgets/transaction_details_sheet.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError = (details) {
-    AppLogger.error('FlutterError', details.exceptionAsString(), error: details.exception, stackTrace: details.stack);
+    AppLogger.unhandledError('FlutterError', 'Uncaught framework error',
+        error: details.exception);
   };
-  PlatformDispatcher.instance.onError = (error, stack) {
-    AppLogger.error('UnhandledAsyncError', 'Uncaught platform error', error: error, stackTrace: stack);
+  PlatformDispatcher.instance.onError = (error, _) {
+    AppLogger.unhandledError('UnhandledAsyncError', 'Uncaught platform error',
+        error: error);
     return true;
   };
   await HeuristicCategoriser.loadFromAsset();
-  runApp(const ExpenseLogApp());
+  final merchant = await loadMerchantAppComposition(
+    requestToken: merchantPlayIntegrityTokenProvider(),
+  );
+  runApp(ExpenseLogApp(merchant: merchant));
   unawaited(OfflineModelService.instance.initialize());
 }
 
 class ExpenseLogApp extends StatelessWidget {
-  const ExpenseLogApp({super.key});
+  const ExpenseLogApp({
+    super.key,
+    this.merchant = const MerchantAppComposition.disabled(),
+  });
+
+  final MerchantAppComposition merchant;
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +73,7 @@ class ExpenseLogApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF059669)),
         useMaterial3: true,
       ),
-      home: const _AppStartup(),
+      home: _AppStartup(merchant: merchant),
     );
   }
 }
@@ -66,7 +81,9 @@ class ExpenseLogApp extends StatelessWidget {
 typedef _StartupData = ({AppPreferences preferences, Map<String, double> targets});
 
 class _AppStartup extends StatefulWidget {
-  const _AppStartup();
+  const _AppStartup({required this.merchant});
+
+  final MerchantAppComposition merchant;
 
   @override
   State<_AppStartup> createState() => _AppStartupState();
@@ -229,8 +246,11 @@ class _AppStartupState extends State<_AppStartup> {
         if (data.preferences.setupCompleted) {
           final openReview = _openReviewAfterSetup;
           _openReviewAfterSetup = false;
-          return AppShell(initialTelemetryEnabled: data.preferences.telemetryEnabled,
-              initialReviewOnly: openReview);
+          return AppShell(
+            initialTelemetryEnabled: data.preferences.telemetryEnabled,
+            initialReviewOnly: openReview,
+            merchant: widget.merchant,
+          );
         }
         return SetupScreen(
           monthlyLimit: data.targets['monthly']!,
@@ -238,6 +258,7 @@ class _AppStartupState extends State<_AppStartup> {
           telemetryRecipient: TelemetryConfig.endpoint?.host,
           initialStep: data.preferences.setupStep,
           initialAssistanceChoice: data.preferences.assistanceChoice,
+          merchantAvailability: widget.merchant.availability,
           onProgress: AppDatabase.instance.saveSetupProgress,
           onFinish: _finishSetup,
           hasReviewItems: _hasReviewItems,
@@ -253,10 +274,16 @@ class _AppStartupState extends State<_AppStartup> {
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, this.initialTelemetryEnabled = false, this.initialReviewOnly = false});
+  const AppShell({
+    super.key,
+    this.initialTelemetryEnabled = false,
+    this.initialReviewOnly = false,
+    this.merchant = const MerchantAppComposition.disabled(),
+  });
 
   final bool initialTelemetryEnabled;
   final bool initialReviewOnly;
+  final MerchantAppComposition merchant;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -394,7 +421,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
 
   Future<void> _openQuickLogSheet() async {
-    final result = await showQuickLogSheet(context);
+    final result = await showQuickLogSheet(context, merchantCatalog: widget.merchant.features?.catalog);
     if (!mounted || result == null) return;
     await _reload();
     if (!mounted) return;
@@ -412,11 +439,40 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
         matchedTransfer,
   ) async {
+    final features = widget.merchant.features;
+    final catalog = features?.catalog;
+    MerchantDetailsActions? merchantActions;
+    final localSuggestion = LocalSuggestionEligibility(
+      entry: transaction,
+      readCurrent: () => _readMerchantSnapshot(transaction.id, forLookup: true),
+      remoteConfigured: features?.lookup != null && catalog != null,
+      actions: () => merchantActions,
+    );
     final result = await showTransactionDetailsSheet(
       context,
       transaction,
       matchedTransfer: matchedTransfer,
       paymentSplit: _paymentSplitsByEntryId[transaction.id],
+      merchantCatalog: catalog,
+      allowOnDeviceSuggestion: localSuggestion.allowsSuggestion,
+      merchantControls: catalog == null || !widget.merchant.availability.available
+          ? null
+          : (categories, blocked) => MerchantTransactionControls(
+              entry: transaction,
+              categories: categories,
+              blocked: blocked,
+              actions: merchantActions = MerchantDetailsActions(
+                catalog: catalog,
+                builtInCategories: categories,
+                networkMerchantIds: widget.merchant.networkMerchantIds,
+                mccMap: widget.merchant.mccMap,
+                lookup: features?.lookup?.lookup,
+              ),
+              contribution: features?.contribution,
+              onLookupOutcome: localSuggestion.recordOutcome,
+              readSaved: (forLookup) =>
+                  _readMerchantSnapshot(transaction.id, forLookup: forLookup),
+            ),
     );
     if (!mounted || result == null) return;
     await _reload();
@@ -441,6 +497,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         }
       },
     ));
+  }
+
+  Future<MerchantTransactionSnapshot?> _readMerchantSnapshot(
+    String id, {
+    required bool forLookup,
+  }) async {
+    final database = await _db.database;
+    final snapshot = await database.transaction((transaction) async {
+      final repository = LedgerRepository.inTransaction(transaction);
+      final entry = (await repository.entries(ids: {id})).singleOrNull;
+      if (entry == null) return null;
+      return (
+        entry: entry,
+        approvedRules: forLookup ? await repository.categoryRules() : const <LedgerCategoryRule>[],
+      );
+    });
+    if (snapshot == null) return null;
+    final preferences = await _db.getAppPreferences();
+    return (
+      entry: snapshot.entry,
+      approvedRules: snapshot.approvedRules,
+      preferences: preferences,
+      sourceMcc: null,
+    );
   }
 
   Future<void> _resolveDuplicate(
@@ -857,6 +937,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         telemetryEnabled: _telemetryEnabled,
         telemetryRecipient: TelemetryConfig.endpoint?.host,
         onTelemetryChanged: _setTelemetryEnabled,
+        merchantAvailability: widget.merchant.availability,
         onSaveBackup: () async {
           final backup = await readV1BackupSnapshot(await _db.database);
           return const V1BackupFiles(chooseStream: chooseAndroidBackup).save(backup);

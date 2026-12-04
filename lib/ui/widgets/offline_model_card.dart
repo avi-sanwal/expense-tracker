@@ -33,7 +33,7 @@ class OfflineModelCard extends StatelessWidget {
               title: const Text('Offline AI'),
               subtitle: const Text(
                 'Downloads Qwen3.5 0.8B (533 MB) from Hugging Face when enabled. '
-                'Spending tips and rule generation run on this device.',
+                'Spending tips and category suggestions run on this device.',
               ),
               value: service.enabled,
               onChanged: interactive ? (enabled) => _setEnabled(service, enabled) : null,

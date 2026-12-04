@@ -13,6 +13,7 @@ import 'package:expense_log_app/modules/categorisation/merchant_live_lookup.dart
 import 'package:expense_log_app/modules/merchant/merchant_details_actions.dart';
 import 'package:expense_log_app/modules/merchant/merchant_contribution_client.dart';
 import 'package:expense_log_app/ui/widgets/merchant_transaction_controls.dart';
+import 'package:expense_log_app/ui/local_suggestion_eligibility.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -191,7 +192,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: actions(requests, status: MerchantMappingStatus.verified),
       categories: categories,
-      readSaved: ({required bool forLookup}) async {
+      readSaved: (forLookup) async {
         expect(forLookup, isTrue);
         reads++;
         return _snapshot(entry, lookup: choice, share: MerchantChoice.allow);
@@ -225,7 +226,7 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: actions(requests), categories: categories, contribution: client,
-      readSaved: ({required bool forLookup}) async {
+      readSaved: (forLookup) async {
         expect(forLookup, isFalse);
         return _snapshot(current, lookup: MerchantChoice.allow, share: shareChoice);
       },
@@ -246,6 +247,31 @@ void main() {
     expect(requests, isEmpty);
   });
 
+  test('local proposal waits for a fresh explicit live miss only when eligible', () async {
+    final raw = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync()) as Map<String, dynamic>;
+    raw['categories'] = (raw['categories'] as List<dynamic>).skip(1).toList();
+    final installed = BuiltInCategoryCatalog.fromJsonString(jsonEncode(raw));
+    final requests = <String>[];
+    final policy = actions(requests, installedCategories: installed);
+    final entry = _entry();
+    var current = _snapshot(entry, lookup: MerchantChoice.allow);
+    final offline = LocalSuggestionEligibility(entry: entry, readCurrent: () async => current,
+      remoteConfigured: false, actions: () => null);
+    expect(await offline.allowsSuggestion(), isTrue);
+    expect(requests, isEmpty);
+    final live = LocalSuggestionEligibility(entry: entry, readCurrent: () async => current,
+      remoteConfigured: true, actions: () => policy);
+    expect(await live.allowsSuggestion(), isFalse);
+    expect(requests, isEmpty);
+    final outcome = await policy.lookupOutcome(saved: current, readCurrent: () async => current);
+    expect(outcome.status, MerchantDetailsLookupStatus.noUsableResult);
+    live.recordOutcome(outcome);
+    expect(await live.allowsSuggestion(), isTrue);
+    current = _snapshot(_entry(label: 'Different shop'), lookup: MerchantChoice.allow);
+    expect(await live.allowsSuggestion(), isFalse);
+    expect(requests, [_digest]);
+  });
+
   testWidgets('a found UUID absent from the installed catalog falls back locally', (tester) async {
     final rawCatalog = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync())
         as Map<String, dynamic>;
@@ -255,17 +281,29 @@ void main() {
     final entry = _entry();
     final saved = _snapshot(entry, lookup: MerchantChoice.allow);
     final policy = actions(requests, installedCategories: installedCategories);
-    expect(await policy.lookupSuggestion(saved: saved, readCurrent: () async => saved), isNull);
+    final result = await policy.lookupOutcome(saved: saved, readCurrent: () async => saved);
+    expect(result.status, MerchantDetailsLookupStatus.noUsableResult);
+    expect(result.suggestion, isNull);
     expect(requests, [_digest]);
     requests.clear();
 
+    final outcomes = <MerchantDetailsLookupOutcome>[];
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: policy, categories: installedCategories,
-      readSaved: ({required bool forLookup}) async => saved,
+      readSaved: (forLookup) async => saved,
+      onLookupOutcome: outcomes.add,
     ))));
+    expect(outcomes, isEmpty);
     await tester.tap(find.text('Look up merchant category'));
     await tester.pumpAndSettle();
     expect(requests, [_digest]);
+    expect(outcomes.single.status, MerchantDetailsLookupStatus.noUsableResult);
+    final evidence = outcomes.single.evidence!;
+    expect(evidence.matches(saved), isTrue);
+    expect(evidence.matches(_snapshot(entry, lookup: MerchantChoice.skip)), isFalse);
+    expect(evidence.matches(_snapshot(_entry(categoryId: 'private-category', override: true),
+        lookup: MerchantChoice.allow)), isFalse);
+    expect(sameLookupEvidence(_snapshot(entry), _snapshot(entry)), isTrue);
     expect(find.textContaining('Keep the saved category or choose one locally.'), findsOneWidget);
     expect(find.textContaining('Suggested category:'), findsNothing);
   });

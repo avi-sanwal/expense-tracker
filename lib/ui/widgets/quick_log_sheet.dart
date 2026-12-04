@@ -8,22 +8,24 @@ import '../../core/local_id.dart';
 import '../../core/logging/app_logger.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
-import '../../modules/categorisation/expense_category_resolver.dart';
+import '../../modules/categorisation/expense_category_orchestrator.dart';
+import '../../modules/categorisation/bundled_merchant_catalog.dart';
 import '../../modules/ingestion/alert_parser.dart';
 import '../../modules/ingestion/ledger_intake.dart';
 
-Future<String?> showQuickLogSheet(BuildContext context) {
+Future<String?> showQuickLogSheet(BuildContext context, {BundledMerchantCatalog? merchantCatalog}) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,
-    builder: (_) => const _QuickLogSheet(),
+    builder: (_) => _QuickLogSheet(merchantCatalog: merchantCatalog),
   );
 }
 
 class _QuickLogSheet extends StatefulWidget {
-  const _QuickLogSheet();
+  const _QuickLogSheet({this.merchantCatalog});
+  final BundledMerchantCatalog? merchantCatalog;
 
   @override
   State<_QuickLogSheet> createState() => _QuickLogSheetState();
@@ -125,19 +127,17 @@ class _QuickLogSheetState extends State<_QuickLogSheet> {
     _showSaveError('Could not save this entry. Try again.');
   }
 
-  Future<ExpenseCategoryResolution> _resolveManualCategory(
+  Future<ExpenseCategoryDecision> _resolveManualCategory(
     LedgerRepository repository,
     String merchant, {
     String? selectedCategoryId,
-  }) async => resolveExpenseCategory(
+  }) async => resolveExpenseCategoryWithMerchant(
     treatment: LedgerEntryTreatment.expense,
     selectedCategoryId: selectedCategoryId,
     merchantKey: merchant,
     accountId: null,
     approvedRules: await repository.categoryRules(),
-    applicableBundledCategoryIds: const [],
-    sourceMcc: null,
-    mccMap: null,
+    merchantCatalog: widget.merchantCatalog,
   );
 
   void _setCategoryOverride(String? categoryId) {

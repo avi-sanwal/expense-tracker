@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:expense_log_app/modules/categories/built_in_category_catalog.dart';
+import 'package:expense_log_app/modules/categorisation/bundled_merchant_catalog.dart';
 import 'package:expense_log_app/ui/widgets/quick_log_sheet.dart';
 import 'package:expense_log_app/models/ledger_entry.dart';
 import 'package:expense_log_app/modules/categorisation/expense_category_resolver.dart';
@@ -28,6 +32,21 @@ void main() {
     final inserts = <Map<String, Object?>>[];
     final ruleReads = <Object?>[];
     final insertTransactions = <Object?>[];
+    var includeRule = true;
+    final builtIns = BuiltInCategoryCatalog.fromJsonString(
+      File(BuiltInCategoryCatalog.assetPath).readAsStringSync());
+    final bundledId = builtIns.categories.first.uuid;
+    final catalog = BundledMerchantCatalog.fromJsonStrings(
+      categories: builtIns,
+      registryJson: jsonEncode({'version': 1, 'merchants': [
+        {'id': 'sample-shop', 'categoryMode': 'single', 'aliases': [
+          {'name': 'Sample Shop', 'provenance': 'public fixture'}
+        ]}
+      ]}),
+      verifiedMappingsJson: jsonEncode([{'merchantId': 'sample-shop',
+        'digest': '5a17b54956df68812ea3aa7ef51bf4d188755f208beb32b9da3090cd2c440dbc',
+        'scope': 'sample-shop', 'categoryId': bundledId, 'revision': 1}]),
+    );
     var transactionId = 0;
     databaseFactory = databaseFactorySqflitePlugin;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -40,9 +59,9 @@ void main() {
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM ledger_category_rules')) {
             ruleReads.add(args['transactionId']);
-            return [
+            return includeRule ? [
               {'normalized_key': 'sample shop', 'account_id': null, 'category_id': categoryId, 'origin': 'userWritten'},
-            ];
+            ] : [];
           }
           if (sql.contains('FROM ledger_categories')) return [
             {'id': categoryId, 'name': 'Sample category', 'primary_label': 'Other', 'is_builtin': 0},
@@ -70,7 +89,7 @@ void main() {
       databaseFactory = previous;
     });
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(
-      onPressed: () => showQuickLogSheet(context), child: const Text('Open'),
+      onPressed: () => showQuickLogSheet(context, merchantCatalog: catalog), child: const Text('Open'),
     )))));
 
     Future<void> openAndFill() async {
@@ -86,6 +105,15 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    includeRule = false;
+    await openAndFill();
+    await tapVisible('Save Manual Entry');
+    expect(inserts.last['automatic_category_id'], bundledId);
+    expect(inserts.last['category_override'], 0);
+    inserts.clear();
+    ruleReads.clear();
+    insertTransactions.clear();
+    includeRule = true;
     await openAndFill();
     await tapVisible('Save Manual Entry');
     expect(inserts.single['automatic_category_id'], categoryId);

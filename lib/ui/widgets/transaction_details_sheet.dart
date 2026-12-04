@@ -11,7 +11,10 @@ import '../../models/ledger_entry.dart';
 import '../../models/ledger_category_rule.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
-import '../../modules/categorisation/expense_category_resolver.dart';
+import '../../modules/ai_advisor/offline_model_service.dart';
+import '../../modules/categorisation/expense_category_orchestrator.dart';
+import '../../modules/categorisation/bundled_merchant_catalog.dart';
+import '../../modules/categorisation/local_category_proposal.dart';
 import '../../modules/reports/ledger_spending_report.dart' show ledgerReportingDay;
 import '../format_ledger_money.dart';
 import '../screens/categories_screen.dart';
@@ -39,6 +42,10 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer,
   LedgerPaymentSplit? paymentSplit,
+  BundledMerchantCatalog? merchantCatalog,
+  OfflineModelService? offlineModel,
+  Future<bool> Function()? allowOnDeviceSuggestion,
+  Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls,
 }) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
   isScrollControlled: true,
@@ -49,6 +56,10 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
     transaction: transaction,
     matchedTransfer: matchedTransfer,
     paymentSplit: paymentSplit,
+    merchantCatalog: merchantCatalog,
+    offlineModel: offlineModel,
+    allowOnDeviceSuggestion: allowOnDeviceSuggestion,
+    merchantControls: merchantControls,
   ),
 );
 
@@ -57,11 +68,19 @@ class _TransactionDetailsSheet extends StatefulWidget {
     required this.transaction,
     this.matchedTransfer,
     this.paymentSplit,
+    this.merchantCatalog,
+    this.offlineModel,
+    this.allowOnDeviceSuggestion,
+    this.merchantControls,
   });
   final LedgerEntry transaction;
   final ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer;
   final LedgerPaymentSplit? paymentSplit;
+  final BundledMerchantCatalog? merchantCatalog;
+  final OfflineModelService? offlineModel;
+  final Future<bool> Function()? allowOnDeviceSuggestion;
+  final Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls;
 
   @override
   State<_TransactionDetailsSheet> createState() => _TransactionDetailsSheetState();
@@ -70,6 +89,7 @@ class _TransactionDetailsSheet extends StatefulWidget {
 enum _AmountDirection { outgoing, incoming }
 
 class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
+  OfflineModelService get _offlineModel => widget.offlineModel ?? OfflineModelService.instance;
   late String? _accountId = widget.transaction.userSelectedAccountId;
   late String? _categoryId = widget.transaction.userSelectedCategoryId;
   late bool _categoryOverride = widget.transaction.hasCategoryOverride;
@@ -93,6 +113,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   bool _loading = true;
   bool _loadFailed = false;
   bool _busy = false;
+  bool _appliedLocalSuggestion = false;
   String? _error;
 
   @override
@@ -310,6 +331,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     if (mounted && !_loadFailed) setState(() {
       _categoryId = result.id;
       _categoryOverride = true;
+      _appliedLocalSuggestion = false;
     });
   }
 
@@ -426,6 +448,74 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     }
   }
 
+  Future<void> _suggestCategory() async {
+    if (_busy || _loading || _loadFailed || !_offlineModel.ready || _offlineModel.busy) return;
+    if (_hasPendingChanges) {
+      setState(() => _error = 'Save transaction changes before requesting a suggestion.');
+      return;
+    }
+    final catalog = _catalog;
+    if (catalog == null) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      if (widget.allowOnDeviceSuggestion == null ||
+          !await widget.allowOnDeviceSuggestion!()) {
+        if (mounted) setState(() => _error = 'Review the available live merchant lookup first.');
+        return;
+      }
+      final repository = LedgerRepository(await AppDatabase.instance.database);
+      final rules = await repository.categoryRules();
+      final proposal = await suggestLocalCategory(
+        entry: widget.transaction, catalog: catalog, approvedRules: rules,
+        merchantCatalog: widget.merchantCatalog,
+        generate: (prompt, {required schema, required maxTokens}) =>
+            _offlineModel.generate(prompt, schema: schema, maxTokens: maxTokens),
+      );
+      if (!mounted) return;
+      if (!await widget.allowOnDeviceSuggestion!()) {
+        if (mounted) setState(() => _error = 'The saved expense or lookup choice changed. Reopen its details.');
+        return;
+      }
+      if (!mounted) return;
+      if (proposal.status == LocalCategoryProposalStatus.localEvidence) {
+        setState(() => _error = 'Local category evidence needs review before a suggestion.');
+        return;
+      }
+      final suggested = proposal.categoryId;
+      if (suggested == null) {
+        setState(() => _error = 'No category suggestion was available.');
+        return;
+      }
+      if (!_categories.any((category) => category.id == suggested && category.isBuiltIn)) {
+        throw StateError('Suggested category is unavailable.');
+      }
+      final name = _categoryName(suggested);
+      final apply = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Review category suggestion'),
+        content: Text('Suggested category: $name\nThis suggestion was generated on this device.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apply'))],
+      ));
+      if (apply == true && !await widget.allowOnDeviceSuggestion!()) {
+        if (mounted) setState(() => _error = 'The saved expense or lookup choice changed. Reopen its details.');
+        return;
+      }
+      if (mounted && apply == true && !_hasPendingChanges) {
+        setState(() { _categoryOverride = true; _categoryId = suggested; _appliedLocalSuggestion = true; });
+      }
+    } on StateError {
+      if (mounted) setState(() => _error = 'Local category evidence needs review before a suggestion.');
+    } on FormatException {
+      if (mounted) setState(() => _error = 'The on-device model returned an invalid suggestion.');
+    } on OfflineModelException {
+      if (mounted) setState(() => _error = 'Could not generate a suggestion on this device.');
+    } on DatabaseException {
+      if (mounted) setState(() => _error = 'Could not check local category rules.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   LedgerSelections get _expected => (
     accountId: widget.transaction.userSelectedAccountId,
     treatment: widget.transaction.userSelectedTreatment,
@@ -508,9 +598,13 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
 
   bool get _hasPendingChanges {
     final entry = widget.transaction;
+    return _categoryId != entry.userSelectedCategoryId ||
+        _categoryOverride != entry.hasCategoryOverride || _hasNonCategoryChanges;
+  }
+
+  bool get _hasNonCategoryChanges {
+    final entry = widget.transaction;
     if (_accountId != entry.userSelectedAccountId ||
-        _categoryId != entry.userSelectedCategoryId ||
-        _categoryOverride != entry.hasCategoryOverride ||
         _treatment != entry.userSelectedTreatment ||
         !_sameDay(_reportDate, entry.confirmedReportDate) ||
         _amountError != null) {
@@ -562,14 +656,28 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       setState(() => _error = 'Clear the payment breakdown before changing the amount.');
       return;
     }
+    if (_appliedLocalSuggestion && _hasNonCategoryChanges) {
+      setState(() => _error = 'Transaction details changed. Close and reopen to request a new suggestion.');
+      return;
+    }
     setState(() { _busy = true; _error = null; });
     try {
+      if (_appliedLocalSuggestion && (widget.allowOnDeviceSuggestion == null ||
+          !await widget.allowOnDeviceSuggestion!())) {
+        if (mounted) setState(() {
+          _busy = false;
+          _error = 'The saved expense or lookup choice changed. Reopen its details.';
+        });
+        return;
+      }
       final database = await AppDatabase.instance.database;
       Future<void> saveSelections(LedgerRepository repository) => repository.updateSelections(
         id: widget.transaction.id,
         expected: _expected,
         expectedCorrections: _expectedCorrections,
         expectedCategoryOverride: widget.transaction.hasCategoryOverride,
+        expectedAutomaticCategory: _appliedLocalSuggestion
+            ? (categoryId: widget.transaction.automaticCategoryId) : null,
         updatedCategoryOverride: _categoryOverride,
         updatedCorrections: (reportDate: _reportDate, amount: _confirmedAmount),
         updated: (
@@ -587,15 +695,13 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         await database.transaction((transaction) async {
           final repository = LedgerRepository.inTransaction(transaction);
           await saveSelections(repository);
-          final resolution = resolveExpenseCategory(
+          final resolution = await resolveExpenseCategoryWithMerchant(
             treatment: _treatment,
             selectedCategoryId: null,
             merchantKey: merchant,
             accountId: _accountId,
             approvedRules: await repository.categoryRules(),
-            applicableBundledCategoryIds: const [],
-            sourceMcc: null,
-            mccMap: null,
+            merchantCatalog: widget.merchantCatalog,
           );
           if (resolution.categoryId != null) {
             await repository.setAutomaticCategory(
@@ -1110,12 +1216,21 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                   onPressed: _busy || _loadFailed ? null : _pickCategory,
                   child: Text('Category: ${_categoryName(_categoryOverride ? _categoryId : entry.automaticCategoryId)}'),
                 ),
+                if (widget.allowOnDeviceSuggestion != null && entry.userSelectedTreatment == LedgerEntryTreatment.expense && !entry.needsReview && !entry.possibleDuplicate &&
+                    !entry.hasCategoryOverride && entry.automaticCategoryId == null &&
+                    entry.observation.merchantLabel != null)
+                  ListenableBuilder(listenable: _offlineModel, builder: (context, _) =>
+                    _offlineModel.ready ? OutlinedButton(
+                      onPressed: _busy || _offlineModel.busy ? null : _suggestCategory,
+                      child: const Text('Suggest on device'),
+                    ) : const SizedBox.shrink()),
                 if (!_categoryOverride) const Text('Using automatic category'),
                 if (_categoryOverride)
                   TextButton(
                     onPressed: _busy || _loadFailed ? null : () => setState(() {
                       _categoryOverride = false;
                       _categoryId = null;
+                      _appliedLocalSuggestion = false;
                     }),
                     child: const Text('Use automatic category'),
                   ),
@@ -1127,6 +1242,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                     child: const Text('Remember category for this merchant'),
                   ),
               ],
+              if (matched == null && !_loading && !_loadFailed && !_hasPendingChanges)
+                if (_catalog case final categories?)
+                  if (widget.merchantControls case final controls?)
+                    controls(categories, _busy),
               if (canEditBreakdown)
                 OutlinedButton(
                   onPressed: _busy ? null : _editPaymentBreakdown,
