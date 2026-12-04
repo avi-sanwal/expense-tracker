@@ -15,10 +15,10 @@ void main() {
     databaseFactory = databaseFactorySqflitePlugin;
     final rows = [
       {'id': 'out', 'source': 'manual', 'selected_account_id': 'bank', 'selected_treatment': 'transfer', 'needs_review': 0, 'possible_duplicate': 0, 'minor_units': -1000, 'currency_code': 'INR', 'currency_precision': 2, 'source_date': '2026-01-01', 'source_date_precision': 'calendarDate'},
-      {'id': 'in', 'source': 'manual', 'merchant_label': 'Sample transfer', 'selected_account_id': 'investment', 'selected_treatment': 'transfer', 'needs_review': 0, 'possible_duplicate': 0, 'minor_units': 1000, 'currency_code': 'INR', 'currency_precision': 2, 'source_date': '2024-01-01', 'source_date_precision': 'calendarDate'},
+      {'id': 'in', 'source': 'manual', 'merchant_label': 'Sample transfer', 'selected_account_id': 'investment', 'selected_treatment': 'transfer', 'needs_review': 0, 'possible_duplicate': 0, 'minor_units': 1000, 'currency_code': 'INR', 'currency_precision': 2, 'source_date': '2026-01-01', 'source_date_precision': 'calendarDate'},
     ];
     final accounts = [
-      {'id': 'bank', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Daily', 'suffix': '0042'},
+      {'id': 'bank', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Daily savings account for everyday household purchases', 'suffix': '0042'},
       {'id': 'investment', 'type': 'investment', 'currency': 'INR', 'alias': 'Savings', 'suffix': '0123'},
     ];
     final links = <Map<String, Object?>>[];
@@ -63,10 +63,23 @@ void main() {
       await tester.pumpAndSettle();
     }
     await tap('Open');
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+    await tester.pumpAndSettle();
     await tap('Find transfer entry');
     expect(find.text('Choose transfer entry'), findsOneWidget);
     expect(find.text('Confirm both entries are the same transfer.'), findsOneWidget);
-    expect(find.textContaining('Current entry: Daily · ending 0042\nJan 1, 2026 · -₹10'), findsOneWidget);
+    expect(find.textContaining('Current entry: Daily savings account for everyday household purchases · ending 0042\nJan 1, 2026 · -₹10'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Sample transfer'), 100,
+      scrollable: find.descendant(of: find.byType(AlertDialog), matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     expect(find.textContaining('Savings · ending 0123'), findsOneWidget);
     final transferRow = find.ancestor(of: find.text('Sample transfer'), matching: find.byType(ListTile));
     expect(find.descendant(of: transferRow, matching: find.textContaining('₹10')), findsOneWidget);
@@ -78,6 +91,9 @@ void main() {
     expect(find.text('This transfer changed. Close and reopen its details.'), findsOneWidget);
     rows[1]['minor_units'] = 1000;
     await tap('Find transfer entry');
+    await tester.scrollUntilVisible(find.text('Sample transfer'), 100,
+      scrollable: find.descendant(of: find.byType(AlertDialog), matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
     await tap('Sample transfer');
     await tap('Link transfer');
     expect(links, [{'outgoing_entry_id': 'out', 'incoming_entry_id': 'in'}]);
@@ -86,6 +102,9 @@ void main() {
     rows.removeLast();
     await tap('Open');
     await tap('Find transfer entry');
+    await tester.scrollUntilVisible(find.text('No eligible transfer entry found.'), 100,
+      scrollable: find.descendant(of: find.byType(AlertDialog), matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
     expect(find.text('No eligible transfer entry found.'), findsOneWidget);
   });
 }
