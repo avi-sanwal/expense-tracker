@@ -355,7 +355,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
           else const Text('Applies to all accounts.'),
           Text(accountScoped
               ? 'Quick Log does not use account-specific rules yet.'
-              : 'Quick Log can suggest this category for the same merchant.'),
+              : 'Quick Log will apply this category when you save a matching expense, unless you choose a category yourself.'),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
@@ -871,12 +871,16 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         title: const Text('Choose transfer entry'),
         content: SizedBox(
           width: double.maxFinite, height: MediaQuery.sizeOf(context).height * 0.5,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Confirm both entries are the same transfer.'),
-            Text('Current entry: ${evidence(widget.transaction)}'),
-            const SizedBox(height: 8),
-            Expanded(child: entries.isEmpty ? const Text('No eligible transfer entry found.') : ListView.builder(itemCount: entries.length, itemBuilder: (context, index) {
-            final entry = entries[index];
+          child: ListView.builder(
+            itemCount: entries.isEmpty ? 3 : entries.length + 2,
+            itemBuilder: (context, index) {
+            if (index == 0) return const Text('Confirm both entries are the same transfer.');
+            if (index == 1) return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text('Current entry: ${evidence(widget.transaction)}'),
+            );
+            if (entries.isEmpty) return const Text('No eligible transfer entry found.');
+            final entry = entries[index - 2];
             return ListTile(
               selected: selected == entry,
               title: Text(entry.observation.merchantLabel ?? 'Unlabeled transaction'),
@@ -884,8 +888,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
               trailing: selected == entry ? const Icon(Icons.check) : null,
               onTap: () => update(() => selected = entry),
             );
-          })),
-          ]),
+          }),
         ),
         actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           if (entries.isNotEmpty) FilledButton(onPressed: selected == null ? null : () => Navigator.pop(dialogContext, selected), child: const Text('Link transfer'))],
