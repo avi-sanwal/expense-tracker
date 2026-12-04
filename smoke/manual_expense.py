@@ -37,7 +37,8 @@ def find(label, exact=False):
             time.sleep(1)
             continue
         for node in current:
-            values = [node.get('text', ''), node.get('content-desc', '')]
+            values = [node.get('text', ''), node.get('content-desc', ''),
+                      node.get('hint', ''), node.get('hint-text', '')]
             if any((value == label if exact else label in value) for value in values):
                 bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
                 if bounds:
@@ -46,6 +47,54 @@ def find(label, exact=False):
                         return ((x1 + x2) // 2, (y1 + y2) // 2)
         time.sleep(1)
     raise RuntimeError(f'Expected UI label not found: {label} (UI dump failures: {dump_failures})')
+
+
+def field(label, index):
+    limit = min(DEADLINE, time.monotonic() + 30)
+    while time.monotonic() < limit:
+        try:
+            current = list(nodes())
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+            time.sleep(1)
+            continue
+        values = lambda node: [node.get('text', ''), node.get('content-desc', ''),
+                               node.get('hint', ''), node.get('hint-text', '')]
+        if not any('Log transaction' in value for node in current for value in values(node)):
+            time.sleep(1)
+            continue
+        editable = [node for node in current if node.get('editable') == 'true' or
+                    node.get('class', '').endswith('EditText')]
+        labeled = [node for node in editable if any(label in value for value in values(node))]
+        candidates = labeled if len(labeled) == 1 else (editable[index:index + 1] if len(editable) == 2 else [])
+        if len(candidates) == 1:
+            bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', candidates[0].get('bounds', ''))
+            if bounds:
+                x1, y1, x2, y2 = map(int, bounds.groups())
+                if x2 > x1 and y2 > y1:
+                    adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
+                    return
+        time.sleep(1)
+    raise RuntimeError(f'Manual field unavailable: {label}')
+
+
+def capture_failure():
+    try:
+        screenshot = subprocess.run(['adb', 'exec-out', 'screencap', '-p'], check=True,
+                                    capture_output=True, timeout=10).stdout
+        with open('smoke-failure.png', 'wb') as output:
+            output.write(screenshot)
+        print('Saved synthetic emulator screenshot: smoke-failure.png', file=sys.stderr)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        print('Could not capture emulator screenshot', file=sys.stderr)
+    try:
+        current = list(nodes())
+        print('UI node metadata:', file=sys.stderr)
+        for node in current[:80]:
+            print('class={} editable={} clickable={} bounds={}'.format(
+                node.get('class', ''), node.get('editable', ''), node.get('clickable', ''),
+                node.get('bounds', '')), file=sys.stderr)
+    except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+        print('UI node metadata unavailable', file=sys.stderr)
 
 
 def wait_for_app():
@@ -84,9 +133,10 @@ def main():
     time.sleep(2)
     tap('Skip setup')
     tap('Log', exact=True)
-    tap('Merchant / Description')
+    field('Merchant / Description', 0)
     adb('shell', 'input', 'text', 'SampleShop')
-    tap('Amount')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    field('Amount', 1)
     adb('shell', 'input', 'text', '123.45')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     tap('Save Manual Entry')
@@ -97,4 +147,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
+        print(f'Smoke failed: {type(error).__name__}: {error}', file=sys.stderr)
+        capture_failure()
+        sys.exit(1)
