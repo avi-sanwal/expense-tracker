@@ -88,6 +88,34 @@ void main() {
     expect(result.availability.available, isFalse);
   });
 
+  test('unknown bundled category disables the configuration with a fixed warning', () async {
+    AppLogger.clear();
+    addTearDown(AppLogger.clear);
+    for (final mode in ['single', 'multi']) {
+      AppLogger.clear();
+      final result = await loadMerchantAppComposition(
+        packaged: _packaged,
+        options: const MerchantBuildOptions(),
+        loadAsset: (asset) async => switch (asset) {
+          'test/registry.json' => jsonEncode({'version': 1, 'merchants': [
+            {'id': 'sample-shop', 'categoryMode': mode, 'aliases': [
+              {'name': 'Sample Shop', 'provenance': 'public fixture'}
+            ]}
+          ]}),
+          'test/verified.json' => jsonEncode([{'merchantId': 'sample-shop', 'digest': _digest,
+              'scope': 'sample-shop',
+              'categoryId': 'ffffffff-ffff-4fff-8fff-ffffffffffff', 'revision': 2}]),
+          _ => await readAsset(asset),
+        },
+      );
+      expect(result.features?.catalog, isNull);
+      expect(result.availability.available, isFalse);
+      expect(AppLogger.entries.single.message,
+          'Requested merchant features could not be configured.');
+      expect(AppLogger.entries.single.reason, isNull);
+    }
+  });
+
   test('only loaded MCC and deferred attestation expose the corresponding controls', () async {
     var requests = 0;
     Future<String?> requestToken(String _) async { requests++; return null; }
