@@ -126,6 +126,11 @@ void main() {
         await tapVisible('Use automatic category');
       } else {
         await tapVisible('Category: ${catalog.categories.first.primaryName}');
+        if (selection == 'named') {
+          await tester.enterText(find.widgetWithText(TextField, 'Search categories'),
+              catalog.categories.first.primaryName);
+          await tester.pumpAndSettle();
+        }
         await tapVisible(selection == 'named'
             ? catalog.categories.first.primaryName : 'Uncategorized');
       }
