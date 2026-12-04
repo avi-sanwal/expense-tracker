@@ -26,5 +26,7 @@ jobs:
           cache-dependency-path: services/merchant/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run typecheck:scripts
       - run: npm test
+      - run: node --experimental-strip-types --test scripts/export_verified_release.test.ts
       - run: npm audit --omit=optional
