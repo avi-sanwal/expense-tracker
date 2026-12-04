@@ -55,6 +55,7 @@ void main() {
           if (sql.startsWith('PRAGMA table_info')) return [
             {'name': 'confirmed_savings_counterparty_id'},
             {'name': 'automatic_category_id'}, {'name': 'category_override'},
+            {'name': 'category_needs_review'},
           ];
           if (sql.contains('FROM app_preferences')) return [{
             'id': 1, 'setup_completed': 0, 'setup_step': step,
