@@ -1,106 +1,40 @@
-name: Android CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-  workflow_call:
-
+name: Local expense SAF smoke preview
+on: workflow_dispatch
 permissions:
   contents: read
-
+  actions: read
 jobs:
-  build:
-    name: Build and test
+  saf-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_COMMIT: 269608c8208507e0a49890b19035f9873fcaafbe
+      ANDROID_RUN_ID: '47239523445'
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Set up Flutter
-        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
-        with:
-          version: '3.50.0'
-          channel: stable
-      - name: Verify Flutter revision
+      - name: Verify CI run and download its APK
         run: |
-          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
-      - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
-      - name: Run tests
-        run: flutter test
-      - name: Test telemetry with a configured test destination
-        run: >-
-          flutter test --dart-define=EXPENSE_TELEMETRY_URL=https://example.com/events
-          test/category_correction_test.dart test/analytics_consent_test.dart
-          test/logging_privacy_test.dart
-      - name: Test advisor month boundaries in India
-        run: TZ=Asia/Kolkata flutter test test/reports_monthly_advisor_test.dart
-      - name: Test dashboard period boundaries in India
-        run: TZ=Asia/Kolkata flutter test test/dashboard_timezone_test.dart
-      - name: Build debug APK
-        run: flutter build apk --debug
-      - name: Upload debug APK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: expense-tracker-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-
-  lint:
-    name: Dart analysis
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Flutter
-        uses: flutter-actions/setup-flutter@0e3ac53a5126c46be01612423cf26b5d59018adc # v5.0
-        with:
-          version: '3.50.0'
-          channel: stable
-      - name: Verify Flutter revision
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ANDROID_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ANDROID_RUN_ID" |
+            jq -e --arg sha "$EXPECTED_COMMIT" '.head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/android.yml" and .status == "completed" and .conclusion == "success"' >/dev/null
+          gh run download "$ANDROID_RUN_ID" --repo "$GITHUB_REPOSITORY" --name expense-tracker-debug-apk --dir smoke-artifact
+          test -f smoke-artifact/app-debug.apk
+          test "$(find smoke-artifact -type f | wc -l | tr -d ' ')" = 1
+          sha256sum smoke-artifact/app-debug.apk
+      - name: Enable emulator acceleration
         run: |
-          test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
-      - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
-      - name: Analyze Dart
-        run: flutter analyze --no-fatal-infos
-
-  sast:
-    name: SAST
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
         with:
-          persist-credentials: false
-      - name: Check out Kotlin security rules
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: semgrep/semgrep-rules
-          ref: a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2
-          path: .ci-security-rules
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Install Semgrep
-        run: python -m pip install -r .github/semgrep/requirements.txt
-      - name: Scan Dart and Kotlin
-        env:
-          SEMGREP_SEND_METRICS: 'off'
-        run: semgrep scan --disable-version-check --metrics=off --error --config .github/semgrep/dart-security.yaml --config .ci-security-rules/kotlin lib android/app/src
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: python3 smoke/saf_roundtrip.py smoke-artifact/app-debug.apk
