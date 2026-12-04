@@ -45,6 +45,26 @@ Future<V1Backup> readBackup(Map<String, Object?> value) =>
     V1Backup.read(Stream.value(utf8.encode(jsonEncode(value))));
 
 void main() {
+  test('independent concurrent reads return validated backups', () async {
+    final first = sampleBackup();
+    final second = sampleBackup();
+    (second['entries'] as List).single['merchant_label'] = 'Another shop';
+    final backups = await Future.wait([readBackup(first), readBackup(second)]);
+    expect(backups.first.entries.single.observation.merchantLabel, 'Sample shop');
+    expect(backups.last.entries.single.observation.merchantLabel, 'Another shop');
+  });
+
+  test('bounds JSON nesting without treating quoted punctuation as structure', () async {
+    final value = sampleBackup();
+    (value['entries'] as List).single['merchant_label'] = 'Shop [a:b], "branch"';
+    expect((await readBackup(value)).entries.single.observation.merchantLabel,
+        'Shop [a:b], "branch"');
+    final nested = '${List.filled(33, '[').join()}0${List.filled(33, ']').join()}';
+    await expectLater(V1Backup.read(Stream.value(utf8.encode(nested))),
+        throwsA(isA<FormatException>().having((error) => error.message,
+            'message', 'Backup JSON exceeds complexity limit.')));
+  });
+
   test('round trips exact signed money and local graph without precision loss', () async {
     final backup = await readBackup(sampleBackup());
     final restored = jsonDecode(backup.encode()) as Map<String, dynamic>;

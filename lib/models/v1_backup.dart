@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import '../core/calendar_date.dart';
@@ -44,9 +45,16 @@ final class V1Backup {
       }
       buffer.add(chunk);
     }
+    final bytes = TransferableTypedData.fromList([buffer.takeBytes()]);
+    return Isolate.run(() => _decodeBytes(bytes));
+  }
+
+  static V1Backup _decodeBytes(TransferableTypedData bytes) {
+    final input = bytes.materialize().asUint8List();
+    _checkJsonComplexity(input);
     final Object? parsed;
     try {
-      parsed = jsonDecode(utf8.decode(buffer.takeBytes()));
+      parsed = jsonDecode(utf8.decode(input));
     } on FormatException {
       throw const FormatException('Invalid backup JSON or UTF-8.');
     }
@@ -253,6 +261,38 @@ final class V1Backup {
       List.unmodifiable(instruments), List.unmodifiable(entries), List.unmodifiable(duplicates),
       List.unmodifiable(transfers), List.unmodifiable(refunds), Map.unmodifiable(splits),
       Map.unmodifiable(savingsCounterparties));
+  }
+}
+
+void _checkJsonComplexity(Uint8List input) {
+  const maxDepth = 32;
+  const maxSeparators = 4000000;
+  var depth = 0;
+  var separators = 0;
+  var quoted = false;
+  var escaped = false;
+  for (final byte in input) {
+    if (quoted) {
+      if (escaped) {
+        escaped = false;
+      } else if (byte == 0x5c) {
+        escaped = true;
+      } else if (byte == 0x22) {
+        quoted = false;
+      }
+    } else if (byte == 0x22) {
+      quoted = true;
+    } else if (byte == 0x5b || byte == 0x7b) {
+      if (++depth > maxDepth) {
+        throw const FormatException('Backup JSON exceeds complexity limit.');
+      }
+    } else if (byte == 0x5d || byte == 0x7d) {
+      if (depth > 0) depth--;
+    } else if (byte == 0x2c || byte == 0x3a) {
+      if (++separators > maxSeparators) {
+        throw const FormatException('Backup JSON exceeds complexity limit.');
+      }
+    }
   }
 }
 
