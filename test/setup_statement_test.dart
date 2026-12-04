@@ -178,6 +178,7 @@ void main() {
   });
 
   testWidgets('review check announces progress without blocking Finish', (tester) async {
+    final semantics = tester.ensureSemantics();
     final check = Completer<bool>();
     await tester.pumpWidget(MaterialApp(home: SetupScreen(
       monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
@@ -194,6 +195,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Checking for entries to review...'), findsNothing);
     expect(find.text('Finish and review'), findsOneWidget);
+    await tester.ensureVisible(find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.label == 'Entries are ready to review.'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Entries are ready to review.'), findsOneWidget);
+    final status = tester.widget<Semantics>(find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.label == 'Entries are ready to review.'));
+    expect(status.properties.liveRegion, isTrue);
+    semantics.dispose();
+  });
+
+  testWidgets('review check announces when there are no entries', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(MaterialApp(home: SetupScreen(
+      monthlyLimit: 25000, yearlyLimit: 300000, telemetryRecipient: null,
+      initialStep: SetupStep.options,
+      onProgress: ({required step, monthlyLimit, yearlyLimit, assistanceChoice, required saveAssistanceChoice}) async {},
+      onFinish: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) async {},
+      hasReviewItems: () async => false,
+    )));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.label == 'No entries need review.'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('No entries need review.'), findsOneWidget);
+    final status = tester.widget<Semantics>(find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.label == 'No entries need review.'));
+    expect(status.properties.liveRegion, isTrue);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Finish setup')).onPressed, isNotNull);
+    semantics.dispose();
   });
 
   testWidgets('failed review check explains that review is available later', (tester) async {
