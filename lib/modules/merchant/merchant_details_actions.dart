@@ -14,7 +14,7 @@ typedef MerchantCategorySuggestion = ({
   MerchantMappingStatus status,
   int revision,
 });
-enum MerchantDetailsLookupStatus { ineligible, resolvedLocally, noUsableResult, found }
+enum MerchantDetailsLookupStatus { ineligible, resolvedLocally, noUsableResult, unknownCategory, found }
 
 typedef MerchantDetailsLookupOutcome = ({
   MerchantDetailsLookupStatus status,
@@ -160,6 +160,13 @@ final class MerchantDetailsActions {
     final status = result.mappingStatus;
     final revision = result.revision;
     if (!stillEligible(await readCurrent())) return ineligible;
+    if (result.status == MerchantLookupStatus.unknownCategory ||
+        (result.status == MerchantLookupStatus.found && category != null &&
+         status != null && revision != null &&
+         !_publicCategories.contains(category.toLowerCase()))) {
+      return (status: MerchantDetailsLookupStatus.unknownCategory,
+        suggestion: null, evidence: evidence);
+    }
     if (result.status != MerchantLookupStatus.found || category == null ||
         !_publicCategories.contains(category.toLowerCase()) ||
         status == null || revision == null) {

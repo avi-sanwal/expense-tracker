@@ -215,7 +215,7 @@ void main() {
     expect(requests, [_digest, _digest]);
   });
 
-  test('miss and unknown live category preserve a saved proposal without assignment', () async {
+  test('miss permits a saved proposal; unknown live category requires review', () async {
     final requests = <String>[];
     for (final status in [404, 200]) {
       final lookup = fakeLookup(requests, code: status, mappedCategory: _unknown);
@@ -225,8 +225,10 @@ void main() {
         lookupOptedIn: true, lookupAllowed: true, lookup: lookup.lookup,
       );
       expect(result.categoryId, isNull);
-      expect(result.proposalId, 'local-proposal');
-      expect(result.reviewReason, ExpenseCategoryReviewReason.savedProposal);
+      expect(result.proposalId, status == 404 ? 'local-proposal' : null);
+      expect(result.reviewReason, status == 404
+          ? ExpenseCategoryReviewReason.savedProposal
+          : ExpenseCategoryReviewReason.unknownLiveCategory);
     }
     expect(requests, [_digest, _digest]);
   });

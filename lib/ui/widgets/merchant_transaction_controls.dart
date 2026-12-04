@@ -80,6 +80,10 @@ final class _MerchantTransactionControlsState extends State<MerchantTransactionC
     );
     if (!mounted || widget.blocked) return;
     widget.onLookupOutcome?.call(outcome);
+    if (outcome.status == MerchantDetailsLookupStatus.unknownCategory) {
+      _show('Review category: this merchant category is not available in this app version. Choose a category using the Category control above.');
+      return;
+    }
     final suggestion = outcome.suggestion;
     final name = suggestion == null ? null : widget.categories.categories.where(
       (category) => category.uuid.toLowerCase() == suggestion.categoryId.toLowerCase(),

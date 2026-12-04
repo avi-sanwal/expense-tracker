@@ -8,6 +8,7 @@ import 'merchant_live_lookup.dart';
 enum ExpenseCategoryReviewReason {
   ambiguousLocalEvidence,
   unknownVerifiedCategory,
+  unknownLiveCategory,
   savedProposal,
   unresolved,
 }
@@ -106,6 +107,12 @@ Future<ExpenseCategoryDecision> resolveExpenseCategoryWithMerchant({
   if (mccMap != null && lookupOptedIn && lookupAllowed && lookup != null && merchant != null &&
       merchant.mode == MerchantCategoryMode.single) {
     final result = await lookup(merchant, optedIn: true);
+    if (result.status == MerchantLookupStatus.unknownCategory) {
+      return ExpenseCategoryDecision._(
+        localSource: local.source,
+        reviewReason: ExpenseCategoryReviewReason.unknownLiveCategory,
+      );
+    }
     if (result.status == MerchantLookupStatus.found && result.categoryId != null &&
         result.mappingStatus != null) {
       return ExpenseCategoryDecision._(
