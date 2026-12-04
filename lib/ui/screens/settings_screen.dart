@@ -371,7 +371,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onPressed: widget.onSaveBackup == null || _savingBackup ? null : _saveBackup,
                   icon: const Icon(Icons.download),
                   label: _savingBackup
-                      ? const Semantics(liveRegion: true, child: Text('Saving backup file...'))
+                      ? Semantics(liveRegion: true, child: const Text('Saving backup file...'))
                       : const Text('Save backup file'),
                 ),
                 const Divider(height: 24),
