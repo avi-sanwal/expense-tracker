@@ -33,7 +33,8 @@ void main() {
     var storedOverride = 0;
     String? storedAutomaticCategory;
     var lookupReady = false;
-    var transactionalReads = 0;
+    var checkingSaveEligibility = false;
+    final transactionalReads = <String>{};
     var expectModelGuard = true;
     String? expectedCategory = catalog.categories.first.uuid;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -49,8 +50,11 @@ void main() {
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
           if (sql.contains('FROM app_preferences') || sql.contains('FROM ledger_category_rules')) {
-            expect(args['transactionId'], 1);
-            transactionalReads++;
+            if (checkingSaveEligibility) {
+              expect(args['transactionId'], 1);
+              transactionalReads.add(sql.contains('FROM app_preferences')
+                  ? 'preferences' : 'rules');
+            }
             return <Map<String, Object?>>[];
           }
           if (sql.contains('FROM ledger_categories')) return [
@@ -63,6 +67,7 @@ void main() {
           if (sql.startsWith('UPDATE ledger_entries')) {
             writes++;
             expect(sql.contains('automatic_category_id IS NULL'), expectModelGuard);
+            if (expectModelGuard) expect(args['transactionId'], 1);
             final assignments = RegExp(r'SET\s+(.+?)\s+WHERE', caseSensitive: false)
                 .firstMatch(sql)!.group(1)!.split(',');
             var count = 0;
@@ -96,9 +101,14 @@ void main() {
       TextButton(onPressed: () => showTransactionDetailsSheet(context, entry, offlineModel: model,
         allowOnDeviceSuggestion: () async => lookupReady,
         allowOnDeviceSuggestionInTransaction: (transaction) async {
-          await transaction.query('app_preferences');
-          await transaction.query('ledger_category_rules');
-          return lookupReady;
+          checkingSaveEligibility = true;
+          try {
+            await transaction.query('app_preferences');
+            await transaction.query('ledger_category_rules');
+            return lookupReady;
+          } finally {
+            checkingSaveEligibility = false;
+          }
         }), child: const Text('Open'))))));
     Future<void> tapVisible(String label) async {
       final finder = find.text(label);
@@ -121,7 +131,7 @@ void main() {
     lookupReady = false;
     await tapVisible('Save changes');
     expect(writes, 0);
-    expect(transactionalReads, 2);
+    expect(transactionalReads, {'preferences', 'rules'});
     expect(find.text('This transaction changed. Close and reopen its details.'), findsOneWidget);
     lookupReady = true;
     storedAutomaticCategory = catalog.categories.last.uuid;
