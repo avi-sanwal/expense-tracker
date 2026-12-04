@@ -22,7 +22,7 @@ void main() {
     File(BuiltInCategoryCatalog.assetPath).readAsStringSync());
 
   testWidgets('reading and restoring have visible live progress', (tester) async {
-    final backup = await readBackup(sampleBackup());
+    final backup = (await tester.runAsync(() => readBackup(sampleBackup())))!;
     final choose = Completer<void>();
     final restore = Completer<void>();
     final coordinator = RestoreCoordinator(
@@ -61,7 +61,7 @@ void main() {
     entry['automatic_category_id'] = entry['selected_category_id'];
     entry['category_override'] = true;
     entry['confirmed_savings_counterparty_id'] = null;
-    final backup = await readBackup(data);
+    final backup = (await tester.runAsync(() => readBackup(data)))!;
     final calls = <String>[];
     final coordinator = RestoreCoordinator(
       catalog: catalog,
@@ -107,7 +107,7 @@ void main() {
     entry['automatic_category_id'] = entry['selected_category_id'];
     entry['category_override'] = true;
     entry['confirmed_savings_counterparty_id'] = null;
-    final backup = await readBackup(data);
+    final backup = (await tester.runAsync(() => readBackup(data)))!;
     var replaced = false;
     final coordinator = RestoreCoordinator(
       catalog: catalog, pauseNotifications: () async {}, pauseTelemetry: () async {},
@@ -134,7 +134,7 @@ void main() {
     entry['automatic_category_id'] = entry['selected_category_id'];
     entry['category_override'] = true;
     entry['confirmed_savings_counterparty_id'] = null;
-    final backup = await readBackup(data);
+    final backup = (await tester.runAsync(() => readBackup(data)))!;
     var replaced = false;
     final coordinator = RestoreCoordinator(
       catalog: catalog, pauseNotifications: () async {}, pauseTelemetry: () async {},
