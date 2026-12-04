@@ -43,6 +43,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
       matchedTransfer,
   LedgerPaymentSplit? paymentSplit,
   BundledMerchantCatalog? merchantCatalog,
+  bool Function()? categoryReviewIsMarked,
   OfflineModelService? offlineModel,
   Future<bool> Function()? allowOnDeviceSuggestion,
   Future<bool> Function(Transaction)? allowOnDeviceSuggestionInTransaction,
@@ -58,6 +59,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
     matchedTransfer: matchedTransfer,
     paymentSplit: paymentSplit,
     merchantCatalog: merchantCatalog,
+    categoryReviewIsMarked: categoryReviewIsMarked,
     offlineModel: offlineModel,
     allowOnDeviceSuggestion: allowOnDeviceSuggestion,
     allowOnDeviceSuggestionInTransaction: allowOnDeviceSuggestionInTransaction,
@@ -71,6 +73,7 @@ class _TransactionDetailsSheet extends StatefulWidget {
     this.matchedTransfer,
     this.paymentSplit,
     this.merchantCatalog,
+    this.categoryReviewIsMarked,
     this.offlineModel,
     this.allowOnDeviceSuggestion,
     this.allowOnDeviceSuggestionInTransaction,
@@ -81,6 +84,7 @@ class _TransactionDetailsSheet extends StatefulWidget {
       matchedTransfer;
   final LedgerPaymentSplit? paymentSplit;
   final BundledMerchantCatalog? merchantCatalog;
+  final bool Function()? categoryReviewIsMarked;
   final OfflineModelService? offlineModel;
   final Future<bool> Function()? allowOnDeviceSuggestion;
   final Future<bool> Function(Transaction)? allowOnDeviceSuggestionInTransaction;
@@ -118,6 +122,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
   bool _loadFailed = false;
   bool _busy = false;
   bool _appliedLocalSuggestion = false;
+  bool _explicitCategoryChoice = false;
   String? _error;
 
   @override
@@ -336,6 +341,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       _categoryId = result.id;
       _categoryOverride = true;
       _appliedLocalSuggestion = false;
+      _explicitCategoryChoice = true;
     });
   }
 
@@ -602,7 +608,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
 
   bool get _hasPendingChanges {
     final entry = widget.transaction;
-    return _categoryId != entry.userSelectedCategoryId ||
+    return _explicitCategoryChoice || _categoryId != entry.userSelectedCategoryId ||
         _categoryOverride != entry.hasCategoryOverride || _hasNonCategoryChanges;
   }
 
@@ -672,6 +678,9 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         expected: _expected,
         expectedCorrections: _expectedCorrections,
         expectedCategoryOverride: widget.transaction.hasCategoryOverride,
+        expectedCategoryNeedsReview: _explicitCategoryChoice
+            ? (widget.categoryReviewIsMarked?.call() ?? widget.transaction.categoryNeedsReview) : null,
+        resolveCategoryReview: _explicitCategoryChoice,
         expectedAutomaticCategory: _appliedLocalSuggestion
             ? (categoryId: widget.transaction.automaticCategoryId) : null,
         updatedCategoryOverride: _categoryOverride,
@@ -1220,7 +1229,9 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                   onPressed: _busy || _loadFailed ? null : _pickCategory,
                   child: Text('Category: ${_categoryName(_categoryOverride ? _categoryId : entry.automaticCategoryId)}'),
                 ),
-                if (widget.allowOnDeviceSuggestion != null && entry.userSelectedTreatment == LedgerEntryTreatment.expense && !entry.needsReview && !entry.possibleDuplicate &&
+                if (entry.categoryNeedsReview)
+                  const Text('Review category: the live merchant category is not available in this app version. Choose a category and save.'),
+                if (widget.allowOnDeviceSuggestion != null && !entry.categoryNeedsReview && entry.userSelectedTreatment == LedgerEntryTreatment.expense && !entry.needsReview && !entry.possibleDuplicate &&
                     !entry.hasCategoryOverride && entry.automaticCategoryId == null &&
                     entry.observation.merchantLabel != null)
                   ListenableBuilder(listenable: _offlineModel, builder: (context, _) =>
@@ -1235,6 +1246,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                       _categoryOverride = false;
                       _categoryId = null;
                       _appliedLocalSuggestion = false;
+                      _explicitCategoryChoice = false;
                     }),
                     child: const Text('Use automatic category'),
                   ),

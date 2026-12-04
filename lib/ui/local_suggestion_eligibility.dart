@@ -29,6 +29,7 @@ final class LocalSuggestionEligibility {
 
   bool allowsSnapshot(MerchantTransactionSnapshot? current) {
     if (current == null) return false;
+    if (current.entry.categoryNeedsReview) return false;
     _baseline ??= (
       entry: entry,
       approvedRules: current.approvedRules,

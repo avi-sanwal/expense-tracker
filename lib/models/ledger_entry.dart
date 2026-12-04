@@ -108,6 +108,7 @@ final class LedgerEntry {
     this.userSelectedCategoryId,
     this.automaticCategoryId,
     bool? hasCategoryOverride,
+    this.categoryNeedsReview = false,
     this.needsReview = false,
     this.possibleDuplicate = false,
     this.confirmedAmount,
@@ -121,6 +122,7 @@ final class LedgerEntry {
   final String? userSelectedCategoryId;
   final String? automaticCategoryId;
   final bool hasCategoryOverride;
+  final bool categoryNeedsReview;
   String? get effectiveCategoryId =>
       hasCategoryOverride ? userSelectedCategoryId : automaticCategoryId;
   final bool needsReview;

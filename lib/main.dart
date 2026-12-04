@@ -442,6 +442,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final features = widget.merchant.features;
     final catalog = features?.catalog;
     MerchantDetailsActions? merchantActions;
+    var categoryReviewMarked = transaction.categoryNeedsReview;
+    var categoryReviewChanged = false;
+    Future<bool>? pendingCategoryReview;
     final localSuggestion = LocalSuggestionEligibility(
       entry: transaction,
       readCurrent: () => _readMerchantSnapshot(transaction.id, forLookup: true),
@@ -454,6 +457,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       matchedTransfer: matchedTransfer,
       paymentSplit: _paymentSplitsByEntryId[transaction.id],
       merchantCatalog: catalog,
+      categoryReviewIsMarked: () => categoryReviewMarked,
       allowOnDeviceSuggestion: localSuggestion.allowsSuggestion,
       allowOnDeviceSuggestionInTransaction: (executor) async =>
           localSuggestion.allowsSnapshot(await _readMerchantSnapshot(
@@ -474,13 +478,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ),
               contribution: features?.contribution,
               onLookupOutcome: localSuggestion.recordOutcome,
+              markUnknownCategoryForReview: (evidence) {
+                Future<bool> mark() async {
+                  final database = await _db.database;
+                  final marked = await database.transaction((executor) async {
+                    final current = await _readMerchantSnapshot(
+                      transaction.id, forLookup: true, executor: executor,
+                    );
+                    if (current == null || !evidence.matches(current) ||
+                        current.preferences.merchantLookupChoice != MerchantChoice.allow ||
+                        !(merchantActions?.canOfferLookup(current.entry) ?? false)) {
+                      return false;
+                    }
+                    await LedgerRepository.inTransaction(executor)
+                        .markCategoryNeedsReview(transaction.id);
+                    return true;
+                  });
+                  if (marked) {
+                    categoryReviewMarked = true;
+                    categoryReviewChanged = true;
+                  }
+                  return marked;
+                }
+                return pendingCategoryReview = mark();
+              },
               readSaved: (forLookup) =>
                   _readMerchantSnapshot(transaction.id, forLookup: forLookup),
             ),
     );
-    if (!mounted || result == null) return;
-    await _reload();
+    var categoryReviewFailed = false;
+    if (pendingCategoryReview != null) {
+      try {
+        categoryReviewFailed = !await pendingCategoryReview!;
+      } on DatabaseException {
+        categoryReviewFailed = true;
+      } on StateError {
+        categoryReviewFailed = true;
+      }
+    }
     if (!mounted) return;
+    if (categoryReviewFailed && result == null) {
+      _showMessage('Could not mark this expense for category review. Reopen details and try again.');
+    }
+    if (result == null && !categoryReviewChanged) return;
+    await _reload();
+    if (!mounted || result == null) return;
     final deletedEntry = result.deletedEntry;
     if (deletedEntry == null) {
       _showMessage(result.message);

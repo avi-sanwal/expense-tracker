@@ -129,7 +129,7 @@ final class V1Backup {
       final row = _object(value, {'id', 'amount', 'source_date', 'source_date_precision',
         'source_civil_date', 'source', 'source_reference', 'source_reference_kind',
         'captured_at', 'merchant_label', 'selected_account_id', 'selected_treatment',
-        'selected_category_id', 'automatic_category_id', 'category_override',
+        'selected_category_id', 'automatic_category_id', 'category_override', 'category_needs_review',
         'confirmed_savings_counterparty_id', 'needs_review', 'possible_duplicate', 'confirmed_amount',
         'confirmed_report_date'});
       final id = _id(row['id']);
@@ -138,6 +138,7 @@ final class V1Backup {
       final category = _nullableString(row['selected_category_id']);
       final automaticCategory = _nullableString(row['automatic_category_id']);
       final override = _bool(row['category_override']);
+      final categoryNeedsReview = _bool(row['category_needs_review']);
       final counterparty = _nullableString(row['confirmed_savings_counterparty_id']);
       if ((account != null && !accountIds.contains(account)) ||
           (category != null && !categoryIds.contains(category)) ||
@@ -158,6 +159,7 @@ final class V1Backup {
       final sourceDate = precision == LedgerEntryDatePrecision.calendarDate
           ? _date(row['source_date']) : _instant(row['source_date']);
       final treatment = _nullableString(row['selected_treatment']);
+      if (categoryNeedsReview && (override || treatment != 'expense')) _invalid();
       final entry = LedgerEntry(id: id,
         observation: LedgerEntryObservation(amount: _money(row['amount']), sourceDate: sourceDate,
           sourceDatePrecision: precision, sourceCivilDate: _date(row['source_civil_date']),
@@ -165,6 +167,7 @@ final class V1Backup {
           provenance: LedgerEntryProvenance(source: source, sourceReference: reference, sourceReferenceKind: kind)),
         userSelectedAccountId: account, userSelectedCategoryId: category,
         automaticCategoryId: automaticCategory, hasCategoryOverride: override,
+        categoryNeedsReview: categoryNeedsReview,
         userSelectedTreatment: treatment == null ? null : LedgerEntryTreatment.values.byName(treatment),
         needsReview: _bool(row['needs_review']), possibleDuplicate: _bool(row['possible_duplicate']),
         confirmedAmount: _money(row['confirmed_amount']), confirmedReportDate: _date(row['confirmed_report_date']));

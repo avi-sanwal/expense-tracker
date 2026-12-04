@@ -99,13 +99,49 @@ void main() {
     await apply(null);
     expect(fixture.row['selected_category_id'], 'suggested');
   });
+
+  test('category review survives unrelated saves and requires a current explicit resolution', () async {
+    final fixture = _CategoryDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    const selection = (accountId: null, treatment: LedgerEntryTreatment.expense,
+      categoryId: null, needsReview: false, possibleDuplicate: false);
+    await repository.markCategoryNeedsReview('entry');
+    await repository.markCategoryNeedsReview('entry');
+    expect((await LedgerRepository(await fixture.openAgain()).entries()).single.categoryNeedsReview, isTrue);
+    await repository.updateSelections(id: 'entry', expected: selection, updated: selection);
+    expect((await repository.entries()).single.categoryNeedsReview, isTrue);
+    await expectLater(repository.updateSelections(id: 'entry', expected: selection, updated: selection,
+      resolveCategoryReview: true), throwsArgumentError);
+    await expectLater(repository.updateSelections(id: 'entry', expected: selection, updated: selection,
+      expectedCategoryNeedsReview: false, resolveCategoryReview: true), throwsStateError);
+    await repository.updateSelections(id: 'entry', expected: selection, updated: selection,
+      expectedCategoryNeedsReview: true, resolveCategoryReview: true,
+      expectedCategoryOverride: false, updatedCategoryOverride: true);
+    final entry = (await repository.entries()).single;
+    expect(entry.categoryNeedsReview, isFalse);
+    expect(entry.hasCategoryOverride, isTrue);
+    expect(entry.effectiveCategoryId, isNull);
+  });
+
+  test('changing away from expense clears category review', () async {
+    final fixture = _CategoryDatabase();
+    final repository = LedgerRepository(await fixture.open());
+    const before = (accountId: null, treatment: LedgerEntryTreatment.expense,
+      categoryId: null, needsReview: false, possibleDuplicate: false);
+    const after = (accountId: null, treatment: LedgerEntryTreatment.income,
+      categoryId: null, needsReview: false, possibleDuplicate: false);
+    await repository.markCategoryNeedsReview('entry');
+    await repository.updateSelections(id: 'entry', expected: before, updated: after);
+    expect((await repository.entries()).single.categoryNeedsReview, isFalse);
+    await expectLater(repository.markCategoryNeedsReview('entry'), throwsStateError);
+  });
 }
 
 class _CategoryDatabase {
   late Database db;
   final row = <String, Object?>{
     'id': 'entry', 'source': 'manual', 'selected_treatment': 'expense',
-    'category_override': 0, 'needs_review': 0, 'possible_duplicate': 0,
+    'category_override': 0, 'category_needs_review': 0, 'needs_review': 0, 'possible_duplicate': 0,
   };
   Future<Database> openAgain() async => db;
   Future<Database> open() async {
@@ -139,10 +175,16 @@ class _CategoryDatabase {
               if (row['selected_category_id'] != null || row['needs_review'] != values[index++] ||
                   row['possible_duplicate'] != values[index++]) return 0;
               if (sql.contains('AND category_override = ?') && row['category_override'] != values[index++]) return 0;
+              if (sql.contains('AND category_needs_review = ?') && row['category_needs_review'] != values[index++]) return 0;
               if (sql.contains('AND automatic_category_id IS NULL') && row['automatic_category_id'] != null) return 0;
               if (sql.contains('AND automatic_category_id = ?') && row['automatic_category_id'] != values[index++]) return 0;
             } else if (sql.contains("selected_treatment = 'expense'")) {
               if (row['selected_treatment'] != 'expense') return 0;
+              if (sql.contains('category_override = 0')) {
+                if (row['category_override'] != 0) return 0;
+                row.addAll(changes);
+                return 1;
+              }
               final old = sql.contains('automatic_category_id IS NULL') ? null : values[index++];
               if (row['automatic_category_id'] != old) return 0;
             } else {

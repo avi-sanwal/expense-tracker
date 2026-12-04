@@ -28,6 +28,13 @@ void main() {
     entry['selected_category_id'] = null;
     entry['category_override'] = true;
     entry['confirmed_savings_counterparty_id'] = 'account-2';
+    final reviewEntry = Map<String, Object?>.from(entry.cast<String, Object?>())
+      ..['id'] = 'entry-review'
+      ..['selected_treatment'] = 'expense'
+      ..['category_override'] = false
+      ..['category_needs_review'] = true
+      ..['confirmed_savings_counterparty_id'] = null;
+    (graph['entries'] as List).insert(0, reviewEntry);
     final builtIn = catalog.categories.first;
     (graph['categories'] as List).add({
       'id': builtIn.uuid, 'name': 'Old built-in name', 'primary_label': 'Old label',
@@ -49,6 +56,7 @@ void main() {
     final categoryUpdates = <List<Object?>>[];
     final accountRows = <String, Map<String, Object?>>{};
     Map<String, Object?>? entryRow;
+    Map<String, Object?>? reviewEntryRow;
     var counterpartyWrites = 0;
     String? preferenceSql;
     List<Object?>? preferenceValues;
@@ -71,6 +79,7 @@ void main() {
               {'name': 'confirmed_savings_counterparty_id'},
               {'name': 'automatic_category_id'},
               {'name': 'category_override'},
+              {'name': 'category_needs_review'},
             ],
           ];
           if (sql.contains('FROM ledger_category_rules')) {
@@ -133,6 +142,7 @@ void main() {
             }
             if (sql.contains('INTO ledger_entries')) {
               entryRow = row;
+              if (row['id'] == 'entry-review') reviewEntryRow = row;
             } else {
               accountRows[row['id'] as String] = row;
             }
@@ -165,7 +175,7 @@ void main() {
     expect(ruleReads, 0, reason: 'Restoring rules must not repeatedly read the growing rule table.');
     expect(committed.where((sql) => sql.contains('INSERT INTO ledger_category_rules')),
         hasLength(backup.categoryRules.length));
-    expect(committed.where((sql) => sql.contains('INSERT INTO ledger_entries')), hasLength(1));
+    expect(committed.where((sql) => sql.contains('INSERT INTO ledger_entries')), hasLength(2));
     expect(committed.any((sql) => sql.startsWith('UPDATE targets')), isTrue);
     expect(committed.any((sql) => sql.startsWith('UPDATE app_preferences')), isTrue);
     final seeded = categoryInserts.singleWhere((values) => values.contains(builtIn.uuid));
@@ -177,6 +187,7 @@ void main() {
     expect(entryRow!['automatic_category_id'], entry['automatic_category_id']);
     expect(entryRow!['category_override'], 1);
     expect(entryRow!['selected_category_id'], isNull);
+    expect(reviewEntryRow!['category_needs_review'], 1);
     expect(counterpartyWrites, 1);
     for (final column in ['telemetry_endpoint', 'merchant_lookup_choice', 'merchant_share_choice']) {
       expect(preferenceSql, matches(RegExp('"?$column"?\\s*=\\s*NULL\\b', caseSensitive: false)));

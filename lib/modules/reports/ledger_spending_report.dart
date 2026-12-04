@@ -127,7 +127,9 @@ final class LedgerSpendingReport {
       final invalidExpenseDirection =
           treatment == LedgerEntryTreatment.expense &&
           amount != null && amount.minorUnits >= 0;
-      final requiresReview = needsOtherReview || pendingDuplicate ||
+      final requiresCategoryReview = treatment == LedgerEntryTreatment.expense &&
+          entry.categoryNeedsReview;
+      final requiresReview = needsOtherReview || requiresCategoryReview || pendingDuplicate ||
           requiresTreatmentReview || amount == null || invalidExpenseDirection;
       final split = paymentSplitsByEntryId[entry.id];
       if (split != null && !pendingDuplicate) {

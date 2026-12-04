@@ -128,6 +128,7 @@ Map<String, Object?> _entry(LedgerEntry entry, String? savingsCounterpartyId) {
     'selected_category_id': entry.userSelectedCategoryId,
     'automatic_category_id': entry.automaticCategoryId,
     'category_override': entry.hasCategoryOverride,
+    'category_needs_review': entry.categoryNeedsReview,
     'confirmed_savings_counterparty_id': savingsCounterpartyId,
     'needs_review': entry.needsReview, 'possible_duplicate': entry.possibleDuplicate,
     'confirmed_amount': _money(entry.confirmedAmount),

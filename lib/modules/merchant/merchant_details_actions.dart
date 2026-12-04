@@ -104,6 +104,7 @@ final class MerchantDetailsActions {
 
   bool canOfferLookup(LedgerEntry entry) =>
       _lookup != null && _mccMap != null &&
+      !entry.categoryNeedsReview &&
       !entry.hasCategoryOverride && entry.effectiveCategoryId == null &&
       _admittedMerchant(entry) != null;
 
@@ -221,6 +222,7 @@ Object _lookupSignature(MerchantTransactionSnapshot snapshot) {
     treatment: entry.userSelectedTreatment,
     reviewed: !entry.needsReview,
     possibleDuplicate: entry.possibleDuplicate,
+    categoryNeedsReview: entry.categoryNeedsReview,
     categoryOverride: entry.hasCategoryOverride,
     category: entry.effectiveCategoryId,
     label: entry.observation.merchantLabel,
