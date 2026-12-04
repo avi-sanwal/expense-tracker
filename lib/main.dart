@@ -35,10 +35,12 @@ import 'ui/widgets/transaction_details_sheet.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError = (details) {
-    AppLogger.error('FlutterError', details.exceptionAsString(), error: details.exception, stackTrace: details.stack);
+    AppLogger.unhandledError('FlutterError', 'Uncaught framework error',
+        error: details.exception);
   };
-  PlatformDispatcher.instance.onError = (error, stack) {
-    AppLogger.error('UnhandledAsyncError', 'Uncaught platform error', error: error, stackTrace: stack);
+  PlatformDispatcher.instance.onError = (error, _) {
+    AppLogger.unhandledError('UnhandledAsyncError', 'Uncaught platform error',
+        error: error);
     return true;
   };
   await HeuristicCategoriser.loadFromAsset();
