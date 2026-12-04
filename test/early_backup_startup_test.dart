@@ -139,7 +139,18 @@ void main() {
     expect(find.text('Selected apps: Sample bank'), findsOneWidget);
     await tapAction('Back');
     events.clear();
-    await tapAction('Restore from backup');
+    final openRestore = find.text('Restore from backup');
+    await tester.ensureVisible(openRestore);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(openRestore);
+      for (var i = 0; i < 100 && find.text('Choose backup to restore').evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Choose backup to restore'), findsOneWidget);
     await choose();
     await tapAction('Cancel restore');
     expect(selected, ['sample.bank']);

@@ -20,11 +20,12 @@ class EarlyBackupRestoreScreen extends StatefulWidget {
 
 class _EarlyBackupRestoreScreenState extends State<EarlyBackupRestoreScreen> {
   V1Backup? _preview;
-  bool _busy = false;
+  String? _progress;
+  bool get _busy => _progress != null;
   String? _message;
 
   Future<void> _choose() async {
-    setState(() { _busy = true; _preview = null; _message = null; });
+    setState(() { _progress = 'Reading backup...'; _preview = null; _message = null; });
     try {
       final backup = await widget.chooseBackup();
       if (backup != null) validateV1BackupForRestore(backup, widget.catalog);
@@ -34,14 +35,14 @@ class _EarlyBackupRestoreScreenState extends State<EarlyBackupRestoreScreen> {
     } on BackupFileUnavailable {
       if (mounted) setState(() => _message = 'Could not read the backup. Please try again.');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _progress = null);
     }
   }
 
   Future<void> _restore() async {
     final backup = _preview;
     if (backup == null || _busy) return;
-    setState(() { _busy = true; _message = null; });
+    setState(() { _progress = 'Restoring backup...'; _message = null; });
     final result = await widget.coordinator.restore(backup);
     if (!mounted) return;
     if (result.dataReplaced && result.failure == null && result.resumed) {
@@ -49,7 +50,7 @@ class _EarlyBackupRestoreScreenState extends State<EarlyBackupRestoreScreen> {
       return;
     }
     setState(() {
-      _busy = false;
+      _progress = null;
       if (result.dataReplaced) {
         _preview = null;
         _message = 'Backup restored, but the app could not refresh. Restart the app and check notification settings.';
@@ -91,7 +92,11 @@ class _EarlyBackupRestoreScreenState extends State<EarlyBackupRestoreScreen> {
             ],
             if (_message case final message?)
               Semantics(liveRegion: true, child: Text(message)),
-            if (_busy) const Center(child: CircularProgressIndicator()),
+            if (_progress case final progress?)
+              Semantics(liveRegion: true, child: Column(children: [
+                const ExcludeSemantics(child: CircularProgressIndicator()),
+                Text(progress),
+              ])),
           ]),
         )),
       ),

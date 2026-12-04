@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:expense_log_app/core/backup/restore_coordinator.dart';
@@ -19,6 +20,40 @@ Future<void> tapAction(WidgetTester tester, String label) async {
 void main() {
   final catalog = BuiltInCategoryCatalog.fromJsonString(
     File(BuiltInCategoryCatalog.assetPath).readAsStringSync());
+
+  testWidgets('reading and restoring have visible live progress', (tester) async {
+    final backup = await readBackup(sampleBackup());
+    final choose = Completer<void>();
+    final restore = Completer<void>();
+    final coordinator = RestoreCoordinator(
+      catalog: catalog, pauseNotifications: () async {}, pauseTelemetry: () async {},
+      clearSelectedApps: () async {}, replace: (_) => restore.future,
+      reload: () async { throw StateError('sample'); },
+      resume: ({required selectionClearAttempted, required selectionCleared,
+        required dataReplaced, required reloadSucceeded}) async {},
+    );
+    await tester.pumpWidget(MaterialApp(home: EarlyBackupRestoreScreen(
+      catalog: catalog, chooseBackup: () async { await choose.future; return backup; },
+      coordinator: coordinator,
+    )));
+    await tester.tap(find.text('Choose backup to restore'));
+    await tester.pump();
+    expect(find.text('Reading backup...'), findsOneWidget);
+    expect(find.ancestor(of: find.text('Reading backup...'), matching:
+        find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true)), findsOneWidget);
+    choose.complete();
+    await tester.pumpAndSettle();
+    final action = find.text('Restore and replace');
+    await tester.ensureVisible(action);
+    await tester.pumpAndSettle();
+    await tester.tap(action);
+    await tester.pump();
+    expect(find.text('Restoring backup...'), findsOneWidget);
+    expect(find.ancestor(of: find.text('Restoring backup...'), matching:
+        find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.liveRegion == true)), findsOneWidget);
+    restore.complete();
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('preview is required and replacement failure reports cleared selections', (tester) async {
     final data = sampleBackup();

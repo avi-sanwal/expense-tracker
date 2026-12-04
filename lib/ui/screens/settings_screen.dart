@@ -370,7 +370,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 OutlinedButton.icon(
                   onPressed: widget.onSaveBackup == null || _savingBackup ? null : _saveBackup,
                   icon: const Icon(Icons.download),
-                  label: const Text('Save backup file'),
+                  label: _savingBackup
+                      ? const Semantics(liveRegion: true, child: Text('Saving backup file...'))
+                      : const Text('Save backup file'),
                 ),
                 const Divider(height: 24),
                 OutlinedButton.icon(
