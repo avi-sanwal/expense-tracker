@@ -9,8 +9,8 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      EXPECTED_COMMIT: 269608c8208507e0a49890b19035f9873fcaafbe
-      ANDROID_RUN_ID: '47239523445'
+      EXPECTED_COMMIT: 6420f147ee1831e2b4a33a8784c291310cc6a155
+      ANDROID_RUN_ID: '47249584204'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
