@@ -127,6 +127,34 @@ def downloads():
     tap('Downloads', timeout=8)
 
 
+def save_document():
+    require_documents_ui()
+    until = min(smoke.DEADLINE, time.monotonic() + 10)
+    while time.monotonic() < until:
+        nodes = list(smoke.nodes())
+        filename_fields = [node for node in nodes
+                           if node.get('class', '').endswith('EditText') and
+                           node.get('text', '') == FILENAME]
+        buttons = [node for node in nodes
+                   if node.get('class') == 'android.widget.Button' and
+                   node.get('enabled') == 'true' and node.get('clickable') == 'true' and
+                   any(node.get(key, '').strip().casefold() == 'save'
+                       for key in ('text', 'content-desc'))]
+        if len(filename_fields) == 1 and len(buttons) == 1:
+            bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',
+                                  buttons[0].get('bounds', ''))
+            if bounds:
+                x1, y1, x2, y2 = map(int, bounds.groups())
+                if x2 > x1 and y2 > y1:
+                    smoke.adb('shell', 'input', 'tap', str((x1 + x2) // 2),
+                              str((y1 + y2) // 2))
+                    return
+        if len(filename_fields) > 1 or len(buttons) > 1:
+            raise RuntimeError('Ambiguous DocumentsUI save controls')
+        time.sleep(0.5)
+    raise RuntimeError('Expected DocumentsUI filename and Save button unavailable')
+
+
 def main():
     smoke.DEADLINE = time.monotonic() + 300
     if not re.fullmatch(r'emulator-\d+', smoke.adb('get-serialno').strip()):
@@ -142,7 +170,7 @@ def main():
     tap_navigation_tab('Settings')
     tap_scrolled('Save backup file')
     downloads()
-    tap('Save')
+    save_document()
     # Require the app's success message AND the file, before clearing app data.
     locate('Backup saved.', timeout=15)
     smoke.adb('shell', 'test', '-s', DOCUMENT)
