@@ -109,8 +109,8 @@ void main() {
     }
     await tester.tap(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "Lessons (3)". Scope: "Bank - ending 1234 (3)"'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Category: Lessons (3)'), findsOneWidget);
-    expect(find.textContaining('Scope: Bank - ending 1234 (3)'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('Category: Lessons (3)')), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('Scope: Bank - ending 1234 (3)')), findsOneWidget);
     expect(find.textContaining('account-0002'), findsNothing);
     expect(find.textContaining('category-0002'), findsNothing);
     await tester.tap(find.text('Delete'));
@@ -154,6 +154,6 @@ void main() {
     expect(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "A - B". Scope: "C"'), findsOneWidget);
     await tester.tap(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "A - B". Scope: "C"'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Category: A - B\nScope: C'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('Category: A - B\nScope: C')), findsOneWidget);
   });
 }
