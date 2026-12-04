@@ -101,7 +101,7 @@ final class V1Backup {
     final accountIds = <String>{};
     for (final value in _list(root['accounts'])) {
       final row = _object(value, {'id', 'type', 'currency', 'institution', 'alias', 'suffix'});
-      final id = _id(row['id']);
+      final id = _accountEntityId(row['id']);
       if (!accountIds.add(id)) _invalid();
       final currency = _string(row['currency']);
       if (!RegExp(r'^[A-Z]{3}$').hasMatch(currency)) _invalid();
@@ -113,7 +113,7 @@ final class V1Backup {
     final instrumentIds = <String>{};
     for (final value in _list(root['instruments'])) {
       final row = _object(value, {'id', 'account_id', 'kind', 'institution', 'alias', 'suffix'});
-      final id = _id(row['id']);
+      final id = _accountEntityId(row['id']);
       final accountId = _id(row['account_id']);
       if (!instrumentIds.add(id) || !accountIds.contains(accountId)) _invalid();
       instruments.add(PaymentInstrument(id: id, accountId: accountId,
@@ -309,6 +309,13 @@ String _string(Object? value) { if (value is! String || value.isEmpty || value.l
 String _id(Object? value) {
   final id = _string(value);
   if (id.length > 128 || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) _invalid();
+  return id;
+}
+String _accountEntityId(Object? value) {
+  final id = _id(value);
+  final uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+  if (!uuid.hasMatch(id) && RegExp(r'^[0-9_-]+$').hasMatch(id) &&
+      id.replaceAll(RegExp(r'[^0-9]'), '').length > 4) _invalid();
   return id;
 }
 String? _nullableString(Object? value) => value == null ? null : _string(value);
