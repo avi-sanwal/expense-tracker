@@ -52,6 +52,37 @@ jobs:
       - name: Verify Flutter revision
         run: |
           test "$(flutter --version --machine | jq -r .frameworkRevision)" = ab2912035e160d9cad6306df307576da6128ebdb
+      - name: Select verified merchant bundle
+        id: merchant_bundle
+        env:
+          MERCHANT_VERIFIED_BUNDLE: ${{ vars.MERCHANT_VERIFIED_BUNDLE }}
+        run: |
+          set -euo pipefail
+          case "$MERCHANT_VERIFIED_BUNDLE" in
+            ''|false) echo 'enabled=false' >> "$GITHUB_OUTPUT" ;;
+            true) echo 'enabled=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'Invalid merchant bundle setting.' >&2; exit 1 ;;
+          esac
+      - name: Set up Node for merchant export
+        if: steps.merchant_bundle.outputs.enabled == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Export verified merchant bundle
+        if: steps.merchant_bundle.outputs.enabled == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$CLOUDFLARE_D1_DATABASE_ID" && test -n "$CLOUDFLARE_D1_READ_TOKEN" || { echo 'Merchant export configuration is incomplete.' >&2; exit 1; }
+          test -f assets/merchant/public_registry.json && test -f assets/categories/built_in_categories.json || { echo 'Merchant export inputs are missing.' >&2; exit 1; }
+          mkdir -p assets/merchant
+          node --experimental-strip-types services/merchant/scripts/export_verified_release.ts assets/merchant/public_registry.json assets/categories/built_in_categories.json assets/merchant/verified_mappings.json > /dev/null 2>&1 || { echo 'Merchant export failed.' >&2; exit 1; }
+          test -s assets/merchant/verified_mappings.json || { echo 'Merchant export produced no bundle.' >&2; exit 1; }
+          sed -i '/^  assets:$/a\    - assets/merchant/public_registry.json\n    - assets/merchant/verified_mappings.json' pubspec.yaml
+          grep -Fxq '    - assets/merchant/public_registry.json' pubspec.yaml && grep -Fxq '    - assets/merchant/verified_mappings.json' pubspec.yaml || { echo 'Merchant assets could not be configured.' >&2; exit 1; }
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
       - name: Build signed APK
@@ -60,6 +91,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MERCHANT_BUNDLE_ENABLED: ${{ steps.merchant_bundle.outputs.enabled }}
         run: |
           set -euo pipefail
           test -n "$KEYSTORE_BASE64" && test -n "$ANDROID_KEYSTORE_PASSWORD" && test -n "$ANDROID_KEY_PASSWORD" && test -n "$ANDROID_KEY_ALIAS"
@@ -67,7 +99,12 @@ jobs:
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-          flutter build apk --release
+          args=()
+          if [[ "$MERCHANT_BUNDLE_ENABLED" == true ]]; then
+            args+=(--dart-define=EXPENSE_MERCHANT_REGISTRY_ASSET=assets/merchant/public_registry.json)
+            args+=(--dart-define=EXPENSE_MERCHANT_VERIFIED_MAPPINGS_ASSET=assets/merchant/verified_mappings.json)
+          fi
+          flutter build apk --release "${args[@]}"
       - name: Verify signature and prepare assets
         env:
           EXPECTED_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
