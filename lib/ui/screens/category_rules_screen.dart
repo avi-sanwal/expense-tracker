@@ -19,6 +19,13 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
   late var _approved = _loadApproved();
   bool _busy = false;
 
+  void _refreshApproved() {
+    final next = _loadApproved();
+    setState(() {
+      _approved = next;
+    });
+  }
+
   Future<({List<LedgerCategoryRule> rules, List<LedgerCategory> categories, List<Account> accounts})>
       _loadApproved() async {
     final db = await _db.database;
@@ -43,11 +50,11 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
     try {
       final repository = LedgerRepository(await _db.database);
       await repository.deleteCategoryRule(rule);
-      if (mounted) setState(() => _approved = _loadApproved());
+      if (mounted) _refreshApproved();
     } on StateError {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('The rule changed. Refresh and try again.')));
-        setState(() => _approved = _loadApproved());
+        _refreshApproved();
       }
     } on DatabaseException {
       AppLogger.error('CategoryRulesScreen', 'Could not delete approved rule');
@@ -65,7 +72,7 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(child: TextButton(
-            onPressed: () => setState(() => _approved = _loadApproved()),
+            onPressed: _refreshApproved,
             child: const Text('Could not load approved rules. Try again'),
           ));
         }
