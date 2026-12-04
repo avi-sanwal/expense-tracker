@@ -36,10 +36,11 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
     });
   }
 
-  Future<void> _deleteApproved(LedgerCategoryRule rule) async {
+  Future<void> _deleteApproved(LedgerCategoryRule rule, String category, String scope) async {
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
       title: const Text('Delete approved rule?'),
-      content: const Text('This removes the rule from this device. Existing transactions stay unchanged.'),
+      content: Text('Merchant: ${rule.key}\nCategory: $category\nScope: $scope\n\n'
+          'This removes the rule from this device. Existing transactions stay unchanged.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
@@ -78,14 +79,29 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
         }
         final data = snapshot.data;
         if (data == null) return const Center(child: CircularProgressIndicator(semanticsLabel: 'Loading approved rules'));
-        String categoryName(String id) => data.categories.where((item) => item.id == id)
-            .map((item) => item.name).firstOrNull ?? 'Category unavailable';
+        String suffix(String id, Iterable<String> peers) {
+          String short(String value) => value.length <= 4 ? value : value.substring(value.length - 4);
+          final part = short(id);
+          return peers.where((other) => short(other) == part).length > 1 ? id : part;
+        }
+        String categoryName(String id) {
+          final category = data.categories.where((item) => item.id == id).firstOrNull;
+          if (category == null) return 'Category unavailable (ID $id)';
+          final peers = data.categories.where((item) => item.name == category.name).map((item) => item.id).toList();
+          return peers.length > 1 ? '${category.name} (ID ${suffix(id, peers)})' : category.name;
+        }
+        String accountLabel(Account account) {
+          final label = account.alias ?? account.institution ?? account.type.name;
+          return account.suffix == null ? label : '$label - ending ${account.suffix}';
+        }
         String scopeName(String? id) {
           if (id == null) return 'All accounts';
           final account = data.accounts.where((item) => item.id == id).firstOrNull;
-          if (account == null) return 'Account unavailable';
-          final label = account.alias ?? account.institution ?? account.type.name;
-          return account.suffix == null ? label : '$label - ending ${account.suffix}';
+          if (account == null) return 'Account unavailable (ID $id)';
+          final label = accountLabel(account);
+          final peers = data.accounts.where((item) => accountLabel(item) == label).map((item) => item.id).toList();
+          return peers.length > 1 || label == 'All accounts'
+              ? '$label (ID ${suffix(id, peers)})' : label;
         }
         return ListView(padding: const EdgeInsets.all(16), children: [
           Semantics(header: true, child: Text('Approved local rules', style: Theme.of(context).textTheme.titleMedium)),
@@ -95,8 +111,8 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
             ListTile(
               title: Text(rule.key),
               subtitle: Text('${categoryName(rule.categoryId)} - ${scopeName(rule.accountId)}'),
-              trailing: IconButton(tooltip: 'Delete approved rule for ${rule.key} - ${scopeName(rule.accountId)}',
-                onPressed: _busy ? null : () => _deleteApproved(rule),
+              trailing: IconButton(tooltip: 'Delete approved rule for ${rule.key} - ${categoryName(rule.categoryId)} - ${scopeName(rule.accountId)}',
+                onPressed: _busy ? null : () => _deleteApproved(rule, categoryName(rule.categoryId), scopeName(rule.accountId)),
                 icon: const Icon(Icons.delete_outline)),
             ),
         ]);

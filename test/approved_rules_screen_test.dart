@@ -44,16 +44,67 @@ void main() {
     expect(find.text('Approved local rules'), findsOneWidget);
     expect(find.text('sample shop'), findsOneWidget);
     expect(find.text('Sample private category - All accounts'), findsOneWidget);
-    await tester.tap(find.byTooltip('Delete approved rule for sample shop - All accounts'));
+    await tester.tap(find.byTooltip('Delete approved rule for sample shop - Sample private category - All accounts'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(exists, isTrue);
-    await tester.tap(find.byTooltip('Delete approved rule for sample shop - All accounts'));
+    await tester.tap(find.byTooltip('Delete approved rule for sample shop - Sample private category - All accounts'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(exists, isFalse);
     expect(find.text('No approved local rules.'), findsOneWidget);
+  });
+
+  testWidgets('identical labels show unique account and category IDs and delete the chosen slot', (tester) async {
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final previous = databaseFactoryOrNull;
+    databaseFactory = databaseFactorySqflitePlugin;
+    final rules = <Map<String, Object?>>[
+      {'normalized_key': 'sample', 'account_id': 'account-0001', 'category_id': 'category-0001', 'origin': 'userWritten'},
+      {'normalized_key': 'sample', 'account_id': 'account-0002', 'category_id': 'category-0002', 'origin': 'userWritten'},
+    ];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>? ?? {};
+      final sql = args['sql'] as String? ?? '';
+      final values = args['arguments'] as List? ?? [];
+      switch (call.method) {
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
+        case 'execute': return sql.startsWith('BEGIN') ? {'transactionId': 1} : null;
+        case 'query':
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_category_rules')) return rules.map(Map<String, Object?>.of).toList();
+          if (sql.contains('FROM ledger_categories')) return [
+            for (final id in ['category-0001', 'category-0002'])
+              {'id': id, 'name': 'Lessons', 'primary_label': 'Personal', 'is_builtin': 0},
+          ];
+          if (sql.contains('FROM ledger_accounts')) return [
+            for (final id in ['account-0001', 'account-0002'])
+              {'id': id, 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Bank', 'suffix': '1234'},
+          ];
+        case 'update':
+          if (sql.startsWith('DELETE FROM ledger_category_rules')) {
+            final before = rules.length;
+            rules.removeWhere((row) => values.contains(row['account_id']) && values.contains(row['category_id']));
+            return before - rules.length;
+          }
+      }
+      throw StateError('Unexpected database operation');
+    });
+    addTearDown(() { messenger.setMockMethodCallHandler(channel, null); databaseFactory = previous; });
+    await tester.pumpWidget(const MaterialApp(home: CategoryRulesScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('Lessons (ID 0001) - Bank - ending 1234 (ID 0001)'), findsOneWidget);
+    expect(find.text('Lessons (ID 0002) - Bank - ending 1234 (ID 0002)'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete approved rule for sample - Lessons (ID 0002) - Bank - ending 1234 (ID 0002)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Category: Lessons (ID 0002)'), findsOneWidget);
+    expect(find.textContaining('Scope: Bank - ending 1234 (ID 0002)'), findsOneWidget);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(rules.single['account_id'], 'account-0001');
   });
 }
