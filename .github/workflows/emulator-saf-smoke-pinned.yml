@@ -1,0 +1,42 @@
+name: Local expense SAF smoke preview
+on:
+  push:
+    branches: [codex/preview-v1-apk-saf]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  saf-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_COMMIT: 269608c8208507e0a49890b19035f9873fcaafbe
+      ANDROID_RUN_ID: '47239523445'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify CI run and download its APK
+        run: |
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ANDROID_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ANDROID_RUN_ID" |
+            jq -e --arg sha "$EXPECTED_COMMIT" '.head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/android.yml" and .status == "completed" and .conclusion == "success"' >/dev/null
+          gh run download "$ANDROID_RUN_ID" --repo "$GITHUB_REPOSITORY" --name expense-tracker-debug-apk --dir smoke-artifact
+          test -f smoke-artifact/app-debug.apk
+          test "$(find smoke-artifact -type f | wc -l | tr -d ' ')" = 1
+          sha256sum smoke-artifact/app-debug.apk
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: python3 smoke/saf_roundtrip.py smoke-artifact/app-debug.apk
