@@ -39,6 +39,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer,
   LedgerPaymentSplit? paymentSplit,
+  Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls,
 }) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
   isScrollControlled: true,
@@ -49,6 +50,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
     transaction: transaction,
     matchedTransfer: matchedTransfer,
     paymentSplit: paymentSplit,
+    merchantControls: merchantControls,
   ),
 );
 
@@ -57,11 +59,13 @@ class _TransactionDetailsSheet extends StatefulWidget {
     required this.transaction,
     this.matchedTransfer,
     this.paymentSplit,
+    this.merchantControls,
   });
   final LedgerEntry transaction;
   final ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer;
   final LedgerPaymentSplit? paymentSplit;
+  final Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls;
 
   @override
   State<_TransactionDetailsSheet> createState() => _TransactionDetailsSheetState();
@@ -1127,6 +1131,10 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                     child: const Text('Remember category for this merchant'),
                   ),
               ],
+              if (matched == null && !_loading && !_loadFailed && !_hasPendingChanges)
+                if (_catalog case final categories?)
+                  if (widget.merchantControls case final controls?)
+                    controls(categories, _busy),
               if (canEditBreakdown)
                 OutlinedButton(
                   onPressed: _busy ? null : _editPaymentBreakdown,

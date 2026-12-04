@@ -191,7 +191,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: actions(requests, status: MerchantMappingStatus.verified),
       categories: categories,
-      readSaved: ({required bool forLookup}) async {
+      readSaved: (forLookup) async {
         expect(forLookup, isTrue);
         reads++;
         return _snapshot(entry, lookup: choice, share: MerchantChoice.allow);
@@ -225,7 +225,7 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: actions(requests), categories: categories, contribution: client,
-      readSaved: ({required bool forLookup}) async {
+      readSaved: (forLookup) async {
         expect(forLookup, isFalse);
         return _snapshot(current, lookup: MerchantChoice.allow, share: shareChoice);
       },
@@ -255,17 +255,29 @@ void main() {
     final entry = _entry();
     final saved = _snapshot(entry, lookup: MerchantChoice.allow);
     final policy = actions(requests, installedCategories: installedCategories);
-    expect(await policy.lookupSuggestion(saved: saved, readCurrent: () async => saved), isNull);
+    final result = await policy.lookupOutcome(saved: saved, readCurrent: () async => saved);
+    expect(result.status, MerchantDetailsLookupStatus.noUsableResult);
+    expect(result.suggestion, isNull);
     expect(requests, [_digest]);
     requests.clear();
 
+    final outcomes = <MerchantDetailsLookupOutcome>[];
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: policy, categories: installedCategories,
-      readSaved: ({required bool forLookup}) async => saved,
+      readSaved: (forLookup) async => saved,
+      onLookupOutcome: outcomes.add,
     ))));
+    expect(outcomes, isEmpty);
     await tester.tap(find.text('Look up merchant category'));
     await tester.pumpAndSettle();
     expect(requests, [_digest]);
+    expect(outcomes.single.status, MerchantDetailsLookupStatus.noUsableResult);
+    final evidence = outcomes.single.evidence!;
+    expect(evidence.matches(saved), isTrue);
+    expect(evidence.matches(_snapshot(entry, lookup: MerchantChoice.skip)), isFalse);
+    expect(evidence.matches(_snapshot(_entry(categoryId: 'private-category', override: true),
+        lookup: MerchantChoice.allow)), isFalse);
+    expect(sameLookupEvidence(_snapshot(entry), _snapshot(entry)), isTrue);
     expect(find.textContaining('Keep the saved category or choose one locally.'), findsOneWidget);
     expect(find.textContaining('Suggested category:'), findsNothing);
   });

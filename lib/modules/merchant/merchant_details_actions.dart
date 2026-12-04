@@ -14,6 +14,13 @@ typedef MerchantCategorySuggestion = ({
   MerchantMappingStatus status,
   int revision,
 });
+enum MerchantDetailsLookupStatus { ineligible, resolvedLocally, noUsableResult, found }
+
+typedef MerchantDetailsLookupOutcome = ({
+  MerchantDetailsLookupStatus status,
+  MerchantCategorySuggestion? suggestion,
+  MerchantLookupEvidence? evidence,
+});
 typedef MerchantTransactionSnapshot = ({
   LedgerEntry entry,
   List<LedgerCategoryRule> approvedRules,
@@ -24,6 +31,38 @@ typedef MerchantShareCandidate = ({
   BundledMerchantMatch merchant,
   String categoryId,
 });
+
+bool sameLookupEvidence(
+  MerchantTransactionSnapshot saved,
+  MerchantTransactionSnapshot current,
+) {
+  if (_lookupSignature(saved) != _lookupSignature(current) ||
+      saved.preferences.merchantLookupChoice !=
+          current.preferences.merchantLookupChoice) {
+    return false;
+  }
+  final savedRules = _ruleSignatures(saved);
+  final currentRules = _ruleSignatures(current);
+  return savedRules.length == currentRules.length &&
+      savedRules.containsAll(currentRules);
+}
+
+final class MerchantLookupEvidence {
+  MerchantLookupEvidence._(
+    this._saved,
+    this._actions,
+    BundledMerchantMatch merchant,
+  ) : _merchantSignature = _mappingSignature(merchant);
+
+  final MerchantTransactionSnapshot _saved;
+  final MerchantDetailsActions _actions;
+  final Object? _merchantSignature;
+
+  bool matches(MerchantTransactionSnapshot current) =>
+      sameLookupEvidence(_saved, current) &&
+      _mappingSignature(_actions._admittedMerchant(current.entry)) ==
+          _merchantSignature;
+}
 
 /// Evaluates explicit actions for one saved expense. Callers supply the current
 /// saved entry and consent at the action boundary.
@@ -71,48 +110,70 @@ final class MerchantDetailsActions {
   Future<MerchantCategorySuggestion?> lookupSuggestion({
     required MerchantTransactionSnapshot saved,
     required Future<MerchantTransactionSnapshot?> Function() readCurrent,
+  }) async => (await lookupOutcome(saved: saved, readCurrent: readCurrent)).suggestion;
+
+  Future<MerchantDetailsLookupOutcome> lookupOutcome({
+    required MerchantTransactionSnapshot saved,
+    required Future<MerchantTransactionSnapshot?> Function() readCurrent,
   }) async {
+    const ineligible = (
+      status: MerchantDetailsLookupStatus.ineligible,
+      suggestion: null,
+      evidence: null,
+    );
     final entry = saved.entry;
     final lookup = _lookup;
     final merchant = _admittedMerchant(entry);
     if (merchant == null || lookup == null ||
         saved.preferences.merchantLookupChoice != MerchantChoice.allow ||
-        !canOfferLookup(entry)) return null;
-    final signature = _lookupSignature(saved);
-    final mapping = _mappingSignature(merchant);
-    final rules = _ruleSignatures(saved);
-    bool stillEligible(MerchantTransactionSnapshot? current) {
-      if (current == null ||
-          current.preferences.merchantLookupChoice != MerchantChoice.allow ||
-          !canOfferLookup(current.entry) ||
-          _mappingSignature(_admittedMerchant(current.entry)) != mapping ||
-          _lookupSignature(current) != signature) return false;
-      final currentRules = _ruleSignatures(current);
-      return currentRules.length == rules.length && rules.containsAll(currentRules);
-    }
+        !canOfferLookup(entry)) return ineligible;
+    final frozen = (
+      entry: entry,
+      approvedRules: List<LedgerCategoryRule>.unmodifiable(saved.approvedRules),
+      preferences: saved.preferences,
+      sourceMcc: saved.sourceMcc,
+    );
+    final evidence = MerchantLookupEvidence._(frozen, this, merchant);
+    bool stillEligible(MerchantTransactionSnapshot? current) =>
+        current != null && evidence.matches(current);
 
     final local = await resolveExpenseCategoryWithMerchant(
       treatment: entry.userSelectedTreatment,
       merchantKey: entry.observation.merchantLabel,
       accountId: entry.userSelectedAccountId,
-      approvedRules: saved.approvedRules,
+      approvedRules: frozen.approvedRules,
       merchantCatalog: _catalog,
       sourceMcc: saved.sourceMcc,
       mccMap: _mccMap,
     );
-    if (local.reviewReason != ExpenseCategoryReviewReason.unresolved ||
-        !stillEligible(await readCurrent())) return null;
+    if (local.reviewReason != ExpenseCategoryReviewReason.unresolved) {
+      return (
+        status: MerchantDetailsLookupStatus.resolvedLocally,
+        suggestion: null,
+        evidence: null,
+      );
+    }
+    if (!stillEligible(await readCurrent())) return ineligible;
 
     final result = await lookup(merchant, optedIn: true);
     final category = result.categoryId;
     final status = result.mappingStatus;
     final revision = result.revision;
+    if (!stillEligible(await readCurrent())) return ineligible;
     if (result.status != MerchantLookupStatus.found || category == null ||
         !_publicCategories.contains(category.toLowerCase()) ||
-        status == null || revision == null || !stillEligible(await readCurrent())) {
-      return null;
+        status == null || revision == null) {
+      return (
+        status: MerchantDetailsLookupStatus.noUsableResult,
+        suggestion: null,
+        evidence: evidence,
+      );
     }
-    return (categoryId: category, status: status, revision: revision);
+    return (
+      status: MerchantDetailsLookupStatus.found,
+      suggestion: (categoryId: category, status: status, revision: revision),
+      evidence: evidence,
+    );
   }
 
   bool canOfferShare(LedgerEntry entry) => _shareCandidate(entry) != null;

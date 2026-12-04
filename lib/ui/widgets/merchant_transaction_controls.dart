@@ -19,14 +19,16 @@ final class MerchantTransactionControls extends StatefulWidget {
     required this.readSaved,
     this.contribution,
     this.blocked = false,
+    this.onLookupOutcome,
   });
 
   final LedgerEntry entry;
   final MerchantDetailsActions actions;
   final BuiltInCategoryCatalog categories;
-  final Future<MerchantTransactionSnapshot?> Function({required bool forLookup}) readSaved;
+  final Future<MerchantTransactionSnapshot?> Function(bool forLookup) readSaved;
   final MerchantContributionClient? contribution;
   final bool blocked;
+  final ValueChanged<MerchantDetailsLookupOutcome>? onLookupOutcome;
 
   @override
   State<MerchantTransactionControls> createState() => _MerchantTransactionControlsState();
@@ -61,22 +63,24 @@ final class _MerchantTransactionControlsState extends State<MerchantTransactionC
       entry.observation.merchantLabel == widget.entry.observation.merchantLabel;
 
   Future<void> _lookup() => _run(() async {
-    final saved = await widget.readSaved(forLookup: true);
+    final saved = await widget.readSaved(true);
     if (!mounted || widget.blocked) return;
     if (saved == null || !_matchesOpenEntry(saved.entry) ||
         saved.preferences.merchantLookupChoice != MerchantChoice.allow) {
       _show('Merchant lookup is unavailable for this expense.');
       return;
     }
-    final suggestion = await widget.actions.lookupSuggestion(
+    final outcome = await widget.actions.lookupOutcome(
       saved: saved,
       readCurrent: () async {
         if (!mounted || widget.blocked) return null;
-        final current = await widget.readSaved(forLookup: true);
+        final current = await widget.readSaved(true);
         return mounted && !widget.blocked ? current : null;
       },
     );
     if (!mounted || widget.blocked) return;
+    widget.onLookupOutcome?.call(outcome);
+    final suggestion = outcome.suggestion;
     final name = suggestion == null ? null : widget.categories.categories.where(
       (category) => category.uuid.toLowerCase() == suggestion.categoryId.toLowerCase(),
     ).firstOrNull?.primaryName;
@@ -90,7 +94,7 @@ final class _MerchantTransactionControlsState extends State<MerchantTransactionC
 
   Future<void> _share() => _run(() async {
     final client = widget.contribution;
-    final saved = await widget.readSaved(forLookup: false);
+    final saved = await widget.readSaved(false);
     if (!mounted || widget.blocked) return;
     final candidate = saved == null || !_matchesOpenEntry(saved.entry)
         ? null : widget.actions.shareCandidate(
@@ -109,7 +113,7 @@ final class _MerchantTransactionControlsState extends State<MerchantTransactionC
       requestId: newLocalId(),
       available: true,
       readSharingChoice: () async {
-        final current = await widget.readSaved(forLookup: false);
+        final current = await widget.readSaved(false);
         if (!mounted || widget.blocked || current == null ||
             !_matchesOpenEntry(current.entry)) return null;
         final rechecked = widget.actions.shareCandidate(
