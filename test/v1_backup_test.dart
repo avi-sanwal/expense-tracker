@@ -180,7 +180,11 @@ void main() {
   });
 
   test('account and instrument IDs reject external-number-shaped values', () async {
-    for (final id in ['12345678', '1234-5678', '1234_5678']) {
+    for (final id in [
+      '12345678', '1234-5678', '1234_5678',
+      'account_123456789012', 'card-4111111111111111',
+      '12345678-1234-1234-1234-123456789012',
+    ]) {
       final account = sampleBackup();
       (account['accounts'] as List).single['id'] = id;
       await expectLater(readBackup(account), throwsFormatException);
@@ -194,11 +198,11 @@ void main() {
     }
     final valid = sampleBackup();
     (valid['instruments'] as List).add({
-      'id': '12345678-1234-1234-1234-123456789012', 'account_id': 'account-1',
+      'id': '12345678-1234-4234-8234-123456789012', 'account_id': 'account-1',
       'kind': 'debitCard', 'institution': null, 'alias': null, 'suffix': '1234',
     });
     expect((await readBackup(valid)).instruments.single.id,
-        '12345678-1234-1234-1234-123456789012');
+        '12345678-1234-4234-8234-123456789012');
   });
 
   test('validates relationship targets and payment component evidence', () async {

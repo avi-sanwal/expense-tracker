@@ -313,9 +313,8 @@ String _id(Object? value) {
 }
 String _accountEntityId(Object? value) {
   final id = _id(value);
-  final uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-  if (!uuid.hasMatch(id) && RegExp(r'^[0-9_-]+$').hasMatch(id) &&
-      id.replaceAll(RegExp(r'[^0-9]'), '').length > 4) _invalid();
+  final uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$');
+  if (!uuid.hasMatch(id) && containsTooManyAccountDigits(id)) _invalid();
   return id;
 }
 String? _nullableString(Object? value) => value == null ? null : _string(value);
