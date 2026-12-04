@@ -60,6 +60,33 @@ def tap_when_enabled(label, timeout=20):
     raise RuntimeError('Control did not become enabled: ' + label)
 
 
+def tap_navigation_tab(label):
+    until = min(smoke.DEADLINE, time.monotonic() + 10)
+    while time.monotonic() < until:
+        candidates = []
+        for node in smoke.nodes():
+            if (node.get('class') != 'android.widget.Button' or
+                    node.get('enabled') != 'true' or node.get('clickable') != 'true'):
+                continue
+            descriptions = (node.get('text', ''), node.get('content-desc', ''))
+            if not any(value == label or value.startswith(label + '\n') or
+                       value.startswith(label + ',') for value in descriptions):
+                continue
+            bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',
+                                  node.get('bounds', ''))
+            if bounds:
+                x1, y1, x2, y2 = map(int, bounds.groups())
+                if x2 > x1 and y2 > y1:
+                    candidates.append(((x1 + x2) // 2, (y1 + y2) // 2))
+        if len(candidates) == 1:
+            smoke.adb('shell', 'input', 'tap', *(str(v) for v in candidates[0]))
+            return
+        if len(candidates) > 1:
+            raise RuntimeError('Ambiguous navigation tab: ' + label)
+        time.sleep(0.5)
+    raise RuntimeError('Navigation tab unavailable: ' + label)
+
+
 def scroll_to(label):
     dimensions = re.search(r'(\d+)x(\d+)', smoke.adb('shell', 'wm', 'size'))
     if not dimensions:
@@ -112,7 +139,7 @@ def main():
     if existing.returncode != 1:
         raise RuntimeError('Could not check the synthetic backup destination')
     smoke.main()
-    tap('Settings')
+    tap_navigation_tab('Settings')
     tap_scrolled('Save backup file')
     downloads()
     tap('Save')
