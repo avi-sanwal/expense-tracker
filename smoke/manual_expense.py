@@ -8,20 +8,35 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 PACKAGE = 'com.expenselog.expense_log_app'
+DUMP = '/data/local/tmp/expense-smoke-window.xml'
+DEADLINE = time.monotonic() + 180
 
 
 def adb(*args):
-    return subprocess.run(['adb', *args], check=True, capture_output=True, text=True).stdout
+    remaining = DEADLINE - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeError('Smoke test timed out')
+    return subprocess.run(['adb', *args], check=True, capture_output=True, text=True,
+                          timeout=min(15, remaining)).stdout
 
 
 def nodes():
-    adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
-    return ET.fromstring(adb('shell', 'cat', '/sdcard/window.xml')).iter('node')
+    adb('shell', 'rm', '-f', DUMP)
+    adb('shell', 'uiautomator', 'dump', DUMP)
+    return ET.fromstring(adb('shell', 'cat', DUMP)).iter('node')
 
 
-def find(label, attempts=12, exact=False):
-    for _ in range(attempts):
-        for node in nodes():
+def find(label, exact=False):
+    limit = min(DEADLINE, time.monotonic() + 45)
+    dump_failures = 0
+    while time.monotonic() < limit:
+        try:
+            current = nodes()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+            dump_failures += 1
+            time.sleep(1)
+            continue
+        for node in current:
             values = [node.get('text', ''), node.get('content-desc', '')]
             if any((value == label if exact else label in value) for value in values):
                 bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
@@ -30,7 +45,21 @@ def find(label, attempts=12, exact=False):
                     if x2 > x1 and y2 > y1:
                         return ((x1 + x2) // 2, (y1 + y2) // 2)
         time.sleep(1)
-    raise RuntimeError(f'Expected UI label not found: {label}')
+    raise RuntimeError(f'Expected UI label not found: {label} (UI dump failures: {dump_failures})')
+
+
+def wait_for_app():
+    limit = min(DEADLINE, time.monotonic() + 45)
+    while time.monotonic() < limit:
+        try:
+            focus = adb('shell', 'dumpsys', 'window')
+            if any(PACKAGE in line and ('mCurrentFocus' in line or 'mFocusedApp' in line)
+                   for line in focus.splitlines()):
+                return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(1)
+    raise RuntimeError('App did not gain focus before timeout')
 
 
 def tap(label, exact=False):
@@ -51,6 +80,8 @@ def main():
     adb('shell', 'svc', 'wifi', 'disable')
     adb('shell', 'svc', 'data', 'disable')
     adb('shell', 'monkey', '-p', PACKAGE, '1')
+    wait_for_app()
+    time.sleep(2)
     tap('Skip setup')
     tap('Log', exact=True)
     tap('Merchant / Description')
