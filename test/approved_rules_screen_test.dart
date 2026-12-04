@@ -57,7 +57,7 @@ void main() {
     expect(find.text('No approved local rules.'), findsOneWidget);
   });
 
-  testWidgets('identical labels show unique account and category IDs and delete the chosen slot', (tester) async {
+  testWidgets('identical labels use private ordinals and delete the chosen slot', (tester) async {
     const channel = MethodChannel('com.tekartik.sqflite');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final previous = databaseFactoryOrNull;
@@ -80,10 +80,12 @@ void main() {
           if (sql.contains('FROM ledger_categories')) return [
             for (final id in ['category-0001', 'category-0002'])
               {'id': id, 'name': 'Lessons', 'primary_label': 'Personal', 'is_builtin': 0},
+            {'id': 'category-9999', 'name': 'Lessons (1)', 'primary_label': 'Personal', 'is_builtin': 0},
           ];
           if (sql.contains('FROM ledger_accounts')) return [
             for (final id in ['account-0001', 'account-0002'])
               {'id': id, 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Bank', 'suffix': '1234'},
+            {'id': 'account-9999', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Bank - ending 1234 (1)', 'suffix': null},
           ];
         case 'update':
           if (sql.startsWith('DELETE FROM ledger_category_rules')) {
@@ -97,12 +99,17 @@ void main() {
     addTearDown(() { messenger.setMockMethodCallHandler(channel, null); databaseFactory = previous; });
     await tester.pumpWidget(const MaterialApp(home: CategoryRulesScreen()));
     await tester.pumpAndSettle();
-    expect(find.text('Lessons (ID 0001) - Bank - ending 1234 (ID 0001)'), findsOneWidget);
-    expect(find.text('Lessons (ID 0002) - Bank - ending 1234 (ID 0002)'), findsOneWidget);
-    await tester.tap(find.byTooltip('Delete approved rule for sample - Lessons (ID 0002) - Bank - ending 1234 (ID 0002)'));
+    expect(find.text('Lessons (2) - Bank - ending 1234 (2)'), findsOneWidget);
+    expect(find.text('Lessons (3) - Bank - ending 1234 (3)'), findsOneWidget);
+    for (final id in ['account-0001', 'account-0002', 'category-0001', 'category-0002']) {
+      expect(find.textContaining(id), findsNothing);
+    }
+    await tester.tap(find.byTooltip('Delete approved rule for sample - Lessons (3) - Bank - ending 1234 (3)'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Category: Lessons (ID 0002)'), findsOneWidget);
-    expect(find.textContaining('Scope: Bank - ending 1234 (ID 0002)'), findsOneWidget);
+    expect(find.textContaining('Category: Lessons (3)'), findsOneWidget);
+    expect(find.textContaining('Scope: Bank - ending 1234 (3)'), findsOneWidget);
+    expect(find.textContaining('account-0002'), findsNothing);
+    expect(find.textContaining('category-0002'), findsNothing);
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(rules.single['account_id'], 'account-0001');

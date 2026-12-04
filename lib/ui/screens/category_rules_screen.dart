@@ -7,6 +7,35 @@ import '../../core/logging/app_logger.dart';
 import '../../models/account_identity.dart';
 import '../../models/ledger_category_rule.dart';
 
+Map<String, String> _uniqueLabels(Map<String, String> labels,
+    {Set<String> reserved = const {}}) {
+  final counts = <String, int>{};
+  for (final label in labels.values) {
+    counts[label] = (counts[label] ?? 0) + 1;
+  }
+  final used = {...labels.values, ...reserved};
+  final nextOrdinals = <String, int>{};
+  final ids = labels.keys.toList()..sort();
+  final result = <String, String>{};
+  for (final id in ids) {
+    final label = labels[id]!;
+    if (counts[label] == 1 && !reserved.contains(label)) {
+      result[id] = label;
+      continue;
+    }
+    var ordinal = nextOrdinals[label] ?? 1;
+    var candidate = '$label ($ordinal)';
+    while (used.contains(candidate)) {
+      ordinal++;
+      candidate = '$label ($ordinal)';
+    }
+    used.add(candidate);
+    nextOrdinals[label] = ordinal + 1;
+    result[id] = candidate;
+  }
+  return result;
+}
+
 class CategoryRulesScreen extends StatefulWidget {
   const CategoryRulesScreen({super.key});
 
@@ -79,30 +108,23 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
         }
         final data = snapshot.data;
         if (data == null) return const Center(child: CircularProgressIndicator(semanticsLabel: 'Loading approved rules'));
-        String suffix(String id, Iterable<String> peers) {
-          String short(String value) => value.length <= 4 ? value : value.substring(value.length - 4);
-          final part = short(id);
-          return peers.where((other) => short(other) == part).length > 1 ? id : part;
-        }
-        String categoryName(String id) {
-          final category = data.categories.where((item) => item.id == id).firstOrNull;
-          if (category == null) return 'Category unavailable (ID $id)';
-          final peers = data.categories.where((item) => item.name == category.name).map((item) => item.id).toList();
-          return peers.length > 1 ? '${category.name} (ID ${suffix(id, peers)})' : category.name;
-        }
         String accountLabel(Account account) {
           final label = account.alias ?? account.institution ?? account.type.name;
           return account.suffix == null ? label : '$label - ending ${account.suffix}';
         }
-        String scopeName(String? id) {
-          if (id == null) return 'All accounts';
-          final account = data.accounts.where((item) => item.id == id).firstOrNull;
-          if (account == null) return 'Account unavailable (ID $id)';
-          final label = accountLabel(account);
-          final peers = data.accounts.where((item) => accountLabel(item) == label).map((item) => item.id).toList();
-          return peers.length > 1 || label == 'All accounts'
-              ? '$label (ID ${suffix(id, peers)})' : label;
+        final categoryLabels = {for (final category in data.categories) category.id: category.name};
+        final accountLabels = {for (final account in data.accounts) account.id: accountLabel(account)};
+        for (final rule in data.rules) {
+          categoryLabels.putIfAbsent(rule.categoryId, () => 'Category unavailable');
+          final accountId = rule.accountId;
+          if (accountId != null) {
+            accountLabels.putIfAbsent(accountId, () => 'Account unavailable');
+          }
         }
+        final categoryNames = _uniqueLabels(categoryLabels);
+        final accountNames = _uniqueLabels(accountLabels, reserved: {'All accounts'});
+        String categoryName(String id) => categoryNames[id]!;
+        String scopeName(String? id) => id == null ? 'All accounts' : accountNames[id]!;
         return ListView(padding: const EdgeInsets.all(16), children: [
           Semantics(header: true, child: Text('Approved local rules', style: Theme.of(context).textTheme.titleMedium)),
           const Text('Used for matching where supported. Rules stay on this device.'),
