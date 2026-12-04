@@ -3,7 +3,7 @@ import 'dart:ui';
 import 'core/logging/app_logger.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:sqflite/sqflite.dart' show DatabaseException;
+import 'package:sqflite/sqflite.dart' show DatabaseException, Transaction;
 import 'core/db/app_database.dart';
 import 'core/db/ledger_repository.dart';
 import 'core/db/v1_backup_snapshot.dart';
@@ -27,6 +27,7 @@ import 'modules/categories/built_in_category_catalog.dart';
 import 'modules/reports/ledger_spending_report.dart';
 import 'ui/format_ledger_money.dart';
 import 'ui/merchant_app_composition.dart';
+import 'ui/local_suggestion_eligibility.dart';
 import 'ui/screens/import_screen.dart';
 import 'ui/screens/early_backup_restore_screen.dart';
 import 'ui/screens/reports_screen.dart';
@@ -440,19 +441,31 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   ) async {
     final features = widget.merchant.features;
     final catalog = features?.catalog;
+    MerchantDetailsActions? merchantActions;
+    final localSuggestion = LocalSuggestionEligibility(
+      entry: transaction,
+      readCurrent: () => _readMerchantSnapshot(transaction.id, forLookup: true),
+      remoteConfigured: features?.lookup != null && catalog != null,
+      actions: () => merchantActions,
+    );
     final result = await showTransactionDetailsSheet(
       context,
       transaction,
       matchedTransfer: matchedTransfer,
       paymentSplit: _paymentSplitsByEntryId[transaction.id],
       merchantCatalog: catalog,
+      allowOnDeviceSuggestion: localSuggestion.allowsSuggestion,
+      allowOnDeviceSuggestionInTransaction: (executor) async =>
+          localSuggestion.allowsSnapshot(await _readMerchantSnapshot(
+            transaction.id, forLookup: true, executor: executor,
+          )),
       merchantControls: catalog == null || !widget.merchant.availability.available
           ? null
           : (categories, blocked) => MerchantTransactionControls(
               entry: transaction,
               categories: categories,
               blocked: blocked,
-              actions: MerchantDetailsActions(
+              actions: merchantActions = MerchantDetailsActions(
                 catalog: catalog,
                 builtInCategories: categories,
                 networkMerchantIds: widget.merchant.networkMerchantIds,
@@ -460,6 +473,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 lookup: features?.lookup?.lookup,
               ),
               contribution: features?.contribution,
+              onLookupOutcome: localSuggestion.recordOutcome,
               readSaved: (forLookup) =>
                   _readMerchantSnapshot(transaction.id, forLookup: forLookup),
             ),
@@ -492,25 +506,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<MerchantTransactionSnapshot?> _readMerchantSnapshot(
     String id, {
     required bool forLookup,
+    Transaction? executor,
   }) async {
-    final database = await _db.database;
-    final snapshot = await database.transaction((transaction) async {
+    Future<MerchantTransactionSnapshot?> read(Transaction transaction) async {
       final repository = LedgerRepository.inTransaction(transaction);
       final entry = (await repository.entries(ids: {id})).singleOrNull;
       if (entry == null) return null;
       return (
         entry: entry,
         approvedRules: forLookup ? await repository.categoryRules() : const <LedgerCategoryRule>[],
+        preferences: await _db.getAppPreferences(executor: transaction),
+        sourceMcc: null,
       );
-    });
-    if (snapshot == null) return null;
-    final preferences = await _db.getAppPreferences();
-    return (
-      entry: snapshot.entry,
-      approvedRules: snapshot.approvedRules,
-      preferences: preferences,
-      sourceMcc: null,
-    );
+    }
+    if (executor != null) return read(executor);
+    final database = await _db.database;
+    return database.transaction(read);
   }
 
   Future<void> _resolveDuplicate(

@@ -13,6 +13,7 @@ import 'package:expense_log_app/modules/categorisation/merchant_live_lookup.dart
 import 'package:expense_log_app/modules/merchant/merchant_details_actions.dart';
 import 'package:expense_log_app/modules/merchant/merchant_contribution_client.dart';
 import 'package:expense_log_app/ui/widgets/merchant_transaction_controls.dart';
+import 'package:expense_log_app/ui/local_suggestion_eligibility.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -244,6 +245,36 @@ void main() {
     expect(find.text('Sharing is unavailable. Check your choice in Settings.'), findsOneWidget);
     expect(requestsForToken, 0);
     expect(requests, isEmpty);
+  });
+
+  test('local proposal waits for a fresh explicit live miss only when eligible', () async {
+    final raw = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync()) as Map<String, dynamic>;
+    raw['categories'] = (raw['categories'] as List<dynamic>).skip(1).toList();
+    final installed = BuiltInCategoryCatalog.fromJsonString(jsonEncode(raw));
+    final requests = <String>[];
+    final policy = actions(requests, installedCategories: installed);
+    final entry = _entry();
+    var current = _snapshot(entry, lookup: MerchantChoice.allow);
+    final offline = LocalSuggestionEligibility(entry: entry, readCurrent: () async => current,
+      remoteConfigured: false, actions: () => null);
+    expect(await offline.allowsSuggestion(), isTrue);
+    expect(requests, isEmpty);
+    final live = LocalSuggestionEligibility(entry: entry, readCurrent: () async => current,
+      remoteConfigured: true, actions: () => policy);
+    expect(await live.allowsSuggestion(), isFalse);
+    expect(requests, isEmpty);
+    final outcome = await policy.lookupOutcome(saved: current, readCurrent: () async => current);
+    expect(outcome.status, MerchantDetailsLookupStatus.noUsableResult);
+    live.recordOutcome(outcome);
+    expect(await live.allowsSuggestion(), isTrue);
+    expect(live.allowsSnapshot(_snapshot(entry, lookup: MerchantChoice.skip)), isFalse);
+    expect(live.allowsSnapshot(_snapshot(entry, lookup: MerchantChoice.allow, rules: [
+      LedgerCategoryRule(key: _label, accountId: null, categoryId: publicId,
+        origin: LedgerCategoryRuleOrigin.userWritten),
+    ])), isFalse);
+    current = _snapshot(_entry(label: 'Different shop'), lookup: MerchantChoice.allow);
+    expect(await live.allowsSuggestion(), isFalse);
+    expect(requests, [_digest]);
   });
 
   testWidgets('a found UUID absent from the installed catalog falls back locally', (tester) async {

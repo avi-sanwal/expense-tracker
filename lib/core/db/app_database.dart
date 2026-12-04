@@ -129,8 +129,8 @@ class AppDatabase {
     return rows.single;
   }
 
-  Future<AppPreferences> getAppPreferences() async {
-    final row = await _preferencesRow(await database);
+  Future<AppPreferences> getAppPreferences({DatabaseExecutor? executor}) async {
+    final row = await _preferencesRow(executor ?? await database);
     final endpoint = TelemetryConfig.endpoint;
     return AppPreferences(
       setupCompleted: row['setup_completed'] == 1,
