@@ -14,7 +14,7 @@ typedef MerchantCategorySuggestion = ({
   MerchantMappingStatus status,
   int revision,
 });
-enum MerchantDetailsLookupStatus { ineligible, resolvedLocally, noUsableResult, found }
+enum MerchantDetailsLookupStatus { ineligible, resolvedLocally, noUsableResult, unknownCategory, found }
 
 typedef MerchantDetailsLookupOutcome = ({
   MerchantDetailsLookupStatus status,
@@ -104,6 +104,7 @@ final class MerchantDetailsActions {
 
   bool canOfferLookup(LedgerEntry entry) =>
       _lookup != null && _mccMap != null &&
+      !entry.categoryNeedsReview &&
       !entry.hasCategoryOverride && entry.effectiveCategoryId == null &&
       _admittedMerchant(entry) != null;
 
@@ -160,6 +161,13 @@ final class MerchantDetailsActions {
     final status = result.mappingStatus;
     final revision = result.revision;
     if (!stillEligible(await readCurrent())) return ineligible;
+    if (result.status == MerchantLookupStatus.unknownCategory ||
+        (result.status == MerchantLookupStatus.found && category != null &&
+         status != null && revision != null &&
+         !_publicCategories.contains(category.toLowerCase()))) {
+      return (status: MerchantDetailsLookupStatus.unknownCategory,
+        suggestion: null, evidence: evidence);
+    }
     if (result.status != MerchantLookupStatus.found || category == null ||
         !_publicCategories.contains(category.toLowerCase()) ||
         status == null || revision == null) {
@@ -214,6 +222,7 @@ Object _lookupSignature(MerchantTransactionSnapshot snapshot) {
     treatment: entry.userSelectedTreatment,
     reviewed: !entry.needsReview,
     possibleDuplicate: entry.possibleDuplicate,
+    categoryNeedsReview: entry.categoryNeedsReview,
     categoryOverride: entry.hasCategoryOverride,
     category: entry.effectiveCategoryId,
     label: entry.observation.merchantLabel,

@@ -18,7 +18,7 @@ Future<void> replaceV1Backup(
   await database.transaction((transaction) async {
     final columns = await transaction.rawQuery('PRAGMA table_info(ledger_entries)');
     final names = columns.map((column) => column['name']).toSet();
-    if (!names.containsAll({'confirmed_savings_counterparty_id', 'automatic_category_id', 'category_override'})) {
+    if (!names.containsAll({'confirmed_savings_counterparty_id', 'automatic_category_id', 'category_override', 'category_needs_review'})) {
       throw StateError('Backup restore requires the current ledger schema.');
     }
     final repository = LedgerRepository.inTransaction(transaction);

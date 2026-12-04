@@ -56,7 +56,8 @@ void main() {
               'source_reference': 'private-untyped', 'source_reference_kind': null,
               'merchant_label': merchant, 'selected_account_id': 'account-1',
               'selected_treatment': 'expense', 'selected_category_id': null,
-              'automatic_category_id': category, 'category_override': 1, 'needs_review': 0, 'possible_duplicate': 0},
+              'automatic_category_id': category, 'category_override': 0, 'category_needs_review': 1,
+              'needs_review': 0, 'possible_duplicate': 0},
             {'id': 'entry-2', 'minor_units': 25, 'currency_code': 'INR', 'currency_precision': 2,
               'source_date': '2026-12-01', 'source_date_precision': 'calendarDate', 'source': 'statement',
               'source_reference': '123456789012', 'source_reference_kind': 'impsRrn',
@@ -108,7 +109,9 @@ void main() {
     expect(backup.transfers.single.incomingId, 'entry-3');
     expect(backup.savingsCounterparties['entry-4'], 'account-2');
     expect(backup.entries.first.automaticCategoryId, category);
-    expect(backup.entries.first.hasCategoryOverride, isTrue);
+    expect(backup.entries.first.hasCategoryOverride, isFalse);
+    expect(backup.entries.first.categoryNeedsReview, isTrue);
+    expect(document['entries'][0]['category_needs_review'], isTrue);
     expect(backup.entries.first.userSelectedCategoryId, isNull);
     expect(queries, hasLength(11));
     expect(queries.every((query) => !query.contains('app_preferences') && !query.contains('analytics_queue') && !query.contains('FROM transactions')), isTrue);

@@ -167,11 +167,14 @@ Future<void> createLedgerSchema(DatabaseExecutor db) async {
     selected_category_id TEXT REFERENCES ledger_categories(id),
     automatic_category_id TEXT REFERENCES ledger_categories(id),
     category_override INTEGER NOT NULL DEFAULT 0 CHECK(category_override IN (0, 1)),
+    category_needs_review INTEGER NOT NULL DEFAULT 0 CHECK(category_needs_review IN (0, 1)),
     confirmed_amount_minor_units INTEGER,
     confirmed_currency_code TEXT,
     confirmed_currency_precision INTEGER,
     confirmed_report_date TEXT,
     CHECK(category_override = 1 OR selected_category_id IS NULL),
+    CHECK(category_needs_review = 0 OR
+      (selected_treatment IS 'expense' AND category_override = 0)),
     CHECK((minor_units IS NULL AND currency_code IS NULL AND currency_precision IS NULL)
       OR (minor_units IS NOT NULL AND currency_code IS NOT NULL AND currency_precision IS NOT NULL
         AND currency_precision BETWEEN 0 AND 4)),
@@ -376,7 +379,12 @@ class LedgerRepository {
     bool? expectedCategoryOverride,
     bool? updatedCategoryOverride,
     ({String? categoryId})? expectedAutomaticCategory,
+    bool? expectedCategoryNeedsReview,
+    bool resolveCategoryReview = false,
   }) async {
+    if (resolveCategoryReview && expectedCategoryNeedsReview == null) {
+      throw ArgumentError('Resolving category review requires its expected state.');
+    }
     if ((expectedCorrections == null) != (updatedCorrections == null)) {
       throw ArgumentError('Expected and updated corrections must be supplied together.');
     }
@@ -428,12 +436,15 @@ class LedgerRepository {
         'category_override': 1,
       'needs_review': updated.needsReview ? 1 : 0,
       'possible_duplicate': updated.possibleDuplicate ? 1 : 0,
+      if (resolveCategoryReview || (expected.treatment != updated.treatment &&
+          updated.treatment != LedgerEntryTreatment.expense)) 'category_needs_review': 0,
       if (updatedCorrections != null) ..._correctionValues(updatedCorrections),
     }, where: 'id = ? AND selected_account_id ${expected.accountId == null ? 'IS NULL' : '= ?'} '
         'AND selected_treatment ${expected.treatment == null ? 'IS NULL' : '= ?'} '
         'AND selected_category_id ${expected.categoryId == null ? 'IS NULL' : '= ?'} '
         'AND needs_review = ? AND possible_duplicate = ?'
         '${expectedCategoryOverride == null ? '' : ' AND category_override = ?'}$correctionWhere'
+        '${expectedCategoryNeedsReview == null ? '' : ' AND category_needs_review = ?'}'
         '${expectedAutomaticCategory == null ? '' : expectedAutomaticCategory.categoryId == null ? ' AND automatic_category_id IS NULL' : ' AND automatic_category_id = ?'}'
         '${changesConfirmedAmount ? unchangedPaymentAmount : ''}'
         '${changesRefundStatus ? ' AND $noRefundLinks' : ''}'
@@ -448,6 +459,7 @@ class LedgerRepository {
           expected.possibleDuplicate ? 1 : 0,
           if (expectedCategoryOverride != null) expectedCategoryOverride ? 1 : 0,
           ...expectedValues.values.where((value) => value != null),
+          if (expectedCategoryNeedsReview != null) expectedCategoryNeedsReview ? 1 : 0,
           if (expectedAutomaticCategory?.categoryId != null) expectedAutomaticCategory!.categoryId,
           if (changesConfirmedAmount && updatedAmount != null) ...[
             updatedAmount.minorUnits,
@@ -555,6 +567,13 @@ class LedgerRepository {
 
   Future<int> categoryCount() async =>
       Sqflite.firstIntValue(await _db.rawQuery('SELECT COUNT(*) FROM ledger_categories'))!;
+
+  Future<void> markCategoryNeedsReview(String id) async {
+    final changed = await _db.update('ledger_entries', {'category_needs_review': 1},
+      where: "id = ? AND selected_treatment = 'expense' AND category_override = 0",
+      whereArgs: [id]);
+    if (changed != 1) throw StateError('Category or entry has changed.');
+  }
 
   Future<void> setAutomaticCategory({required String entryId,
     required String? expectedCategoryId, required String? categoryId}) async {
@@ -792,6 +811,7 @@ class LedgerRepository {
       'selected_category_id': entry.userSelectedCategoryId,
       'automatic_category_id': entry.automaticCategoryId,
       'category_override': entry.hasCategoryOverride ? 1 : 0,
+      'category_needs_review': entry.categoryNeedsReview ? 1 : 0,
       ..._correctionValues((amount: entry.confirmedAmount, reportDate: entry.confirmedReportDate)),
     });
   }
@@ -838,6 +858,7 @@ class LedgerRepository {
         userSelectedCategoryId: row['selected_category_id'] as String?,
         automaticCategoryId: row['automatic_category_id'] as String?,
         hasCategoryOverride: row['category_override'] == 1,
+        categoryNeedsReview: row['category_needs_review'] == 1,
         needsReview: row['needs_review'] == 1,
         possibleDuplicate: row['possible_duplicate'] == 1,
         confirmedAmount: confirmedUnits == null ? null : MinorUnitMoney(

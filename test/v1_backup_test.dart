@@ -26,7 +26,7 @@ Map<String, Object?> sampleBackup() => {
       'source_reference_kind': null, 'captured_at': null,
       'merchant_label': 'Sample shop', 'selected_account_id': 'account-1',
       'selected_treatment': 'expense', 'selected_category_id': categoryId,
-      'automatic_category_id': categoryId, 'category_override': true,
+      'automatic_category_id': categoryId, 'category_override': true, 'category_needs_review': false,
       'confirmed_savings_counterparty_id': null,
       'needs_review': false, 'possible_duplicate': false,
       'confirmed_amount': null, 'confirmed_report_date': null},
@@ -45,6 +45,24 @@ Future<V1Backup> readBackup(Map<String, Object?> value) =>
     V1Backup.read(Stream.value(utf8.encode(jsonEncode(value))));
 
 void main() {
+  test('round trips category review and rejects incompatible states', () async {
+    final value = sampleBackup();
+    final entry = (value['entries'] as List).single;
+    entry['category_override'] = false;
+    entry['selected_category_id'] = null;
+    entry['category_needs_review'] = true;
+    final backup = await readBackup(value);
+    expect(backup.entries.single.categoryNeedsReview, isTrue);
+    expect((jsonDecode(backup.encode())['entries'] as List).single['category_needs_review'], isTrue);
+    entry['category_override'] = true;
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['category_override'] = false;
+    entry['selected_treatment'] = 'transfer';
+    await expectLater(readBackup(value), throwsFormatException);
+    entry['selected_treatment'] = 'expense';
+    entry['category_needs_review'] = 'true';
+    await expectLater(readBackup(value), throwsFormatException);
+  });
   test('independent concurrent reads return validated backups', () async {
     final first = sampleBackup();
     final second = sampleBackup();

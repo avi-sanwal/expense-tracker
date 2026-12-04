@@ -9,6 +9,52 @@ void main() {
   final start = DateTime.utc(2026, 2, 1);
   final end = DateTime.utc(2026, 3, 1);
 
+  test('category review keeps expense and linked refund in totals', () {
+    final expense = _entry('expense', units: -100, categoryId: 'local-category',
+      categoryNeedsReview: true);
+    final refund = _entry('refund', units: 30, treatment: LedgerEntryTreatment.refund);
+    final report = LedgerSpendingReport.forPeriod([expense, refund],
+      startDate: start, endDateExclusive: end,
+      refundLinks: const [(refundEntryId: 'refund', expenseEntryId: 'expense', componentKind: null)]);
+    expect(report.reviewEntries.map((entry) => entry.id), ['expense']);
+    expect(report.expensesByCurrency.values.single.totalMinorUnits, BigInt.from(70));
+    expect(report.expensesByCurrency.values.single.categoryTotals,
+      {'local-category': BigInt.from(70)});
+  });
+
+  test('category review combines with other reasons without repeating entries', () {
+    final splitExpense = _entry('split', units: -100, needsReview: true,
+      categoryNeedsReview: true);
+    final pending = _entry('pending-category', units: -50, possibleDuplicate: true,
+      categoryNeedsReview: true);
+    final undated = _entry('undated-category', precisionOfDate: null,
+      categoryNeedsReview: true);
+    final outside = _entry('outside', sourceDate: end, categoryNeedsReview: true);
+    final report = LedgerSpendingReport.forPeriod([splitExpense, pending, undated, outside],
+      startDate: start, endDateExclusive: end,
+      paymentSplitsByEntryId: {splitExpense.id: _split(splitExpense, {
+        LedgerPaymentComponentKind.fee: -20,
+      })});
+    expect(report.reviewEntries.map((entry) => entry.id), ['split', 'pending-category']);
+    expect(report.undatedReviewEntries.map((entry) => entry.id), ['undated-category']);
+    expect(report.unresolvedPaymentMinorUnitsByEntryId['split'], BigInt.from(-80));
+    expect(report.expensesByCurrency.values.single.totalMinorUnits, BigInt.from(20));
+  });
+
+  test('category review does not override duplicate or transfer eligibility', () {
+    final report = LedgerSpendingReport.forPeriod([
+      _entry('original'),
+      _entry('duplicate', categoryNeedsReview: true),
+      _entry('outgoing', treatment: LedgerEntryTreatment.transfer, categoryNeedsReview: true),
+      _entry('incoming', units: 10, treatment: LedgerEntryTreatment.transfer),
+    ], startDate: start, endDateExclusive: end,
+      duplicateReviews: const [(candidateEntryId: 'duplicate', originalEntryId: 'original',
+        decision: DuplicateReviewDecision.duplicate)],
+      transferLinks: const [(outgoingEntryId: 'outgoing', incomingEntryId: 'incoming')]);
+    expect(report.reviewEntries, isEmpty);
+    expect(report.expensesByCurrency.values.single.totalMinorUnits, BigInt.from(10));
+  });
+
   test('sums exact expenses by currency, precision and category UUID', () {
     const categoryId = '8fdffa6a-2e06-4ecd-8d8c-1fe52608672a';
     final report = LedgerSpendingReport.forPeriod([
@@ -245,6 +291,7 @@ LedgerEntry _entry(
   String? categoryId,
   bool possibleDuplicate = false,
   bool needsReview = false,
+  bool categoryNeedsReview = false,
   LedgerEntryTreatment? treatment = LedgerEntryTreatment.expense,
   DateTime? sourceDate,
   DateTime? capturedAt,
@@ -267,6 +314,7 @@ LedgerEntry _entry(
     ),
     possibleDuplicate: possibleDuplicate,
     needsReview: needsReview,
+    categoryNeedsReview: categoryNeedsReview,
     userSelectedTreatment: treatment,
     userSelectedCategoryId: categoryId,
     confirmedReportDate: confirmedDate,

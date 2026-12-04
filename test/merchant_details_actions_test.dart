@@ -276,7 +276,7 @@ void main() {
     expect(requests, [_digest]);
   });
 
-  testWidgets('a found UUID absent from the installed catalog falls back locally', (tester) async {
+  testWidgets('an unavailable live category asks for local review and blocks the model', (tester) async {
     final rawCatalog = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync())
         as Map<String, dynamic>;
     rawCatalog['categories'] = (rawCatalog['categories'] as List<dynamic>).skip(1).toList();
@@ -286,30 +286,97 @@ void main() {
     final saved = _snapshot(entry, lookup: MerchantChoice.allow);
     final policy = actions(requests, installedCategories: installedCategories);
     final result = await policy.lookupOutcome(saved: saved, readCurrent: () async => saved);
-    expect(result.status, MerchantDetailsLookupStatus.noUsableResult);
+    expect(result.status, MerchantDetailsLookupStatus.unknownCategory);
     expect(result.suggestion, isNull);
     expect(requests, [_digest]);
     requests.clear();
 
     final outcomes = <MerchantDetailsLookupOutcome>[];
+    final marking = Completer<bool>();
+    var markCalls = 0;
+    final modelGate = LocalSuggestionEligibility(entry: entry, readCurrent: () async => saved,
+      remoteConfigured: true, actions: () => policy);
+    modelGate.recordOutcome((status: MerchantDetailsLookupStatus.noUsableResult,
+      suggestion: null, evidence: result.evidence));
+    expect(await modelGate.allowsSuggestion(), isTrue);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: policy, categories: installedCategories,
       readSaved: (forLookup) async => saved,
-      onLookupOutcome: outcomes.add,
+      markUnknownCategoryForReview: (evidence) {
+        expect(evidence.matches(saved), isTrue);
+        markCalls++;
+        return marking.future;
+      },
+      onLookupOutcome: (outcome) { outcomes.add(outcome); modelGate.recordOutcome(outcome); },
     ))));
     expect(outcomes, isEmpty);
     await tester.tap(find.text('Look up merchant category'));
+    for (var i = 0; i < 20 && markCalls == 0; i++) {
+      await tester.pump();
+    }
+    expect(markCalls, 1);
+    expect(outcomes.single.status, MerchantDetailsLookupStatus.unknownCategory);
+    expect(await modelGate.allowsSuggestion(), isFalse);
+    expect(find.textContaining('Review category:'), findsNothing);
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(
+      OutlinedButton, 'Look up merchant category')).onPressed, isNull);
+    marking.complete(true);
     await tester.pumpAndSettle();
     expect(requests, [_digest]);
-    expect(outcomes.single.status, MerchantDetailsLookupStatus.noUsableResult);
+    expect(outcomes.single.status, MerchantDetailsLookupStatus.unknownCategory);
+    expect(await modelGate.allowsSuggestion(), isFalse);
     final evidence = outcomes.single.evidence!;
     expect(evidence.matches(saved), isTrue);
     expect(evidence.matches(_snapshot(entry, lookup: MerchantChoice.skip)), isFalse);
     expect(evidence.matches(_snapshot(_entry(categoryId: 'private-category', override: true),
         lookup: MerchantChoice.allow)), isFalse);
     expect(sameLookupEvidence(_snapshot(entry), _snapshot(entry)), isTrue);
-    expect(find.textContaining('Keep the saved category or choose one locally.'), findsOneWidget);
+    final guidance = find.textContaining('Choose a category using the Category control above.');
+    expect(guidance, findsOneWidget);
+    final liveRegion = find.ancestor(of: guidance, matching: find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.liveRegion == true,
+    ));
+    expect(liveRegion, findsOneWidget);
     expect(find.textContaining('Suggested category:'), findsNothing);
+  });
+
+  testWidgets('a stale lookup choice cannot mark an unknown category for review', (tester) async {
+    final rawCatalog = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync())
+        as Map<String, dynamic>;
+    rawCatalog['categories'] = (rawCatalog['categories'] as List<dynamic>).skip(1).toList();
+    final installedCategories = BuiltInCategoryCatalog.fromJsonString(jsonEncode(rawCatalog));
+    final requests = <String>[];
+    final entry = _entry();
+    final saved = _snapshot(entry, lookup: MerchantChoice.allow);
+    final policy = actions(requests, installedCategories: installedCategories);
+    final modelGate = LocalSuggestionEligibility(entry: entry, readCurrent: () async => saved,
+      remoteConfigured: true, actions: () => policy);
+    var durableReview = false;
+    var markCalls = 0;
+    final outcomes = <MerchantDetailsLookupOutcome>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
+      entry: entry, actions: policy,
+      categories: installedCategories,
+      readSaved: (_) async => saved,
+      markUnknownCategoryForReview: (evidence) async {
+        markCalls++;
+        final current = _snapshot(entry, lookup: MerchantChoice.skip);
+        if (!evidence.matches(current)) return false;
+        durableReview = true;
+        return true;
+      },
+      onLookupOutcome: (outcome) { outcomes.add(outcome); modelGate.recordOutcome(outcome); },
+    ))));
+    await tester.tap(find.text('Look up merchant category'));
+    await tester.pumpAndSettle();
+    expect(requests, [_digest]);
+    expect(markCalls, 1);
+    expect(durableReview, isFalse);
+    expect(outcomes.single.status, MerchantDetailsLookupStatus.unknownCategory);
+    expect(await modelGate.allowsSuggestion(), isFalse);
+    expect(find.textContaining('Review category:'), findsNothing);
+    expect(find.text('Could not mark this expense for category review. Reopen details and try again.'),
+        findsOneWidget);
   });
 }
 

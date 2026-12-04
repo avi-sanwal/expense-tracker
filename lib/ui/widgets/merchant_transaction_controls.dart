@@ -20,6 +20,7 @@ final class MerchantTransactionControls extends StatefulWidget {
     this.contribution,
     this.blocked = false,
     this.onLookupOutcome,
+    this.markUnknownCategoryForReview,
   });
 
   final LedgerEntry entry;
@@ -29,6 +30,7 @@ final class MerchantTransactionControls extends StatefulWidget {
   final MerchantContributionClient? contribution;
   final bool blocked;
   final ValueChanged<MerchantDetailsLookupOutcome>? onLookupOutcome;
+  final Future<bool> Function(MerchantLookupEvidence)? markUnknownCategoryForReview;
 
   @override
   State<MerchantTransactionControls> createState() => _MerchantTransactionControlsState();
@@ -79,6 +81,28 @@ final class _MerchantTransactionControlsState extends State<MerchantTransactionC
       },
     );
     if (!mounted || widget.blocked) return;
+    if (outcome.status == MerchantDetailsLookupStatus.unknownCategory) {
+      widget.onLookupOutcome?.call(outcome);
+      final evidence = outcome.evidence;
+      final mark = widget.markUnknownCategoryForReview;
+      bool marked = false;
+      if (evidence != null && mark != null) {
+        try {
+          marked = await mark(evidence);
+        } on DatabaseException {
+          marked = false;
+        } on StateError {
+          marked = false;
+        }
+      }
+      if (!mounted) return;
+      if (!marked) {
+        _show('Could not mark this expense for category review. Reopen details and try again.');
+        return;
+      }
+      _show('Review category: this merchant category is not available in this app version. Choose a category using the Category control above.');
+      return;
+    }
     widget.onLookupOutcome?.call(outcome);
     final suggestion = outcome.suggestion;
     final name = suggestion == null ? null : widget.categories.categories.where(
