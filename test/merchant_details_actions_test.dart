@@ -276,7 +276,7 @@ void main() {
     expect(requests, [_digest]);
   });
 
-  testWidgets('a found UUID absent from the installed catalog falls back locally', (tester) async {
+  testWidgets('an unavailable live category asks for local review and blocks the model', (tester) async {
     final rawCatalog = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync())
         as Map<String, dynamic>;
     rawCatalog['categories'] = (rawCatalog['categories'] as List<dynamic>).skip(1).toList();
@@ -286,29 +286,38 @@ void main() {
     final saved = _snapshot(entry, lookup: MerchantChoice.allow);
     final policy = actions(requests, installedCategories: installedCategories);
     final result = await policy.lookupOutcome(saved: saved, readCurrent: () async => saved);
-    expect(result.status, MerchantDetailsLookupStatus.noUsableResult);
+    expect(result.status, MerchantDetailsLookupStatus.unknownCategory);
     expect(result.suggestion, isNull);
     expect(requests, [_digest]);
     requests.clear();
 
     final outcomes = <MerchantDetailsLookupOutcome>[];
+    final modelGate = LocalSuggestionEligibility(entry: entry, readCurrent: () async => saved,
+      remoteConfigured: true, actions: () => policy);
+    expect(await modelGate.allowsSuggestion(), isFalse);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MerchantTransactionControls(
       entry: entry, actions: policy, categories: installedCategories,
       readSaved: (forLookup) async => saved,
-      onLookupOutcome: outcomes.add,
+      onLookupOutcome: (outcome) { outcomes.add(outcome); modelGate.recordOutcome(outcome); },
     ))));
     expect(outcomes, isEmpty);
     await tester.tap(find.text('Look up merchant category'));
     await tester.pumpAndSettle();
     expect(requests, [_digest]);
-    expect(outcomes.single.status, MerchantDetailsLookupStatus.noUsableResult);
+    expect(outcomes.single.status, MerchantDetailsLookupStatus.unknownCategory);
+    expect(await modelGate.allowsSuggestion(), isFalse);
     final evidence = outcomes.single.evidence!;
     expect(evidence.matches(saved), isTrue);
     expect(evidence.matches(_snapshot(entry, lookup: MerchantChoice.skip)), isFalse);
     expect(evidence.matches(_snapshot(_entry(categoryId: 'private-category', override: true),
         lookup: MerchantChoice.allow)), isFalse);
     expect(sameLookupEvidence(_snapshot(entry), _snapshot(entry)), isTrue);
-    expect(find.textContaining('Keep the saved category or choose one locally.'), findsOneWidget);
+    final guidance = find.textContaining('Choose a category using the Category control above.');
+    expect(guidance, findsOneWidget);
+    final liveRegion = find.ancestor(of: guidance, matching: find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.liveRegion == true,
+    ));
+    expect(liveRegion, findsOneWidget);
     expect(find.textContaining('Suggested category:'), findsNothing);
   });
 }

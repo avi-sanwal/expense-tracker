@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import '../categories/built_in_category_catalog.dart';
 import 'bundled_merchant_catalog.dart';
 
-enum MerchantLookupStatus { disabled, miss, unavailable, found }
+enum MerchantLookupStatus { disabled, miss, unavailable, unknownCategory, found }
 enum MerchantMappingStatus { accepted, verified }
 
 final class MerchantLookupResult {
@@ -87,9 +87,12 @@ final class MerchantLiveLookup {
       'verified' => MerchantMappingStatus.verified,
       _ => null,
     };
-    if (category is! String || !_uuid.hasMatch(category) || !_categories.contains(category) ||
+    if (category is! String || !_uuid.hasMatch(category) ||
         revision is! int || revision <= 0 || revision > 9007199254740991 || mapping == null) {
       return _unavailable;
+    }
+    if (!_categories.contains(category)) {
+      return const MerchantLookupResult._(MerchantLookupStatus.unknownCategory);
     }
     return MerchantLookupResult._(MerchantLookupStatus.found,
       categoryId: category, mappingStatus: mapping, revision: revision);

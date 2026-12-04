@@ -77,12 +77,12 @@ void main() {
     expect(client.closed, isTrue);
   });
 
-  test('miss is distinct; malformed, unrecognized and oversized responses are unavailable', () async {
+  test('miss and unrecognized categories are distinct; malformed and oversized responses are unavailable', () async {
     for (final entry in <(int, String, MerchantLookupStatus)>[
       (404, '{"error":"not found"}', MerchantLookupStatus.miss),
       (503, '{}', MerchantLookupStatus.unavailable),
       (302, '{}', MerchantLookupStatus.unavailable),
-      (200, '{"categoryId":"11111111-1111-4111-8111-111111111111","status":"accepted","revision":1}', MerchantLookupStatus.unavailable),
+      (200, '{"categoryId":"11111111-1111-4111-8111-111111111111","status":"accepted","revision":1}', MerchantLookupStatus.unknownCategory),
       (200, jsonEncode({'categoryId': categoryId, 'status': 'proposed', 'revision': 1}), MerchantLookupStatus.unavailable),
       (200, jsonEncode({'categoryId': categoryId, 'status': 'verified', 'revision': 0}), MerchantLookupStatus.unavailable),
       (200, 'x' * 4097, MerchantLookupStatus.unavailable),
