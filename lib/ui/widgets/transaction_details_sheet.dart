@@ -45,6 +45,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   BundledMerchantCatalog? merchantCatalog,
   OfflineModelService? offlineModel,
   Future<bool> Function()? allowOnDeviceSuggestion,
+  Future<bool> Function(Transaction)? allowOnDeviceSuggestionInTransaction,
   Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls,
 }) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
@@ -59,6 +60,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
     merchantCatalog: merchantCatalog,
     offlineModel: offlineModel,
     allowOnDeviceSuggestion: allowOnDeviceSuggestion,
+    allowOnDeviceSuggestionInTransaction: allowOnDeviceSuggestionInTransaction,
     merchantControls: merchantControls,
   ),
 );
@@ -71,6 +73,7 @@ class _TransactionDetailsSheet extends StatefulWidget {
     this.merchantCatalog,
     this.offlineModel,
     this.allowOnDeviceSuggestion,
+    this.allowOnDeviceSuggestionInTransaction,
     this.merchantControls,
   });
   final LedgerEntry transaction;
@@ -80,6 +83,7 @@ class _TransactionDetailsSheet extends StatefulWidget {
   final BundledMerchantCatalog? merchantCatalog;
   final OfflineModelService? offlineModel;
   final Future<bool> Function()? allowOnDeviceSuggestion;
+  final Future<bool> Function(Transaction)? allowOnDeviceSuggestionInTransaction;
   final Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls;
 
   @override
@@ -662,14 +666,6 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
     }
     setState(() { _busy = true; _error = null; });
     try {
-      if (_appliedLocalSuggestion && (widget.allowOnDeviceSuggestion == null ||
-          !await widget.allowOnDeviceSuggestion!())) {
-        if (mounted) setState(() {
-          _busy = false;
-          _error = 'The saved expense or lookup choice changed. Reopen its details.';
-        });
-        return;
-      }
       final database = await AppDatabase.instance.database;
       Future<void> saveSelections(LedgerRepository repository) => repository.updateSelections(
         id: widget.transaction.id,
@@ -689,7 +685,15 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         ),
       );
       final merchant = widget.transaction.observation.merchantLabel;
-      if (_treatment == LedgerEntryTreatment.expense &&
+      if (_appliedLocalSuggestion) {
+        await database.transaction((transaction) async {
+          final check = widget.allowOnDeviceSuggestionInTransaction;
+          if (check == null || !await check(transaction)) {
+            throw StateError('Suggestion is no longer eligible.');
+          }
+          await saveSelections(LedgerRepository.inTransaction(transaction));
+        });
+      } else if (_treatment == LedgerEntryTreatment.expense &&
           widget.transaction.userSelectedTreatment != LedgerEntryTreatment.expense &&
           widget.transaction.automaticCategoryId == null && merchant != null) {
         await database.transaction((transaction) async {

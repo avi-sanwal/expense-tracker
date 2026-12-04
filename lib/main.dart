@@ -3,7 +3,7 @@ import 'dart:ui';
 import 'core/logging/app_logger.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:sqflite/sqflite.dart' show DatabaseException;
+import 'package:sqflite/sqflite.dart' show DatabaseException, Transaction;
 import 'core/db/app_database.dart';
 import 'core/db/ledger_repository.dart';
 import 'core/db/v1_backup_snapshot.dart';
@@ -455,6 +455,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       paymentSplit: _paymentSplitsByEntryId[transaction.id],
       merchantCatalog: catalog,
       allowOnDeviceSuggestion: localSuggestion.allowsSuggestion,
+      allowOnDeviceSuggestionInTransaction: (executor) async =>
+          localSuggestion.allowsSnapshot(await _readMerchantSnapshot(
+            transaction.id, forLookup: true, executor: executor,
+          )),
       merchantControls: catalog == null || !widget.merchant.availability.available
           ? null
           : (categories, blocked) => MerchantTransactionControls(
@@ -502,25 +506,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<MerchantTransactionSnapshot?> _readMerchantSnapshot(
     String id, {
     required bool forLookup,
+    Transaction? executor,
   }) async {
-    final database = await _db.database;
-    final snapshot = await database.transaction((transaction) async {
+    Future<MerchantTransactionSnapshot?> read(Transaction transaction) async {
       final repository = LedgerRepository.inTransaction(transaction);
       final entry = (await repository.entries(ids: {id})).singleOrNull;
       if (entry == null) return null;
       return (
         entry: entry,
         approvedRules: forLookup ? await repository.categoryRules() : const <LedgerCategoryRule>[],
+        preferences: await _db.getAppPreferences(executor: transaction),
+        sourceMcc: null,
       );
-    });
-    if (snapshot == null) return null;
-    final preferences = await _db.getAppPreferences();
-    return (
-      entry: snapshot.entry,
-      approvedRules: snapshot.approvedRules,
-      preferences: preferences,
-      sourceMcc: null,
-    );
+    }
+    if (executor != null) return read(executor);
+    final database = await _db.database;
+    return database.transaction(read);
   }
 
   Future<void> _resolveDuplicate(

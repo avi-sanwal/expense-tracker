@@ -267,6 +267,11 @@ void main() {
     expect(outcome.status, MerchantDetailsLookupStatus.noUsableResult);
     live.recordOutcome(outcome);
     expect(await live.allowsSuggestion(), isTrue);
+    expect(live.allowsSnapshot(_snapshot(entry, lookup: MerchantChoice.skip)), isFalse);
+    expect(live.allowsSnapshot(_snapshot(entry, lookup: MerchantChoice.allow, rules: [
+      LedgerCategoryRule(key: _label, accountId: null, categoryId: publicId,
+        origin: LedgerCategoryRuleOrigin.userWritten),
+    ])), isFalse);
     current = _snapshot(_entry(label: 'Different shop'), lookup: MerchantChoice.allow);
     expect(await live.allowsSuggestion(), isFalse);
     expect(requests, [_digest]);

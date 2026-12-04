@@ -24,6 +24,10 @@ final class LocalSuggestionEligibility {
 
   Future<bool> allowsSuggestion() async {
     final current = await readCurrent();
+    return allowsSnapshot(current);
+  }
+
+  bool allowsSnapshot(MerchantTransactionSnapshot? current) {
     if (current == null) return false;
     _baseline ??= (
       entry: entry,

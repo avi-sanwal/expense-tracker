@@ -33,6 +33,7 @@ void main() {
     var storedOverride = 0;
     String? storedAutomaticCategory;
     var lookupReady = false;
+    var transactionalReads = 0;
     var expectModelGuard = true;
     String? expectedCategory = catalog.categories.first.uuid;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -42,9 +43,16 @@ void main() {
       switch (call.method) {
         case 'getDatabasesPath': return '/sample';
         case 'openDatabase': return {'id': 1};
-        case 'execute': return null;
+        case 'execute':
+          if (sql.startsWith('BEGIN')) return {'transactionId': 1};
+          return null;
         case 'query':
           if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM app_preferences') || sql.contains('FROM ledger_category_rules')) {
+            expect(args['transactionId'], 1);
+            transactionalReads++;
+            return <Map<String, Object?>>[];
+          }
           if (sql.contains('FROM ledger_categories')) return [
             for (final category in catalog.categories)
               {'id': category.uuid, 'name': category.primaryName, 'primary_label': category.primaryLabel,
@@ -86,7 +94,12 @@ void main() {
         provenance: const LedgerEntryProvenance(source: LedgerEntrySource.manual)));
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
       TextButton(onPressed: () => showTransactionDetailsSheet(context, entry, offlineModel: model,
-        allowOnDeviceSuggestion: () async => lookupReady), child: const Text('Open'))))));
+        allowOnDeviceSuggestion: () async => lookupReady,
+        allowOnDeviceSuggestionInTransaction: (transaction) async {
+          await transaction.query('app_preferences');
+          await transaction.query('ledger_category_rules');
+          return lookupReady;
+        }), child: const Text('Open'))))));
     Future<void> tapVisible(String label) async {
       final finder = find.text(label);
       await tester.ensureVisible(finder);
@@ -105,6 +118,12 @@ void main() {
     await tapVisible('Apply');
     expect(writes, 0);
     expect(find.text('Category: ${catalog.categories.first.primaryName}'), findsOneWidget);
+    lookupReady = false;
+    await tapVisible('Save changes');
+    expect(writes, 0);
+    expect(transactionalReads, 2);
+    expect(find.text('This transaction changed. Close and reopen its details.'), findsOneWidget);
+    lookupReady = true;
     storedAutomaticCategory = catalog.categories.last.uuid;
     await tapVisible('Save changes');
     expect(find.text('This transaction changed. Close and reopen its details.'), findsOneWidget);
