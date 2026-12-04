@@ -38,6 +38,7 @@ void main() {
     String mode = 'single',
     String? verifiedCategory,
     MerchantMappingStatus status = MerchantMappingStatus.accepted,
+    int responseCode = 200,
     Future<void> Function()? beforeResponse,
     BuiltInCategoryCatalog? installedCategories,
   }) {
@@ -61,6 +62,7 @@ void main() {
       createClient: () => MockClient((request) async {
         requests.add(request.body);
         if (beforeResponse != null) await beforeResponse();
+        if (responseCode == 404) return http.Response('', 404);
         return http.Response(jsonEncode({
           'categoryId': publicId, 'status': status.name, 'revision': 2,
         }), 200);
@@ -248,11 +250,8 @@ void main() {
   });
 
   test('local proposal waits for a fresh explicit live miss only when eligible', () async {
-    final raw = jsonDecode(File(BuiltInCategoryCatalog.assetPath).readAsStringSync()) as Map<String, dynamic>;
-    raw['categories'] = (raw['categories'] as List<dynamic>).skip(1).toList();
-    final installed = BuiltInCategoryCatalog.fromJsonString(jsonEncode(raw));
     final requests = <String>[];
-    final policy = actions(requests, installedCategories: installed);
+    final policy = actions(requests, responseCode: 404);
     final entry = _entry();
     var current = _snapshot(entry, lookup: MerchantChoice.allow);
     final offline = LocalSuggestionEligibility(entry: entry, readCurrent: () async => current,
