@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../core/db/app_database.dart';
+import '../../core/db/v1_backup_snapshot.dart';
+import '../../core/backup/v1_backup_files.dart';
 import '../../core/logging/app_logger.dart';
 import '../../modules/ai_advisor/ai_advisor_service.dart';
 import '../widgets/notification_setup.dart';
@@ -18,6 +20,7 @@ class SettingsScreen extends StatefulWidget {
   final Future<void> Function(bool enabled)? onTelemetryChanged;
   final VoidCallback onUpdated;
   final MerchantFeaturesAvailability merchantAvailability;
+  final Future<bool> Function()? onSaveBackup;
 
   const SettingsScreen({
     super.key,
@@ -28,6 +31,7 @@ class SettingsScreen extends StatefulWidget {
     this.telemetryRecipient,
     this.onTelemetryChanged,
     this.merchantAvailability = const MerchantFeaturesAvailability(),
+    this.onSaveBackup,
   });
 
   @override
@@ -40,6 +44,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _geminiCtrl = TextEditingController();
   final _openaiCtrl = TextEditingController();
   bool _savingTelemetry = false;
+  bool _savingBackup = false;
+
+  Future<void> _saveBackup() async {
+    final save = widget.onSaveBackup;
+    if (save == null || _savingBackup) return;
+    setState(() => _savingBackup = true);
+    try {
+      if (await save()) _showSettingsMessage('Backup saved.');
+    } on BackupFileUnavailable {
+      _backupFailed();
+    } on V1BackupSnapshotRefused {
+      _backupFailed();
+    } on DatabaseException {
+      _backupFailed();
+    } on FormatException {
+      _backupFailed();
+    } on StateError {
+      _backupFailed();
+    } on ArgumentError {
+      _backupFailed();
+    } finally {
+      if (mounted) setState(() => _savingBackup = false);
+    }
+  }
+
+  void _backupFailed() {
+    AppLogger.error('SettingsScreen', 'Could not save backup.');
+    _showSettingsMessage('Could not save the backup. Please try again.');
+  }
 
   String _targetText(double value) =>
       value % 1 == 0 ? value.toStringAsFixed(0) : value.toString();
@@ -330,19 +363,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const Text('Local backup', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
-                const Text(
-                  'Backup and restore are unavailable while support for the new ledger is being prepared.',
-                ),
+                Text(widget.onSaveBackup == null
+                    ? 'Backup and restore are unavailable while support for the new ledger is being prepared.'
+                    : 'Backup files are not encrypted. Choose a safe place to save them. Restore is available during setup.'),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: null,
+                  onPressed: widget.onSaveBackup == null || _savingBackup ? null : _saveBackup,
                   icon: const Icon(Icons.download),
-                  label: const Text('Save backup file'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: null,
-                  icon: const Icon(Icons.restore),
-                  label: const Text('Restore from backup'),
+                  label: _savingBackup
+                      ? Semantics(liveRegion: true, child: const Text('Saving backup file...'))
+                      : const Text('Save backup file'),
                 ),
                 const Divider(height: 24),
                 OutlinedButton.icon(

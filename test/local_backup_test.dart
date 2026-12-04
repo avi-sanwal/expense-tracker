@@ -220,13 +220,9 @@ void main() {
     await tester.scrollUntilVisible(save, 250, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(tester.widget<OutlinedButton>(save).onPressed, isNull);
-    final restore = find.widgetWithText(OutlinedButton, 'Restore from backup');
-    await tester.ensureVisible(restore);
-    await tester.pumpAndSettle();
-    expect(tester.widget<OutlinedButton>(restore).onPressed, isNull);
+    expect(find.widgetWithText(OutlinedButton, 'Restore from backup'), findsNothing);
     expect(find.textContaining('Backup and restore are unavailable'), findsOneWidget);
     await tester.tap(save, warnIfMissed: false);
-    await tester.tap(restore, warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(picker.savedBytes, isNull);
     expect(picker.pickCount, 0);

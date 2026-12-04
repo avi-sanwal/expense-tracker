@@ -6,6 +6,10 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'core/db/app_database.dart';
 import 'core/db/ledger_repository.dart';
+import 'core/db/v1_backup_snapshot.dart';
+import 'core/db/v1_backup_restore.dart';
+import 'core/backup/v1_backup_files.dart';
+import 'core/backup/restore_coordinator.dart';
 import 'core/telemetry_config.dart';
 import 'models/account_identity.dart';
 import 'models/app_preferences.dart';
@@ -17,9 +21,11 @@ import 'modules/analytics/analytics_service.dart';
 import 'modules/categorisation/heuristic_categoriser.dart';
 import 'modules/ingestion/alert_parser.dart';
 import 'modules/ingestion/statement_reconciliation.dart';
+import 'modules/categories/built_in_category_catalog.dart';
 import 'modules/reports/ledger_spending_report.dart';
 import 'ui/format_ledger_money.dart';
 import 'ui/screens/import_screen.dart';
+import 'ui/screens/early_backup_restore_screen.dart';
 import 'ui/screens/reports_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/setup_screen.dart';
@@ -69,6 +75,68 @@ class _AppStartup extends StatefulWidget {
 class _AppStartupState extends State<_AppStartup> {
   late Future<_StartupData> _startup = _load();
   bool _openReviewAfterSetup = false;
+  bool _openingBackup = false;
+
+  Future<void> _restoreBackup() async {
+    if (_openingBackup) return;
+    setState(() => _openingBackup = true);
+    try {
+      final catalog = await BuiltInCategoryCatalog.loadFromAsset();
+      final database = await AppDatabase.instance.database;
+      _StartupData? restoredSnapshot;
+      var dataReplaced = false;
+      final coordinator = RestoreCoordinator(
+        catalog: catalog,
+        pauseNotifications: () async {},
+        pauseTelemetry: () async {},
+        clearSelectedApps: () => AlertParser.setNotificationApps({}),
+        replace: (backup) async {
+          await replaceV1Backup(database, backup, catalog);
+          dataReplaced = true;
+        },
+        reload: () async { restoredSnapshot = await _load(); },
+        resume: ({required selectionClearAttempted, required selectionCleared,
+          required dataReplaced, required reloadSucceeded}) async {},
+      );
+      if (!mounted) return;
+      final restored = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => EarlyBackupRestoreScreen(
+          catalog: catalog,
+          chooseBackup: const V1BackupFiles(chooseStream: chooseAndroidBackup).choose,
+          coordinator: coordinator,
+        ),
+      ));
+      if (!mounted || !dataReplaced) return;
+      _openReviewAfterSetup = false;
+      final verified = restoredSnapshot;
+      if (verified == null) {
+        _reloadSettings();
+      } else {
+        final ready = Future.value(verified);
+        setState(() { _startup = ready; });
+      }
+      if (restored == true && verified != null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Backup restored. Notification app selection was cleared.')));
+      }
+    } on DatabaseException {
+      _showRestoreUnavailable();
+    } on FormatException {
+      _showRestoreUnavailable();
+    } on FlutterError {
+      _showRestoreUnavailable();
+    } on StateError {
+      _showRestoreUnavailable();
+    } finally {
+      if (mounted) setState(() => _openingBackup = false);
+    }
+  }
+
+  void _showRestoreUnavailable() {
+    AppLogger.error('AppStartup', 'Could not prepare backup restore.');
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Could not prepare restore. Please try again.')));
+  }
 
   Future<_StartupData> _load() async {
     final db = AppDatabase.instance;
@@ -173,6 +241,8 @@ class _AppStartupState extends State<_AppStartup> {
           onProgress: AppDatabase.instance.saveSetupProgress,
           onFinish: _finishSetup,
           hasReviewItems: _hasReviewItems,
+          onRestoreBackup: _openingBackup ? null : _restoreBackup,
+          restoreBusy: _openingBackup,
           onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) =>
               _finishSetup(monthlyLimit: monthlyLimit, yearlyLimit: yearlyLimit,
                   telemetryEnabled: telemetryEnabled, openReview: true),
@@ -787,6 +857,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         telemetryEnabled: _telemetryEnabled,
         telemetryRecipient: TelemetryConfig.endpoint?.host,
         onTelemetryChanged: _setTelemetryEnabled,
+        onSaveBackup: () async {
+          final backup = await readV1BackupSnapshot(await _db.database);
+          return const V1BackupFiles(chooseStream: chooseAndroidBackup).save(backup);
+        },
         onUpdated: _reload,
       ),
     ];

@@ -34,6 +34,8 @@ class SetupScreen extends StatefulWidget {
     required this.onFinish,
     this.onFinishAndReview,
     this.hasReviewItems,
+    this.onRestoreBackup,
+    this.restoreBusy = false,
     required this.onProgress,
     this.initialStep = SetupStep.welcome,
     this.initialAssistanceChoice,
@@ -47,6 +49,8 @@ class SetupScreen extends StatefulWidget {
   final SetupCompletion onFinish;
   final SetupCompletion? onFinishAndReview;
   final Future<bool> Function()? hasReviewItems;
+  final Future<void> Function()? onRestoreBackup;
+  final bool restoreBusy;
   final SetupProgress onProgress;
   final SetupStep initialStep;
   final AssistanceChoice? initialAssistanceChoice;
@@ -401,8 +405,10 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return PopScope(
-      canPop: !_saving,
-      child: Scaffold(
+      canPop: !_saving && !widget.restoreBusy,
+      child: AbsorbPointer(
+        absorbing: widget.restoreBusy,
+        child: Scaffold(
         appBar: AppBar(title: const Text('Set up Expense Log')),
         body: SafeArea(
           child: Align(
@@ -453,6 +459,12 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       ),
                     ],
                     const SizedBox(height: 20),
+                    if (_step == SetupStep.welcome)
+                      OutlinedButton(
+                        onPressed: _saving || widget.onRestoreBackup == null
+                            ? null : widget.onRestoreBackup,
+                        child: const Text('Restore from backup'),
+                      ),
                     FilledButton(
                       onPressed: _saving ? null : switch (_step) {
                         SetupStep.welcome => () => _move(SetupStep.notifications),
@@ -490,10 +502,23 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       onPressed: _saving ? null : () => _finish(useExistingLimits: true),
                       child: const Text('Skip setup'),
                     ),
-                    if (_step == SetupStep.options && (_checkingReview || _reviewCheckFailed))
-                      Semantics(liveRegion: true, child: Text(_checkingReview
-                          ? 'Checking for entries to review...'
-                          : 'Could not check Review. You can review entries later.')),
+                    if (_step == SetupStep.options && widget.hasReviewItems != null)
+                      Semantics(
+                        container: true,
+                        liveRegion: true,
+                        label: _checkingReview
+                            ? 'Checking for entries to review...'
+                            : _reviewCheckFailed
+                                ? 'Could not check Review. You can review entries later.'
+                                : _reviewAvailable
+                                    ? 'Entries are ready to review.'
+                                    : 'No entries need review.',
+                        child: _checkingReview || _reviewCheckFailed
+                            ? ExcludeSemantics(child: Text(_checkingReview
+                                ? 'Checking for entries to review...'
+                                : 'Could not check Review. You can review entries later.'))
+                            : const SizedBox(width: 1, height: 1),
+                      ),
                     if (_step == SetupStep.options && _reviewAvailable && widget.onFinishAndReview != null)
                       OutlinedButton(
                         onPressed: _saving ? null : () => _finish(useExistingLimits: false, review: true),
@@ -509,6 +534,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
+        ),
         ),
       ),
     );
