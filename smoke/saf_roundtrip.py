@@ -190,7 +190,7 @@ def main():
     # Skip setup is only acted upon after the restore route has returned.
     tap_when_enabled('Skip setup')
     smoke.find('SampleShop')
-    tap('Reports')
+    tap_navigation_tab('Reports')
     smoke.find('123.45')
     print('PASS: synthetic backup restored through DocumentsUI and visible in Reports')
     smoke.adb('shell', 'rm', '-f', DOCUMENT)
