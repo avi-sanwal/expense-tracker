@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:expense_log_app/main.dart';
+import 'package:expense_log_app/ui/screens/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -173,6 +174,17 @@ void main() {
     expect(lookup, isNull);
     expect(sharing, isNull);
     expect(find.text('Welcome to Expense Log'), findsOneWidget);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 100; i++) {
+        final setup = find.byType(SetupScreen);
+        if (setup.evaluate().isNotEmpty && !tester.widget<SetupScreen>(setup).restoreBusy) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(tester.widget<SetupScreen>(find.byType(SetupScreen)).restoreBusy, isFalse);
+    expect(find.text('Continue').hitTestable(), findsOneWidget);
     await tapAction('Continue');
     await tapAction('Continue');
     await tapAction('Skip assistance');
