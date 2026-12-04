@@ -43,13 +43,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Approved local rules'), findsOneWidget);
     expect(find.text('sample shop'), findsOneWidget);
-    expect(find.text('Sample private category - All accounts'), findsOneWidget);
-    await tester.tap(find.byTooltip('Delete approved rule for sample shop - Sample private category - All accounts'));
+    expect(find.text('Category: Sample private category'), findsOneWidget);
+    expect(find.text('Scope: All accounts'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete approved rule. Merchant: "sample shop". Category: "Sample private category". Scope: "All accounts"'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(exists, isTrue);
-    await tester.tap(find.byTooltip('Delete approved rule for sample shop - Sample private category - All accounts'));
+    await tester.tap(find.byTooltip('Delete approved rule. Merchant: "sample shop". Category: "Sample private category". Scope: "All accounts"'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
@@ -99,12 +100,14 @@ void main() {
     addTearDown(() { messenger.setMockMethodCallHandler(channel, null); databaseFactory = previous; });
     await tester.pumpWidget(const MaterialApp(home: CategoryRulesScreen()));
     await tester.pumpAndSettle();
-    expect(find.text('Lessons (2) - Bank - ending 1234 (2)'), findsOneWidget);
-    expect(find.text('Lessons (3) - Bank - ending 1234 (3)'), findsOneWidget);
+    expect(find.text('Category: Lessons (2)'), findsOneWidget);
+    expect(find.text('Scope: Bank - ending 1234 (2)'), findsOneWidget);
+    expect(find.text('Category: Lessons (3)'), findsOneWidget);
+    expect(find.text('Scope: Bank - ending 1234 (3)'), findsOneWidget);
     for (final id in ['account-0001', 'account-0002', 'category-0001', 'category-0002']) {
       expect(find.textContaining(id), findsNothing);
     }
-    await tester.tap(find.byTooltip('Delete approved rule for sample - Lessons (3) - Bank - ending 1234 (3)'));
+    await tester.tap(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "Lessons (3)". Scope: "Bank - ending 1234 (3)"'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Category: Lessons (3)'), findsOneWidget);
     expect(find.textContaining('Scope: Bank - ending 1234 (3)'), findsOneWidget);
@@ -113,5 +116,44 @@ void main() {
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(rules.single['account_id'], 'account-0001');
+  });
+
+  testWidgets('delete actions distinguish category and scope containing separators', (tester) async {
+    const channel = MethodChannel('com.tekartik.sqflite');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final previous = databaseFactoryOrNull;
+    databaseFactory = databaseFactorySqflitePlugin;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>? ?? {};
+      final sql = args['sql'] as String? ?? '';
+      switch (call.method) {
+        case 'getDatabasesPath': return '/sample';
+        case 'openDatabase': return {'id': 1};
+        case 'execute': return sql.startsWith('BEGIN') ? {'transactionId': 1} : null;
+        case 'query':
+          if (sql == 'PRAGMA user_version') return [{'user_version': 1}];
+          if (sql.contains('FROM ledger_category_rules')) return [
+            {'normalized_key': 'sample', 'account_id': 'account-1', 'category_id': 'category-1', 'origin': 'userWritten'},
+            {'normalized_key': 'sample', 'account_id': 'account-2', 'category_id': 'category-2', 'origin': 'userWritten'},
+          ];
+          if (sql.contains('FROM ledger_categories')) return [
+            {'id': 'category-1', 'name': 'A', 'primary_label': 'Personal', 'is_builtin': 0},
+            {'id': 'category-2', 'name': 'A - B', 'primary_label': 'Personal', 'is_builtin': 0},
+          ];
+          if (sql.contains('FROM ledger_accounts')) return [
+            {'id': 'account-1', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'B - C'},
+            {'id': 'account-2', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'C'},
+          ];
+      }
+      throw StateError('Unexpected database operation');
+    });
+    addTearDown(() { messenger.setMockMethodCallHandler(channel, null); databaseFactory = previous; });
+    await tester.pumpWidget(const MaterialApp(home: CategoryRulesScreen()));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "A". Scope: "B - C"'), findsOneWidget);
+    expect(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "A - B". Scope: "C"'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete approved rule. Merchant: "sample". Category: "A - B". Scope: "C"'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Category: A - B\nScope: C'), findsOneWidget);
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -132,8 +134,12 @@ class _CategoryRulesScreenState extends State<CategoryRulesScreen> {
           for (final rule in data.rules)
             ListTile(
               title: Text(rule.key),
-              subtitle: Text('${categoryName(rule.categoryId)} - ${scopeName(rule.accountId)}'),
-              trailing: IconButton(tooltip: 'Delete approved rule for ${rule.key} - ${categoryName(rule.categoryId)} - ${scopeName(rule.accountId)}',
+              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Category: ${categoryName(rule.categoryId)}'),
+                Text('Scope: ${scopeName(rule.accountId)}'),
+              ]),
+              trailing: IconButton(tooltip: 'Delete approved rule. Merchant: ${jsonEncode(rule.key)}. '
+                  'Category: ${jsonEncode(categoryName(rule.categoryId))}. Scope: ${jsonEncode(scopeName(rule.accountId))}',
                 onPressed: _busy ? null : () => _deleteApproved(rule, categoryName(rule.categoryId), scopeName(rule.accountId)),
                 icon: const Icon(Icons.delete_outline)),
             ),
