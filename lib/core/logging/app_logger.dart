@@ -46,6 +46,11 @@ class AppLogger {
     developer.log(message, name: module, error: error, stackTrace: stackTrace);
   }
 
+  static void unhandledError(String module, String message,
+      {required Object error}) {
+    AppLogger.error(module, message, error: error.runtimeType);
+  }
+
   static void _add(LogLevel level, String module, String message, {String? reason}) {
     if (_entries.length >= _maxEntries) {
       _entries.removeAt(0);
