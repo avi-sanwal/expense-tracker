@@ -8,6 +8,7 @@ import '../../core/logging/app_logger.dart';
 import '../../models/account_identity.dart';
 import '../../models/inr_paise_parser.dart';
 import '../../models/ledger_entry.dart';
+import '../../models/ledger_category_rule.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
 import '../../modules/categorisation/expense_category_resolver.dart';
@@ -310,6 +311,119 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
       _categoryId = result.id;
       _categoryOverride = true;
     });
+  }
+
+  Future<void> _rememberCategory() async {
+    if (_busy || _loading || _loadFailed) return;
+    if (_hasPendingChanges) {
+      setState(() => _error = 'Save transaction changes first, then reopen its details to remember the category.');
+      return;
+    }
+    final entry = widget.transaction;
+    final merchant = entry.observation.merchantLabel;
+    final categoryId = entry.userSelectedCategoryId;
+    if (entry.userSelectedTreatment != LedgerEntryTreatment.expense || entry.needsReview ||
+        !entry.hasCategoryOverride || categoryId == null || merchant == null) {
+      setState(() => _error = 'Save a reviewed expense with a merchant and selected category first.');
+      return;
+    }
+    final String key;
+    try {
+      if (merchant.contains('@')) throw ArgumentError('Invalid category rule key.');
+      key = LedgerCategoryRule.normalizeKey(merchant);
+    } on ArgumentError {
+      setState(() => _error = 'This merchant cannot be used for a local rule.');
+      return;
+    }
+    final accountId = entry.userSelectedAccountId;
+    var accountScoped = accountId != null;
+    final scope = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
+        title: const Text('Remember category for this merchant?'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('Merchant: $key'),
+          Text('Category: ${_categoryName(categoryId)}'),
+          const Text('This rule stays on this device.'),
+          if (accountId != null)
+            SwitchListTile(
+              title: const Text('Only for this account'),
+              subtitle: Text(_refundAccountName(accountId)),
+              value: accountScoped,
+              onChanged: (value) => setDialogState(() => accountScoped = value),
+            )
+          else const Text('Applies to all accounts.'),
+          Text(accountScoped
+              ? 'Quick Log does not use account-specific rules yet.'
+              : 'Quick Log can suggest this category for the same merchant.'),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, accountScoped), child: const Text('Continue')),
+        ],
+      )),
+    );
+    if (scope == null || !mounted) return;
+    final rule = LedgerCategoryRule(key: key, accountId: scope ? accountId : null,
+      categoryId: categoryId, origin: LedgerCategoryRuleOrigin.userWritten);
+    setState(() { _busy = true; _error = null; });
+    try {
+      final database = await AppDatabase.instance.database;
+      final existingRules = await LedgerRepository(database).categoryRules();
+      final matches = existingRules.where((item) => item.key == rule.key && item.accountId == rule.accountId).toList();
+      if (matches.length > 1) throw StateError('Conflicting rule slot.');
+      final existing = matches.isEmpty ? null : matches.single;
+      if (existing != null && existing.categoryId != categoryId) {
+        if (!mounted) return;
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Replace existing rule?'),
+            content: Text('Change ${_categoryName(existing.categoryId)} to ${_categoryName(categoryId)} for this merchant and scope?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace')),
+            ],
+          ),
+        );
+        if (replace != true || !mounted) return;
+      }
+      await database.transaction((transaction) async {
+        final repository = LedgerRepository.inTransaction(transaction);
+        final current = await repository.entries(ids: {entry.id});
+        final reviews = (await repository.duplicateCandidates())
+            .where((review) => review.candidateEntryId == entry.id).toList();
+        final duplicateBlocked = reviews.isEmpty
+            ? current.isNotEmpty && current.single.possibleDuplicate
+            : reviews.single.decision != DuplicateReviewDecision.keepBoth;
+        if (current.length != 1 || current.single.userSelectedTreatment != LedgerEntryTreatment.expense ||
+            current.single.needsReview || duplicateBlocked ||
+            current.single.userSelectedAccountId != entry.userSelectedAccountId ||
+            current.single.observation.merchantLabel != merchant ||
+            !current.single.hasCategoryOverride || current.single.userSelectedCategoryId != categoryId) {
+          throw StateError('Transaction changed.');
+        }
+        if (existing == null) {
+          await repository.createCategoryRule(rule);
+        } else if (existing.categoryId != categoryId) {
+          await repository.replaceCategoryRule(expected: existing, replacement: rule);
+        } else {
+          final live = await repository.categoryRules();
+          if (!live.any((item) => item.key == existing.key && item.accountId == existing.accountId &&
+              item.categoryId == existing.categoryId && item.origin == existing.origin)) {
+            throw StateError('Rule changed.');
+          }
+        }
+      });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Category rule saved on this device.')));
+    } on StateError {
+      if (mounted) setState(() => _error = 'The transaction or rule changed. Reopen details and try again.');
+    } on DatabaseException {
+      AppLogger.error('TransactionDetails', 'Could not save category rule');
+      if (mounted) setState(() => _error = 'Could not save category rule. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   LedgerSelections get _expected => (
@@ -1001,6 +1115,13 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
                       _categoryId = null;
                     }),
                     child: const Text('Use automatic category'),
+                  ),
+                if (entry.userSelectedTreatment == LedgerEntryTreatment.expense &&
+                    !entry.needsReview && entry.hasCategoryOverride &&
+                    entry.userSelectedCategoryId != null && entry.observation.merchantLabel != null)
+                  OutlinedButton(
+                    onPressed: _busy || _loadFailed ? null : _rememberCategory,
+                    child: const Text('Remember category for this merchant'),
                   ),
               ],
               if (canEditBreakdown)
