@@ -131,8 +131,12 @@ void main() {
               catalog.categories.first.primaryName);
           await tester.pumpAndSettle();
         }
-        await tapVisible(selection == 'named'
+        final categoryRow = find.widgetWithText(ListTile, selection == 'named'
             ? catalog.categories.first.primaryName : 'Uncategorized');
+        expect(categoryRow, findsOneWidget);
+        await tester.ensureVisible(categoryRow);
+        await tester.tap(categoryRow);
+        await tester.pumpAndSettle();
       }
       lookupReady = false;
       storedAutomaticCategory = catalog.categories.last.uuid;
