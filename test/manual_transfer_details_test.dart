@@ -15,7 +15,7 @@ void main() {
     databaseFactory = databaseFactorySqflitePlugin;
     final rows = [
       {'id': 'out', 'source': 'manual', 'selected_account_id': 'bank', 'selected_treatment': 'transfer', 'needs_review': 0, 'possible_duplicate': 0, 'minor_units': -1000, 'currency_code': 'INR', 'currency_precision': 2, 'source_date': '2026-01-01', 'source_date_precision': 'calendarDate'},
-      {'id': 'in', 'source': 'manual', 'merchant_label': 'Sample transfer', 'selected_account_id': 'investment', 'selected_treatment': 'transfer', 'needs_review': 0, 'possible_duplicate': 0, 'minor_units': 1000, 'currency_code': 'INR', 'currency_precision': 2, 'source_date': '2026-01-01', 'source_date_precision': 'calendarDate'},
+      {'id': 'in', 'source': 'manual', 'merchant_label': 'Sample transfer', 'selected_account_id': 'investment', 'selected_treatment': 'transfer', 'needs_review': 0, 'possible_duplicate': 0, 'minor_units': 1000, 'currency_code': 'INR', 'currency_precision': 2, 'source_date': '2024-01-01', 'source_date_precision': 'calendarDate'},
     ];
     final accounts = [
       {'id': 'bank', 'type': 'bankSavings', 'currency': 'INR', 'alias': 'Daily savings account for everyday household purchases', 'suffix': '0042'},

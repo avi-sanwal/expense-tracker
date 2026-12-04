@@ -355,7 +355,7 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
           else const Text('Applies to all accounts.'),
           Text(accountScoped
               ? 'Quick Log does not use account-specific rules yet.'
-              : 'Quick Log can suggest this category for the same merchant.'),
+              : 'Quick Log will apply this category when you save a matching expense, unless you choose a category yourself.'),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
