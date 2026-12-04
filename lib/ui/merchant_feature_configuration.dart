@@ -52,11 +52,12 @@ Future<BundledMerchantCatalog?> loadBundledMerchantCatalog({
   try {
     final assets = await loadAssets();
     if (assets == null) return null;
-    return BundledMerchantCatalog.fromJsonStrings(
+    final catalog = BundledMerchantCatalog.fromJsonStrings(
       registryJson: assets.registryJson,
       verifiedMappingsJson: assets.verifiedMappingsJson,
       categories: categories,
     );
+    return catalog.hasUnknownCategories ? null : catalog;
   } on FormatException {
     return null;
   }

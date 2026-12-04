@@ -26,7 +26,7 @@ final class BundledMerchantMatch {
 }
 
 final class BundledMerchantCatalog {
-  BundledMerchantCatalog._(Map<String, BundledMerchantMatch> aliases)
+  BundledMerchantCatalog._(Map<String, BundledMerchantMatch> aliases, this.hasUnknownCategories)
       : _aliases = Map.unmodifiable(aliases);
 
   static final _merchantId = RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$');
@@ -38,6 +38,7 @@ final class BundledMerchantCatalog {
   static const _maxWireRevision = 9007199254740991;
 
   final Map<String, BundledMerchantMatch> _aliases;
+  final bool hasUnknownCategories;
 
   /// Joins the curated registry and the verified-only release export.
   factory BundledMerchantCatalog.fromJsonStrings({
@@ -95,6 +96,7 @@ final class BundledMerchantCatalog {
     final seenMappings = <String>{};
     final candidates = <String, ({String categoryId, int revision})>{};
     final unknownCategories = <String>{};
+    var hasUnknownCategories = false;
     for (final mapping in mappings) {
       final row = _record(mapping, const {
         'merchantId', 'digest', 'scope', 'categoryId', 'revision',
@@ -110,6 +112,7 @@ final class BundledMerchantCatalog {
         throw _invalidBundle;
       }
       final installedCategory = publicCategories[category];
+      if (installedCategory == null) hasUnknownCategories = true;
       if (merchant.mode == MerchantCategoryMode.single) {
         if (installedCategory == null) {
           unknownCategories.add(id);
@@ -131,7 +134,7 @@ final class BundledMerchantCatalog {
     };
     return BundledMerchantCatalog._({
       for (final entry in idsByAlias.entries) entry.key: matches[entry.value]!,
-    });
+    }, hasUnknownCategories);
   }
 
   BundledMerchantMatch? matchAlias(String merchantLabel) =>

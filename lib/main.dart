@@ -420,7 +420,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
 
   Future<void> _openQuickLogSheet() async {
-    final result = await showQuickLogSheet(context);
+    final result = await showQuickLogSheet(context, merchantCatalog: widget.merchant.features?.catalog);
     if (!mounted || result == null) return;
     await _reload();
     if (!mounted) return;
@@ -445,6 +445,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       transaction,
       matchedTransfer: matchedTransfer,
       paymentSplit: _paymentSplitsByEntryId[transaction.id],
+      merchantCatalog: catalog,
       merchantControls: catalog == null || !widget.merchant.availability.available
           ? null
           : (categories, blocked) => MerchantTransactionControls(

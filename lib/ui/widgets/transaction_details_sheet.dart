@@ -11,7 +11,8 @@ import '../../models/ledger_entry.dart';
 import '../../models/ledger_category_rule.dart';
 import '../../models/ledger_payment_split.dart';
 import '../../modules/categories/built_in_category_catalog.dart';
-import '../../modules/categorisation/expense_category_resolver.dart';
+import '../../modules/categorisation/expense_category_orchestrator.dart';
+import '../../modules/categorisation/bundled_merchant_catalog.dart';
 import '../../modules/reports/ledger_spending_report.dart' show ledgerReportingDay;
 import '../format_ledger_money.dart';
 import '../screens/categories_screen.dart';
@@ -39,6 +40,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
   ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer,
   LedgerPaymentSplit? paymentSplit,
+  BundledMerchantCatalog? merchantCatalog,
   Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls,
 }) => showModalBottomSheet<TransactionDetailsResult>(
   context: context,
@@ -50,6 +52,7 @@ Future<TransactionDetailsResult?> showTransactionDetailsSheet(
     transaction: transaction,
     matchedTransfer: matchedTransfer,
     paymentSplit: paymentSplit,
+    merchantCatalog: merchantCatalog,
     merchantControls: merchantControls,
   ),
 );
@@ -59,12 +62,14 @@ class _TransactionDetailsSheet extends StatefulWidget {
     required this.transaction,
     this.matchedTransfer,
     this.paymentSplit,
+    this.merchantCatalog,
     this.merchantControls,
   });
   final LedgerEntry transaction;
   final ({TransferLink link, LedgerEntry otherEntry, String otherAccountLabel})?
       matchedTransfer;
   final LedgerPaymentSplit? paymentSplit;
+  final BundledMerchantCatalog? merchantCatalog;
   final Widget Function(BuiltInCategoryCatalog categories, bool blocked)? merchantControls;
 
   @override
@@ -591,15 +596,13 @@ class _TransactionDetailsSheetState extends State<_TransactionDetailsSheet> {
         await database.transaction((transaction) async {
           final repository = LedgerRepository.inTransaction(transaction);
           await saveSelections(repository);
-          final resolution = resolveExpenseCategory(
+          final resolution = await resolveExpenseCategoryWithMerchant(
             treatment: _treatment,
             selectedCategoryId: null,
             merchantKey: merchant,
             accountId: _accountId,
             approvedRules: await repository.categoryRules(),
-            applicableBundledCategoryIds: const [],
-            sourceMcc: null,
-            mccMap: null,
+            merchantCatalog: widget.merchantCatalog,
           );
           if (resolution.categoryId != null) {
             await repository.setAutomaticCategory(
