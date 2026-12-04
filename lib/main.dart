@@ -68,6 +68,7 @@ class _AppStartup extends StatefulWidget {
 
 class _AppStartupState extends State<_AppStartup> {
   late Future<_StartupData> _startup = _load();
+  bool _openReviewAfterSetup = false;
 
   Future<_StartupData> _load() async {
     final db = AppDatabase.instance;
@@ -80,13 +81,45 @@ class _AppStartupState extends State<_AppStartup> {
     required double monthlyLimit,
     required double yearlyLimit,
     required bool telemetryEnabled,
+    bool openReview = false,
   }) async {
     await AppDatabase.instance.finishSetup(
       monthlyLimit: monthlyLimit,
       yearlyLimit: yearlyLimit,
       telemetryEnabled: telemetryEnabled,
     );
-    if (mounted) _reloadSettings();
+    if (mounted) {
+      _openReviewAfterSetup = openReview;
+      _reloadSettings();
+    }
+  }
+
+  Future<bool> _hasReviewItems() async {
+    final database = await AppDatabase.instance.database;
+    return database.transaction((transaction) async {
+      final repository = LedgerRepository.inTransaction(transaction);
+      final entries = await repository.entries();
+      final duplicates = await repository.duplicateCandidates();
+      final transfers = await repository.transferLinks();
+      final refunds = await repository.refundLinks();
+      final splits = await repository.paymentSplitsByEntryId();
+      final now = DateTime.now();
+      var earliest = DateTime.utc(now.year);
+      var latest = DateTime.utc(now.year, now.month, now.day);
+      for (final entry in entries) {
+        final day = ledgerReportingDay(entry);
+        if (day == null) continue;
+        if (day.isBefore(earliest)) earliest = day;
+        if (day.isAfter(latest)) latest = day;
+      }
+      final report = LedgerSpendingReport.forPeriod(entries,
+        startDate: earliest,
+        endDateExclusive: DateTime.utc(latest.year, latest.month, latest.day + 1),
+        duplicateReviews: duplicates, transferLinks: transfers,
+        refundLinks: refunds, paymentSplitsByEntryId: splits,
+      );
+      return report.reviewEntries.isNotEmpty || report.undatedReviewEntries.isNotEmpty;
+    });
   }
 
   void _reloadSettings() {
@@ -126,7 +159,10 @@ class _AppStartupState extends State<_AppStartup> {
         }
         final data = snapshot.requireData;
         if (data.preferences.setupCompleted) {
-          return AppShell(initialTelemetryEnabled: data.preferences.telemetryEnabled);
+          final openReview = _openReviewAfterSetup;
+          _openReviewAfterSetup = false;
+          return AppShell(initialTelemetryEnabled: data.preferences.telemetryEnabled,
+              initialReviewOnly: openReview);
         }
         return SetupScreen(
           monthlyLimit: data.targets['monthly']!,
@@ -136,6 +172,10 @@ class _AppStartupState extends State<_AppStartup> {
           initialAssistanceChoice: data.preferences.assistanceChoice,
           onProgress: AppDatabase.instance.saveSetupProgress,
           onFinish: _finishSetup,
+          hasReviewItems: _hasReviewItems,
+          onFinishAndReview: ({required monthlyLimit, required yearlyLimit, required telemetryEnabled}) =>
+              _finishSetup(monthlyLimit: monthlyLimit, yearlyLimit: yearlyLimit,
+                  telemetryEnabled: telemetryEnabled, openReview: true),
         );
       },
     );
@@ -143,9 +183,10 @@ class _AppStartupState extends State<_AppStartup> {
 }
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, this.initialTelemetryEnabled = false});
+  const AppShell({super.key, this.initialTelemetryEnabled = false, this.initialReviewOnly = false});
 
   final bool initialTelemetryEnabled;
+  final bool initialReviewOnly;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -171,7 +212,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   double _yearlyLimit = 300000;
   late bool _telemetryEnabled = widget.initialTelemetryEnabled;
   bool _savingTelemetryChoice = false;
-  bool _reviewOnly = false;
+  late bool _reviewOnly = widget.initialReviewOnly;
   final Set<String> _resolvingDuplicates = {};
   StreamSubscription<String>? _notifSub;
 

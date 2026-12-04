@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
@@ -30,6 +32,8 @@ class SetupScreen extends StatefulWidget {
     required this.yearlyLimit,
     required this.telemetryRecipient,
     required this.onFinish,
+    this.onFinishAndReview,
+    this.hasReviewItems,
     required this.onProgress,
     this.initialStep = SetupStep.welcome,
     this.initialAssistanceChoice,
@@ -41,6 +45,8 @@ class SetupScreen extends StatefulWidget {
   final double yearlyLimit;
   final String? telemetryRecipient;
   final SetupCompletion onFinish;
+  final SetupCompletion? onFinishAndReview;
+  final Future<bool> Function()? hasReviewItems;
   final SetupProgress onProgress;
   final SetupStep initialStep;
   final AssistanceChoice? initialAssistanceChoice;
@@ -62,6 +68,10 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   bool _telemetryEnabled = false;
   bool _saving = false;
   bool _saveFailed = false;
+  bool _reviewAvailable = false;
+  bool _checkingReview = false;
+  bool _reviewCheckFailed = false;
+  int _reviewGeneration = 0;
   bool _disablePending = false;
   bool? _notificationAccess;
   List<String>? _selectedApps;
@@ -76,6 +86,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_step == SetupStep.notifications) _refreshNotificationStatus();
+    if (_step == SetupStep.options) unawaited(_refreshReviewAvailability());
   }
 
   @override
@@ -83,10 +94,14 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && _step == SetupStep.notifications) {
       _refreshNotificationStatus();
     }
+    if (state == AppLifecycleState.resumed && _step == SetupStep.options) {
+      unawaited(_refreshReviewAvailability());
+    }
   }
 
   @override
   void dispose() {
+    _reviewGeneration++;
     _statusGeneration++;
     WidgetsBinding.instance.removeObserver(this);
     _monthly.dispose();
@@ -117,6 +132,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _step = next;
+        _reviewAvailable = false;
         if (monthly != null && yearly != null) {
           _savedMonthly = monthly;
           _savedYearly = yearly;
@@ -126,6 +142,11 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
         _refreshNotificationStatus();
       } else {
         _statusGeneration++;
+      }
+      if (next == SetupStep.options) {
+        unawaited(_refreshReviewAvailability());
+      } else {
+        _reviewGeneration++;
       }
     } on DatabaseException {
       _showSaveFailure('Could not save setup progress');
@@ -173,7 +194,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     if (mounted && _step == SetupStep.notifications) _refreshNotificationStatus();
   }
 
-  Future<void> _finish({required bool useExistingLimits}) async {
+  Future<void> _finish({required bool useExistingLimits, bool review = false}) async {
     if (_saving) return;
     setState(() {
       _saving = true;
@@ -183,7 +204,9 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
       if (useExistingLimits && _assistanceChoice != AssistanceChoice.onDevice) {
         await _reconcileOptOut();
       }
-      await widget.onFinish(
+      final finish = review ? widget.onFinishAndReview : widget.onFinish;
+      if (finish == null) throw StateError('Review is unavailable.');
+      await finish(
         monthlyLimit: _savedMonthly,
         yearlyLimit: _savedYearly,
         telemetryEnabled: !useExistingLimits && widget.telemetryRecipient != null && _telemetryEnabled,
@@ -199,6 +222,39 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _refreshReviewAvailability() async {
+    final check = widget.hasReviewItems;
+    final generation = ++_reviewGeneration;
+    if (check == null) return;
+    setState(() {
+      _checkingReview = true;
+      _reviewCheckFailed = false;
+      _reviewAvailable = false;
+    });
+    try {
+      final available = await check();
+      if (mounted && generation == _reviewGeneration) setState(() {
+        _checkingReview = false;
+        _reviewAvailable = available;
+      });
+    } on DatabaseException {
+      _reviewCheckError(generation);
+    } on StateError {
+      _reviewCheckError(generation);
+    } on ArgumentError {
+      _reviewCheckError(generation);
+    }
+  }
+
+  void _reviewCheckError(int generation) {
+    AppLogger.error('SetupScreen', 'Could not check review availability');
+    if (mounted && generation == _reviewGeneration) setState(() {
+      _checkingReview = false;
+      _reviewAvailable = false;
+      _reviewCheckFailed = true;
+    });
   }
 
   Future<void> _reconcileOptOut() async {
@@ -434,6 +490,15 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
                       onPressed: _saving ? null : () => _finish(useExistingLimits: true),
                       child: const Text('Skip setup'),
                     ),
+                    if (_step == SetupStep.options && (_checkingReview || _reviewCheckFailed))
+                      Semantics(liveRegion: true, child: Text(_checkingReview
+                          ? 'Checking for entries to review...'
+                          : 'Could not check Review. You can review entries later.')),
+                    if (_step == SetupStep.options && _reviewAvailable && widget.onFinishAndReview != null)
+                      OutlinedButton(
+                        onPressed: _saving ? null : () => _finish(useExistingLimits: false, review: true),
+                        child: const Text('Finish and review'),
+                      ),
                     if (_step != SetupStep.welcome)
                       TextButton(
                         onPressed: _saving ? null : () => _move(SetupStep.values[_step.index - 1]),
