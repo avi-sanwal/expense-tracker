@@ -23,7 +23,7 @@ dependencies:
   crypto: ^3.0.8
   path_provider: ^2.1.6
   llamadart: 0.23.0
-  unorm_dart: 0.3.3
+  unorm_dart: 0.3.4
 
 dev_dependencies:
   flutter_test:
